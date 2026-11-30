@@ -4,7 +4,8 @@
 //! default (`fonts/IBMPlexSans-*.ttf`, OFL: `fonts/IBMPlexSans-OFL.txt`), or Intern (a fully
 //! rounded Inter, `fonts/Intern.ttf`, OFL: `fonts/Intern-OFL.txt`), Geist (Vercel's,
 //! `fonts/Geist*.ttf`, OFL: `fonts/Geist-OFL.txt`), Allo (Josh Puckett's, `fonts/Allo.ttf`,
-//! OFL: `fonts/Allo-OFL.txt`), Inter, or Helvetica (the system's, Arial where it has none).
+//! OFL: `fonts/Allo-OFL.txt`), Satoshi (Indian Type Foundry's, `fonts/Satoshi-Variable*.ttf`,
+//! ITF Free Font License: `fonts/Satoshi-FFL.txt` - not open source; temporary), Inter, or Helvetica (the system's, Arial where it has none).
 //! Inter follows each for scripts it lacks.
 //! Code is Menlo on macOS; elsewhere the bundled JetBrains Mono, with the
 //! symbols those lack (`▨` `◍` `⌕` `☐` `＋` …) from the 4 KB Roostr Symbols subset. Archivo Black
@@ -29,6 +30,8 @@ static PLEX_BOLD_TTF: &[u8] = include_bytes!("../fonts/IBMPlexSans-Bold.ttf");
 static GEIST_TTF: &[u8] = include_bytes!("../fonts/Geist.ttf");
 static GEIST_ITALIC_TTF: &[u8] = include_bytes!("../fonts/Geist-Italic.ttf");
 static ALLO_TTF: &[u8] = include_bytes!("../fonts/Allo.ttf");
+static SATOSHI_TTF: &[u8] = include_bytes!("../fonts/Satoshi-Variable.ttf");
+static SATOSHI_ITALIC_TTF: &[u8] = include_bytes!("../fonts/Satoshi-VariableItalic.ttf");
 static ARCHIVO_BLACK_TTF: &[u8] = include_bytes!("../../../../static/fonts/ArchivoBlack.ttf");
 #[cfg(not(target_os = "macos"))]
 static MONO_TTF: &[u8] = include_bytes!("../fonts/JetBrainsMono-Regular.ttf");
@@ -52,16 +55,18 @@ pub enum UiFont {
     Intern,
     Geist,
     Allo,
+    Satoshi,
     Inter,
     Helvetica,
 }
 
 impl UiFont {
-    pub const ALL: [UiFont; 6] = [
+    pub const ALL: [UiFont; 7] = [
         UiFont::Plex,
         UiFont::Intern,
         UiFont::Geist,
         UiFont::Allo,
+        UiFont::Satoshi,
         UiFont::Inter,
         UiFont::Helvetica,
     ];
@@ -79,6 +84,7 @@ impl UiFont {
             UiFont::Intern => "intern",
             UiFont::Geist => "geist",
             UiFont::Allo => "allo",
+            UiFont::Satoshi => "satoshi",
             UiFont::Inter => "inter",
             UiFont::Helvetica => "helvetica",
         }
@@ -89,6 +95,7 @@ impl UiFont {
             UiFont::Intern => "Intern",
             UiFont::Geist => "Geist",
             UiFont::Allo => "Allo",
+            UiFont::Satoshi => "Satoshi",
             UiFont::Inter => "Inter",
             UiFont::Helvetica => "Helvetica",
         }
@@ -100,6 +107,7 @@ impl UiFont {
             UiFont::Intern => "Intern",
             UiFont::Geist => "Geist",
             UiFont::Allo => "Allo Variable",
+            UiFont::Satoshi => "Satoshi Variable",
             UiFont::Inter => "Inter",
             UiFont::Helvetica => "Helvetica Neue, Helvetica, Arial",
         };
@@ -143,6 +151,8 @@ pub static FONTS: &[&[u8]] = &[
     GEIST_TTF,
     GEIST_ITALIC_TTF,
     ALLO_TTF,
+    SATOSHI_TTF,
+    SATOSHI_ITALIC_TTF,
     INTERN_TTF,
     INTER_TTF,
     ARCHIVO_BLACK_TTF,
@@ -157,6 +167,8 @@ pub static FONTS: &[&[u8]] = &[
     GEIST_TTF,
     GEIST_ITALIC_TTF,
     ALLO_TTF,
+    SATOSHI_TTF,
+    SATOSHI_ITALIC_TTF,
     INTERN_TTF,
     INTER_TTF,
     ARCHIVO_BLACK_TTF,
@@ -173,6 +185,8 @@ pub static FONTS: &[&[u8]] = &[
     GEIST_TTF,
     GEIST_ITALIC_TTF,
     ALLO_TTF,
+    SATOSHI_TTF,
+    SATOSHI_ITALIC_TTF,
     INTERN_TTF,
     INTER_TTF,
     ARCHIVO_BLACK_TTF,
@@ -214,7 +228,7 @@ mod tests {
             width("Inter", 400.0),
             "IBM Plex Sans fell back to Inter"
         );
-        for font in [UiFont::Geist, UiFont::Allo] {
+        for font in [UiFont::Geist, UiFont::Allo, UiFont::Satoshi] {
             assert_ne!(
                 width(&font.families(), 400.0),
                 width("Inter", 400.0),
