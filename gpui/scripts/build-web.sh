@@ -93,6 +93,8 @@ page guide.html '    <meta name="description" content="How Roostr works: objects
     <title>Guide — Roostr</title>'
 page privacy.html '    <meta name="description" content="What Roostr stores, where it goes, and who can see it." />
     <title>Privacy — Roostr</title>'
+page office.html '    <meta name="description" content="The Roostr Office: an isometric floor per role. Floor 1, the founder, in seven small steps." />
+    <title>Office — Roostr</title>'
 page j.html '    <meta name="robots" content="noindex" />
     <title>Join a space — Roostr</title>'
 page 200.html '    <title>Roostr</title>'

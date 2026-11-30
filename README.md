@@ -4,7 +4,7 @@ Roostr's app and website, in Rust on [Rune](https://github.com/anomalyco/rune)
 (pinned to the `dev` rev `8e3fc8e`). One
 workspace (`gpui/`, named for the framework it used before) builds the desktop app and, compiled to WebAssembly, all of
 roostr.space: the landing (`/`), the guide (`/guide`), the privacy policy
-(`/privacy`), the space join page (`/j#r2.<blob>`) and the workspace
+(`/privacy`), the office (`/office`), the space join page (`/j#r2.<blob>`) and the workspace
 (`/app`, `/app/object/<id>`, `/app/graph`, `/app/chat/<id>`).
 
 | Path | What |

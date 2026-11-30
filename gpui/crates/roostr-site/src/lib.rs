@@ -1,6 +1,6 @@
 //! Website pages shown inside the app window: the landing (`/`), the guide (`/guide`), the
-//! privacy policy (`/privacy`) and the space join request landing (`/j#r2.<blob>`), ported
-//! from `src/routes/{+page,guide,privacy,j}`.
+//! privacy policy (`/privacy`), the office (`/office`) and the space join request landing
+//! (`/j#r2.<blob>`), ported from `src/routes/{+page,guide,privacy,j}`.
 //!
 //! [`register`] once at startup, [`view`] draws the page a [`SitePage`] route shows, and
 //! [`on_key`] scrolls the scrolled pages from the keyboard as a browser does.
@@ -10,6 +10,7 @@ mod doc;
 mod guide;
 mod join;
 mod landing;
+mod office;
 mod privacy;
 mod text;
 
@@ -25,6 +26,8 @@ use rune::{Cx, El, Key, KeyEvent, ScrollPos, Tx};
 const DOC_SCROLL: &str = "site-doc-scroll";
 /// The scroll viewport of the join page.
 const JOIN_SCROLL: &str = "site-join-scroll";
+/// The scroll viewport of the office page.
+const OFFICE_SCROLL: &str = "site-office-scroll";
 
 /// Up and Down scroll by this much (a browser's arrow step).
 const LINE: f32 = 40.0;
@@ -57,6 +60,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, page: &SitePage) -> El {
         SitePage::Landing => landing::view(s, cx),
         SitePage::Guide => doc::view(s, guide::BLOCKS, &guide::style()),
         SitePage::Privacy => doc::view(s, privacy::BLOCKS, &privacy::style()),
+        SitePage::Office => office::view(s, cx),
         SitePage::Join(blob) => join::view(s, cx, blob),
     }
 }
@@ -70,6 +74,7 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let key = match s.nav.route() {
         Route::Site(SitePage::Guide | SitePage::Privacy) => DOC_SCROLL,
         Route::Site(SitePage::Join(_)) => JOIN_SCROLL,
+        Route::Site(SitePage::Office) => OFFICE_SCROLL,
         _ => return false,
     };
     let Some(pos) = s.get::<SiteScroll>().map(|p| p.0.get()) else {

@@ -85,7 +85,7 @@ fn is_empty_strip(paths: &[String]) -> bool {
 }
 
 /// One screen of the app (`/app/...` routes) or the website (`/`, `/guide`,
-/// `/privacy`, `/j#<blob>`).
+/// `/privacy`, `/office`, `/j#<blob>`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
     /// `/app`: the space home.
@@ -108,6 +108,8 @@ pub enum SitePage {
     Guide,
     /// `/privacy`.
     Privacy,
+    /// `/office`: the isometric Roostr office, one floor per role.
+    Office,
     /// `/j#<blob>`: a space join request (`r2.` + base64url JSON).
     Join(String),
 }
@@ -124,6 +126,7 @@ impl Route {
             Self::Site(SitePage::Landing) => "/".into(),
             Self::Site(SitePage::Guide) => "/guide".into(),
             Self::Site(SitePage::Privacy) => "/privacy".into(),
+            Self::Site(SitePage::Office) => "/office".into(),
             Self::Site(SitePage::Join(blob)) => format!("/j#{blob}"),
         }
     }
@@ -137,6 +140,7 @@ impl Route {
             "/" => return Self::Site(SitePage::Landing),
             "/guide" => return Self::Site(SitePage::Guide),
             "/privacy" => return Self::Site(SitePage::Privacy),
+            "/office" => return Self::Site(SitePage::Office),
             "/j" => return Self::Site(SitePage::Join(hash.to_string())),
             _ => {}
         }
@@ -203,6 +207,7 @@ impl Route {
             }
             Self::Site(SitePage::Guide) => "Guide — Roostr".into(),
             Self::Site(SitePage::Privacy) => "Privacy — Roostr".into(),
+            Self::Site(SitePage::Office) => "Office — Roostr".into(),
             Self::Site(SitePage::Join(_)) => "Join a space — Roostr".into(),
         }
     }
@@ -1064,6 +1069,7 @@ mod tests {
             Route::Site(SitePage::Landing),
             Route::Site(SitePage::Guide),
             Route::Site(SitePage::Privacy),
+            Route::Site(SitePage::Office),
             Route::Site(SitePage::Join("r2.abc".into())),
         ] {
             assert_eq!(Route::parse(&route.path()), route);
@@ -1079,6 +1085,7 @@ mod tests {
             Route::Site(SitePage::Join(String::new()))
         );
         assert_eq!(Route::parse("/guide?x=1"), Route::Site(SitePage::Guide));
+        assert_eq!(Route::parse("/office?x=1"), Route::Site(SitePage::Office));
     }
 
     #[test]
@@ -1111,6 +1118,7 @@ mod tests {
         );
         assert_eq!(site(SitePage::Guide), "Guide — Roostr");
         assert_eq!(site(SitePage::Privacy), "Privacy — Roostr");
+        assert_eq!(site(SitePage::Office), "Office — Roostr");
         assert_eq!(site(SitePage::Join("r2.x".into())), "Join a space — Roostr");
         assert_eq!(Route::Graph { focus: None }.title(None), "Graph — Roostr");
         assert_eq!(Route::Home.title(None), "Roostr");

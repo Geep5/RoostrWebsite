@@ -1,4 +1,4 @@
-//! `cargo run -p roostr-site --example site -- landing|guide|privacy|join:<blob>`
+//! `cargo run -p roostr-site --example site -- landing|guide|privacy|office|join:<blob>`
 //! (`--snap out.png --size WxH` for a headless snapshot).
 //!
 //! Shows one website page filling the window, as the app and the browser do. Links between
@@ -15,6 +15,7 @@ fn page_arg() -> SitePage {
     match arg.as_str() {
         "guide" => SitePage::Guide,
         "privacy" => SitePage::Privacy,
+        "office" => SitePage::Office,
         other => match other.strip_prefix("join:") {
             Some(blob) => SitePage::Join(blob.to_string()),
             None => SitePage::Landing,

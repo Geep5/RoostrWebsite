@@ -1,7 +1,7 @@
 # Roostr for desktop and the browser (Rune)
 
 A native port of this repository's Svelte UI: the `/app` workspace and the
-website pages (`/`, `/guide`, `/privacy`, `/j`). It is built on
+website pages (`/`, `/guide`, `/privacy`, `/office`, `/j`). It is built on
 [Rune](https://github.com/anomalyco/rune), pinned to the `dev` rev `8e3fc8e`
 (`rune` and `rune-kit` in the workspace `Cargo.toml`; Rune is pre-release and
 `dev` only moves forward). The directory keeps its old name, `gpui/`. The
@@ -102,7 +102,7 @@ The mode choice is `<config dir>/Roostr/mode` (`localStorage`
 | `roostr-discussion` | Discussion, agent exchanges, chat & properties drawer, chat page |
 | `roostr-graph` | Schema/object graph |
 | `roostr-settings` | Settings, space page, install-computer card, identity gate, export |
-| `roostr-site` | Landing, guide, privacy and join pages |
+| `roostr-site` | Landing, guide, privacy, office and join pages |
 | `roostr-shell` | Space rail, sidebar, tab strip, header, search, New menu, pinned widgets; at a window 720pt wide or less (a phone in portrait), the mobile shell instead: Spaces list → space home → object, as the web app showed on phones |
 | `roostr-app` | What both front ends run: feature init, the page per route, the object page with its cover (`object_page/cover.rs`: banner, Add/Change cover, Reposition, the generate panel over `roostr_core::cover`'s `cover` / `cover_y` / `cover_request` / `cover_generation` fields) |
 | `roostr` | The desktop app: window, menus |
@@ -263,7 +263,7 @@ stripped) and installs the `wasm-bindgen` CLI matching `Cargo.lock` into
 writes `snippets/` (Rune's page bridge, JS modules `roostr_web.js` loads),
 which must be served beside it. `scripts/build-web.sh --debug` builds with
 the dev profile, faster to build. `web-dist/` has one page
-per website route (`index.html`, `guide.html`, `privacy.html`, `j.html`) and
+per website route (`index.html`, `guide.html`, `privacy.html`, `office.html`, `j.html`) and
 `200.html` for every other path; serve it at the root with `/<path>` answered
 by `<path>`, `<path>.html`, else `200.html` (the Dockerfile and Caddyfile at
 the repository root do, from brotli/gzip copies made at image build). Any

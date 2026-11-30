@@ -1,6 +1,6 @@
 //! Roostr in a browser tab: the desktop app's views compiled for
 //! `wasm32-unknown-unknown` on Rune's web target, serving all of
-//! roostr.space. The website pages (`/`, `/guide`, `/privacy`, and `/j`
+//! roostr.space. The website pages (`/`, `/guide`, `/privacy`, `/office`, and `/j`
 //! without an identity on this tab) show on their own, like the Svelte
 //! site's static pages; the workspace (`/app`) starts a vault. By default the
 //! tab is its own replica, like the Svelte app in browser mode: the engine
@@ -148,7 +148,7 @@ fn shows_without_vault(page: &SitePage) -> bool {
             Mode::Replica => transport::saved_key().is_none(),
             Mode::Daemon => transport::paired_session().is_none(),
         },
-        SitePage::Landing | SitePage::Guide | SitePage::Privacy => true,
+        SitePage::Landing | SitePage::Guide | SitePage::Privacy | SitePage::Office => true,
     }
 }
 

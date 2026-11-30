@@ -18,17 +18,17 @@ const GITHUB_URL: &str = "https://github.com/Geep5/Roostr";
 /// The landing's root element: its size is the page's viewport.
 const ROOT: &str = "site-landing";
 
-fn cream() -> Color {
+pub(crate) fn cream() -> Color {
     rgb(0xedcf7f)
 }
-fn ink() -> Color {
+pub(crate) fn ink() -> Color {
     rgb(0x1b1b1b)
 }
-fn red() -> Color {
+pub(crate) fn red() -> Color {
     rgb(0xca3433)
 }
 /// Text on red (`#fff6e3`).
-fn paper() -> Color {
+pub(crate) fn paper() -> Color {
     rgb(0xfff6e3)
 }
 
@@ -38,14 +38,14 @@ fn clamp(min: f32, value: f32, max: f32) -> f32 {
 }
 
 /// The UI font (Intern, Inter after it) at `size` and `weight`, the page's `line-height: 1.55`.
-fn inter(size: f32, weight: f32) -> TextStyle {
+pub(crate) fn inter(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
         .family(rune::Family::Sans)
         .lh(size * 1.55)
 }
 
 /// A line in `family` at `size` with CSS `letter-spacing: <spacing>px`.
-fn spaced(family: rune::Family, size: f32, spacing: f32) -> SpacedText {
+pub(crate) fn spaced(family: rune::Family, size: f32, spacing: f32) -> SpacedText {
     SpacedText::new(spacing / size).family(family).size(size)
 }
 
