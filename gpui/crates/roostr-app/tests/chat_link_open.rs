@@ -210,3 +210,33 @@ fn an_avatar_hover_ring_stays_inside_the_avatar() {
         "the ring {ring:?} reaches outside the avatar {avatar:?}"
     );
 }
+
+/// An @agent pill in a chat message opens that agent's page when clicked. Field report:
+/// pressing the pill did nothing.
+#[test]
+fn an_agent_pill_in_a_chat_message_opens_the_agent() {
+    let mut p = page();
+    if let Some(meta) = p.blocks[1]
+        .content
+        .custom
+        .as_mut()
+        .and_then(|c| c.meta.as_mut())
+    {
+        meta.insert("author".into(), "816854963a03323d".into());
+        meta.insert("text".into(), "@Grant Email Bot can you check this".into());
+    }
+    let vault = Vault {
+        objects: vec![p, object(AGENT, "agent", "Grant Email Bot")],
+    };
+    let mut app = App::open(Arc::new(vault), 1568., 934.);
+    app.navigate(Route::Object(PAGE.into()));
+    app.settle();
+    let link = format!("object:{AGENT}");
+    let (x, y) = app.rt.find(&link).expect("the agent pill is a link");
+    app.click_at(x + 4., y + 4.);
+    assert_eq!(
+        app.state().nav.route(),
+        &Route::Object(AGENT.into()),
+        "the pill opened nothing"
+    );
+}

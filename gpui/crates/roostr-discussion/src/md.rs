@@ -220,6 +220,16 @@ fn build_line(inline: &Inline, md: &MdTheme, names: &[(String, String)], env: &M
                 };
                 // A narrow no-break space: the icon stays with `@name`.
                 let range = line.push(&format!("{}\u{202f}@{name}", text_icon(icon, "🤖")), pill);
+                // A press opens the agent: this space's one by that name, else any.
+                let agents = &env.store.agents;
+                if let Some(agent) = agents
+                    .iter()
+                    .find(|a| a.name == *name && a.channel == env.space)
+                    .or_else(|| agents.iter().find(|a| a.name == *name))
+                {
+                    line.links
+                        .push((range.clone(), format!("{OBJECT_LINK}{}", agent.id)));
+                }
                 line.tag(range, paint);
                 i += 1 + name.len();
                 copied = i;
