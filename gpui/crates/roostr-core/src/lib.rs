@@ -20,6 +20,11 @@ pub mod filters;
 pub mod finder;
 pub mod harness;
 pub mod http;
+pub mod voice;
+#[cfg(not(target_family = "wasm"))]
+mod voice_native;
+#[cfg(target_family = "wasm")]
+mod voice_web;
 pub mod icons;
 pub mod invite;
 pub mod io;

@@ -29,9 +29,28 @@ hex = "0.4"
 url = "2"
 
 # Desktop: blocking HTTP on roostr-rt's worker threads, files in the config dir.
+# Voice (`voice_native.rs`): the Live API's WebSocket on its own thread (the
+# same socket stack as roostr-nostr's relays), microphone and speaker via cpal.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 ureq = { workspace = true, features = ["rustls"] }
 dirs.workspace = true
+async-io = "2"
+async-net = "2"
+async-tungstenite = { version = "0.35", default-features = false, features = ["handshake", "futures-03-sink"] }
+futures-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+webpki-roots = "1"
+cpal = "0.18"
+
+# Voice on Apple systems: the microphone permission (AVCaptureDevice) and, on
+# iPhone, the audio session's play-and-record category.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
 
 # Browser: fetch, localStorage, the JS clock and randomness; the owner key
 # signs the harness's pairing challenge.

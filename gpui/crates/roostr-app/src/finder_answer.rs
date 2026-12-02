@@ -415,7 +415,11 @@ async fn think(cx: &AsyncCx<State>, ctx: &Ctx, msgs: &[Line]) -> Result<()> {
         format!("This space: {} (id {}).", ctx.space_name, ctx.space),
         "When the person only wants to find, see, open or look something up, open the page with open_page once they picked it (or it is the one clear match) - never hand it to an agent. Hand off only when an agent has work to do.".into(),
         format!("Its agents:\n{}", finder::roster(&ctx.rows)),
-        if buttons.is_empty() { String::new() } else { format!("Buttons you last showed (name → id): {buttons}") },
+        if buttons.is_empty() { String::new() } else { format!("Buttons you last showed (name → id): {buttons}. When the person picks one - in words (\"yes\", \"do it\", \"the second one\", a page's name) - call press with its id.") },
+        match parse::<Pending>(ctx.session.field_str("finder_pending")) {
+            Some(p) => format!("Waiting on the person's yes: \"{}\" on page {} with agent {}.", p.message, p.page, p.agent),
+            None => String::new(),
+        },
     ]
     .into_iter()
     .filter(|s| !s.is_empty())
@@ -481,6 +485,27 @@ async fn think(cx: &AsyncCx<State>, ctx: &Ctx, msgs: &[Line]) -> Result<()> {
             let input = &usage.input;
             let arg = |k: &str| input[k].as_str().unwrap_or_default().trim().to_string();
             match usage.name.as_str() {
+                "press" => {
+                    let id = arg("id");
+                    let Some(hit) = offered.iter().find(|o| o.id == id) else {
+                        result(
+                            &usage.id,
+                            format!("no button with id {id}; the buttons are: {buttons}"),
+                            true,
+                        );
+                        continue;
+                    };
+                    // Do it, an agent, or an offline card: acted on here, as a tap is.
+                    if tapped(cx, &ctx, &hit.name).await? {
+                        return Ok(());
+                    }
+                    // A page card or New page: the model goes on with it, as a tapped card's name does.
+                    result(
+                        &usage.id,
+                        format!("they picked {} ({}, id {})", hit.name, hit.kind, hit.id),
+                        false,
+                    );
+                }
                 "find_pages" => {
                     let hits = finder::rank_pages(&ctx.rows, &ctx.space, &arg("query"), 8);
                     last_hits = hits.iter().map(|h| h.id.clone()).collect();

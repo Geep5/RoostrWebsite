@@ -15,7 +15,7 @@ use serde_json::Value as Json;
 
 /// The sections Settings shows on a desktop (every one: the vault section
 /// is hidden only in the iOS app), in order.
-const SECTIONS: [&str; 11] = [
+const SECTIONS: [&str; 12] = [
     "profile",
     "chat-color",
     "appearance",
@@ -26,6 +26,7 @@ const SECTIONS: [&str; 11] = [
     "dictionary",
     "export",
     "claude-plan",
+    "openai",
     "agent",
 ];
 

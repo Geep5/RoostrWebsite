@@ -1,5 +1,6 @@
 //! Finder: a chat that gets what you say to the right page and agent of the space you're in.
 //! The app you type in answers it (`finder_answer.rs`): every device runs its own Finder.
+//! Hold 🎙 to talk instead of typing (`finder_voice.rs`).
 //!
 //! Desktop: a floating 🧭 bubble, bottom right, opens a chat panel above it. Phone: the 🧭
 //! button by Search opens the same chat as a sheet from the bottom. Each opening starts a new,
@@ -21,9 +22,9 @@ use crate::finder_answer::{self, Choice};
 
 /// The session open now, and what of it this window has acted on.
 #[derive(Default)]
-struct Finder {
+pub(crate) struct Finder {
     /// The session shown, with the space it was made for.
-    session: Option<(String, String)>,
+    pub session: Option<(String, String)>,
     /// Asked the store for a new session and waiting.
     making: bool,
     /// The last hand-off (its JSON) this window opened.
@@ -33,9 +34,9 @@ struct Finder {
     /// The buttons (their JSON) a tap already answered: hidden until Finder offers new ones.
     tapped: String,
     /// The person's message answered last ("session:ts"): each is answered once.
-    answered: String,
+    pub answered: String,
     /// Finder is working on an answer.
-    busy: bool,
+    pub busy: bool,
     /// Old sessions were cleared this run.
     swept: bool,
 }
@@ -93,6 +94,11 @@ fn sweep(s: &mut State) {
     .detach();
 }
 
+/// Whether a chat line is Finder's own.
+pub(crate) fn is_finder(line: &finder_answer::Line, space: &str) -> bool {
+    line.author == roostr_core::finder::finder_id(space)
+}
+
 /// Run [`follow`] after every poll.
 pub(crate) fn register(s: &mut State) {
     s.on_poll(follow);
@@ -105,12 +111,18 @@ fn follow(s: &mut State) -> bool {
     let space = current_space_id(s);
     let f = s.slot::<Finder>();
     let fresh = open && !f.was_open;
+    let closed = !open && f.was_open;
     f.was_open = open;
+    if closed {
+        crate::finder_voice::stop(s);
+    }
     if !open || space.is_empty() {
         return false;
     }
+    let f = s.slot::<Finder>();
     let stale = !f.making && f.session.as_ref().is_none_or(|(_, sp)| *sp != space);
     if fresh || stale {
+        crate::finder_voice::stop(s);
         start(s, space);
         return true;
     }
@@ -162,10 +174,81 @@ fn answer_newest(s: &mut State, id: &str, space: &str) -> bool {
     true
 }
 
+/// Hold to talk: the voice hears you while it's down.
+fn talk_button(s: &State, t: &Theme) -> El {
+    let v = s.get::<crate::finder_voice::Voice>();
+    let talking = v.is_some_and(|v| v.talking);
+    let live = v.is_some_and(|v| v.session.is_some() || v.connecting);
+    motion::pressable(row())
+        .key("finder-talk")
+        .role("button")
+        .label("Hold to talk to Finder")
+        .size(30., 30.)
+        .radius(15.)
+        .center()
+        .fill(if talking {
+            t.accent
+        } else if live {
+            t.hover
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover(t.hover)
+        .cursor(Cursor::Pointer)
+        .child(text("🎙").font(ty::ui(15.)))
+        .on_drag(
+            |s: &mut State, d: &mut rune::Drag, _: &mut rune::Tx| match d.phase {
+                rune::Phase::Down => crate::finder_voice::talk_down(s),
+                rune::Phase::Up => crate::finder_voice::talk_up(s),
+                rune::Phase::Move => {}
+            },
+        )
+}
+
+/// While voice is on: what it hears and says, or why it can't run.
+fn voice_strip(s: &State, t: &Theme) -> Option<El> {
+    let v = s.get::<crate::finder_voice::Voice>()?;
+    let (line, color) = if !v.error.is_empty() {
+        (v.error.clone(), t.red)
+    } else if v.connecting {
+        ("🎙 Connecting…".to_string(), t.muted)
+    } else if v.talking {
+        let heard = v.heard.trim();
+        (
+            if heard.is_empty() {
+                "🎙 Listening…".to_string()
+            } else {
+                format!("🎙 {heard}")
+            },
+            t.fg,
+        )
+    } else if !v.said.trim().is_empty() && v.session.is_some() {
+        (format!("🧭 {}", v.said.trim()), t.muted)
+    } else {
+        return None;
+    };
+    Some(
+        col()
+            .key("finder-voice")
+            .px(14.)
+            .pt(4.)
+            .pb(4.)
+            .child(text(line).font(ty::ui(13.)).color(color)),
+    )
+}
+
 /// Finder's buttons, drawn between its messages and the composer: page cards (icon, name, type)
 /// and the confirm's buttons. A tap posts the button's name once; they hide until Finder
 /// offers new ones.
 fn choices(s: &State, t: &Theme, id: &str) -> El {
+    let buttons = buttons(s, t, id);
+    match voice_strip(s, t) {
+        Some(strip) => col().child(strip).child(buttons),
+        None => buttons,
+    }
+}
+
+fn buttons(s: &State, t: &Theme, id: &str) -> El {
     let raw = s
         .store
         .object(id)
@@ -312,6 +395,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, t: &Theme, layer: &mut Vec<El>
             .grow(1.)
             .min_w(0.),
         )
+        .child(talk_button(s, t))
         .child(
             motion::pressable(row())
                 .key("finder-new")

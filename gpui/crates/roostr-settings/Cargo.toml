@@ -28,6 +28,7 @@ dirs.workspace = true
 getrandom = { version = "0.3", features = ["wasm_js"] }
 
 [dev-dependencies]
+parking_lot.workspace = true
 roostr-host.workspace = true
 
 [build-dependencies]

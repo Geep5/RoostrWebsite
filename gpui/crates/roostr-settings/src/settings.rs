@@ -1,7 +1,7 @@
 //! The Settings modal (`Settings.svelte`) as the local-mode web app shows
 //! it: profile, chat colour, appearance, Nostr identity, relays, the desktop
-//! sync check, the spellcheck dictionary, export, the Claude plan and agent
-//! keys.
+//! sync check, the spellcheck dictionary, export, the Claude plan, the
+//! OpenAI key and agent keys.
 //!
 //! The modal's state is one [`Settings`] value in the [`SettingsModal`] slot
 //! while it is open; async work checks the open generation before it writes
@@ -32,6 +32,7 @@ use serde_json::{Value as Json, json};
 
 use crate::export::{ExportFormat, export_all};
 use crate::local::{self, AgentAuth, PlanStatus, with_status};
+use crate::openai::{self, Check, KeyStatus};
 use crate::profile;
 use crate::section_nav::{self, Spy};
 use crate::widgets::{
@@ -130,6 +131,15 @@ pub struct Settings {
     plan_error: String,
     plan_busy: bool,
     plan_poll: Option<Task<()>>,
+
+    // OpenAI: the owned spaces' key (`None` while checking).
+    openai: Option<KeyStatus>,
+    openai_draft: InputState,
+    openai_busy: bool,
+    openai_saved: &'static str,
+    /// What the last save adds to "Saved" (a key saved unchecked).
+    openai_note: String,
+    openai_error: String,
 
     // Profile
     profile_picture: String,
@@ -243,6 +253,12 @@ impl Settings {
             plan_error: String::new(),
             plan_busy: false,
             plan_poll: None,
+            openai: None,
+            openai_draft: InputState::new().masked(true),
+            openai_busy: false,
+            openai_saved: "",
+            openai_note: String::new(),
+            openai_error: String::new(),
             profile_picture: cached.picture.unwrap_or_default(),
             profile_name: InputState::with_value(name.clone()),
             name_dirty: false,
@@ -291,6 +307,7 @@ pub fn open_settings(s: &mut State) {
     load(s);
     load_estimate(s);
     load_devices(s);
+    load_openai(s);
 }
 
 /// Close Settings (Escape, the dim, ×, a pull down on the phone sheet).
@@ -967,6 +984,76 @@ fn plan_computer(me: &Settings, id: &str) -> String {
     } else {
         machine_name(&me.plan_machines, id)
     }
+}
+
+// ----------------------------------------------------------------- OpenAI
+
+fn load_openai(s: &mut State) {
+    let task = openai::load(s);
+    after(s, task, |s, result| match result {
+        Ok(status) => cur(s).openai = Some(status),
+        Err(error) => cur(s).openai_error = format!("OpenAI: {error:#}"),
+    });
+}
+
+/// Checks the pasted key with OpenAI, then puts it on every owned space's
+/// OpenAI credential. A key OpenAI refuses is not saved; one it can't be
+/// asked about is saved and says so.
+fn save_openai_key(s: &mut State) {
+    let me = cur(s);
+    let key = me.openai_draft.value().trim().to_string();
+    if key.is_empty() || me.openai_busy {
+        return;
+    }
+    me.openai_busy = true;
+    me.openai_error.clear();
+    me.openai_note.clear();
+    let check = openai::check(s, &key);
+    after(s, check, move |s, check| {
+        let note = match check {
+            Check::Works => String::new(),
+            Check::Unchecked(why) => format!("Saved, not checked: {why}"),
+            Check::Refused => {
+                let me = cur(s);
+                me.openai_busy = false;
+                me.openai_error = "OpenAI refused this key".into();
+                return;
+            }
+        };
+        let write = openai::write(s, key);
+        after(s, write, move |s, result| {
+            openai_written(s, result, "Saved", note)
+        });
+    });
+}
+
+fn remove_openai_key(s: &mut State) {
+    let me = cur(s);
+    if me.openai_busy {
+        return;
+    }
+    me.openai_busy = true;
+    me.openai_error.clear();
+    me.openai_note.clear();
+    let write = openai::write(s, String::new());
+    after(s, write, |s, result| {
+        openai_written(s, result, "Removed", String::new())
+    });
+}
+
+fn openai_written(s: &mut State, result: anyhow::Result<usize>, done: &'static str, note: String) {
+    let me = cur(s);
+    me.openai_busy = false;
+    match result {
+        Ok(_) => {
+            me.openai_draft.clear();
+            me.openai_saved = done;
+            me.openai_note = note;
+            flash_later(s, |me| me.openai_saved = "");
+        }
+        Err(error) => me.openai_error = format!("OpenAI key: {error:#}"),
+    }
+    load_openai(s);
 }
 
 // ----------------------------------------------------------------- agent keys
@@ -2371,6 +2458,77 @@ fn plan_section(s: &State, me: &Settings, t: &Theme, layer: &mut Vec<El>) -> El 
     plan_section
 }
 
+fn openai_section(me: &Settings, t: &Theme) -> El {
+    let mut card = section(t, "OpenAI", me.openai_saved).child(p(
+        t,
+        "Your OpenAI API key, on the OpenAI credential of every space you own. Finder's voice uses it; cover art uses it too.",
+    ));
+    let has_key = me.openai.as_ref().is_some_and(|k| k.saved > 0);
+    card = card.child(
+        hint(
+            t,
+            me.openai
+                .as_ref()
+                .map_or_else(|| "Checking…".to_string(), openai::status_line),
+        )
+        .mb(8.0),
+    );
+    let save = |s: &mut State| {
+        if settings_open(s) {
+            save_openai_key(s)
+        }
+    };
+    let mut controls = row()
+        .center_y()
+        .gap(8.0)
+        .child(
+            Field::new(
+                "settings-openai-key",
+                &me.openai_draft,
+                FieldStyle::modal(t),
+            )
+            .placeholder(if has_key {
+                "Paste a new key (sk-…)"
+            } else {
+                "sk-…"
+            })
+            .on_edit(|s: &mut State| &mut me_or_dummy(s).openai_draft)
+            .on_submit(move |s: &mut State, _: &mut Tx| save(s))
+            .build(t)
+            .grow(1.0),
+        )
+        .child(
+            Btn::small(t, "openai-save", "Save")
+                .disabled(me.openai_busy)
+                .on_press(save)
+                .build(t),
+        );
+    if has_key {
+        controls = controls.child(
+            Btn::small(t, "openai-remove", "Remove")
+                .subtle(t)
+                .disabled(me.openai_busy)
+                .on_press(|s: &mut State| {
+                    if settings_open(s) {
+                        remove_openai_key(s)
+                    }
+                })
+                .build(t),
+        );
+    }
+    if me.openai_busy {
+        controls = controls.child(spinner(t, t.muted));
+    }
+    card = card.child(controls);
+    if !me.openai_note.is_empty() {
+        card = card.child(p(t, me.openai_note.clone()).mt(8.0));
+    }
+    if !me.openai_error.is_empty() {
+        card = card.child(error_p(t, me.openai_error.clone()).mt(8.0));
+    }
+    card
+}
+
 fn agent_section(s: &State, me: &Settings, t: &Theme) -> El {
     let paired = s.harness.is_some();
     let mut agent = section(t, "Agent", me.agent_saved);
@@ -2509,6 +2667,12 @@ impl Settings {
             plan_error: String::new(),
             plan_busy: false,
             plan_poll: None,
+            openai: None,
+            openai_draft: InputState::new(),
+            openai_busy: false,
+            openai_saved: "",
+            openai_note: String::new(),
+            openai_error: String::new(),
             profile_picture: String::new(),
             profile_name: InputState::new(),
             name_dirty: false,
@@ -2562,6 +2726,7 @@ fn sections(s: &State, me: &Settings, t: &Theme, layer: &mut Vec<El>) -> Vec<(&'
         ("Dictionary", dictionary_section(me, t)),
         ("Export", export_section(me, t, layer)),
         ("Claude plan", plan_section(s, me, t, layer)),
+        ("OpenAI", openai_section(me, t)),
         ("Agent", agent_section(s, me, t)),
     ]);
     sections

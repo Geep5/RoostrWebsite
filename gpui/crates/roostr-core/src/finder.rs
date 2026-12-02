@@ -194,6 +194,20 @@ pub fn page_link(id: &str, name: &str) -> String {
     format!("[{}](/app/object/{id})", name.replace(['[', ']'], ""))
 }
 
+/// The first value of a choice property (Model, Voice): a list's first item or a plain string.
+pub fn first_choice(fields: &Fields, key: &str) -> String {
+    fields
+        .get(key)
+        .and_then(|v| {
+            v.items()
+                .first()
+                .and_then(|i| i.as_str())
+                .or_else(|| v.as_str())
+        })
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// The model an agent names in its Model property.
 pub fn model_of(agent: &Fields) -> String {
     agent
@@ -269,6 +283,11 @@ pub fn tools() -> Json {
             "name": "open_page",
             "description": "Open a page for the person, and nothing else: no agent is asked. Use it when they want to find, see, open, read or check something. Ends your turn.",
             "input_schema": { "type": "object", "properties": { "page_id": { "type": "string" } }, "required": ["page_id"] }
+        },
+        {
+            "name": "press",
+            "description": "The person picked one of the buttons you last showed - by voice, or by naming it. Give its id (from 'Buttons you last showed'). A page card means that page; Do it confirms the hand-off; an agent button picks that agent.",
+            "input_schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
         },
         {
             "name": "hand_off",

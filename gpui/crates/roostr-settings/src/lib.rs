@@ -13,6 +13,7 @@ mod identity_gate;
 mod install;
 mod keys;
 mod local;
+mod openai;
 mod profile;
 mod section_nav;
 mod settings;

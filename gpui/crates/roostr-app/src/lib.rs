@@ -5,6 +5,7 @@
 
 mod finder;
 mod finder_answer;
+mod finder_voice;
 mod object_page;
 
 use roostr_core::State;
