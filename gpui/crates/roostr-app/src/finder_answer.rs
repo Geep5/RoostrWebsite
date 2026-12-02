@@ -332,8 +332,10 @@ async fn run(cx: &AsyncCx<State>, session: &str, space: &str, finder_id: &str) -
         .map(|o| o.field_str("name").to_string())
         .unwrap_or_default();
     let msgs = lines(&session);
+    // The person's newest message: what the voice said after it (as Finder) is not a request.
     let newest = msgs
-        .last()
+        .iter()
+        .rfind(|l| l.author != finder_id)
         .map(|l| l.text.trim().to_string())
         .unwrap_or_default();
     let ctx = Ctx {
@@ -437,7 +439,15 @@ async fn think(cx: &AsyncCx<State>, ctx: &Ctx, msgs: &[Line]) -> Result<()> {
         })
         .skip_while(|t| t["role"] == "assistant")
         .collect();
-    let wants_new = msgs.last().is_some_and(|m| m.text.trim() == "＋ New page");
+    // The voice's own words after the request ("On it") are Finder's too: the model answers the
+    // person's last message.
+    while turns.last().is_some_and(|t| t["role"] == "assistant") {
+        turns.pop();
+    }
+    let wants_new = msgs
+        .iter()
+        .rfind(|m| m.author != finder.id)
+        .is_some_and(|m| m.text.trim() == "＋ New page");
     let tools = finder::tools();
     let mut rows_made: BTreeMap<String, String> = BTreeMap::new();
     let mut last_hits: Vec<String> = Vec::new();

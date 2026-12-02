@@ -39,6 +39,9 @@ pub(crate) struct Finder {
     pub busy: bool,
     /// Old sessions were cleared this run.
     swept: bool,
+    /// The person's messages the voice posted ("session:ts"): Finder answers those only when the
+    /// voice hands them over.
+    pub voice_lines: std::collections::HashSet<String>,
 }
 
 const SESSION_TYPE: &str = roostr_core::finder::SESSION_TYPE;
@@ -159,8 +162,14 @@ fn answer_newest(s: &mut State, id: &str, space: &str) -> bool {
         return false;
     };
     let key = format!("{id}:{}", newest.ts);
+    // Voice turns still on their way are the voice's to hand over.
+    if s.get::<crate::finder_voice::Voice>()
+        .is_some_and(|v| v.posting > 0)
+    {
+        return false;
+    }
     let f = s.slot::<Finder>();
-    if newest.author == finder || f.busy || f.answered == key {
+    if newest.author == finder || f.busy || f.answered == key || f.voice_lines.contains(&key) {
         return false;
     }
     f.answered = key;

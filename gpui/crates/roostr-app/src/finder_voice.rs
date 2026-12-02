@@ -1,8 +1,9 @@
 //! Finder's voice: hold the 🎙 button and talk. OpenAI's Live voice (`roostr_core::voice`)
 //! answers at once and hands real work back to the app; Finder's brain (`finder_answer.rs`)
-//! does it in this chat - what you said is posted as your message, Finder's reply and buttons
-//! show as usual - and the voice says the result. The space's OpenAI credential pays
-//! (Settings › OpenAI); the Finder agent's Voice property picks the voice.
+//! does it in this chat, and the voice says the result. Both sides show as chat bubbles: each
+//! finished turn of the person's is posted as their message, each of the voice's as Finder's -
+//! except its read-out of a result, which is Finder's reply already in the chat. The space's
+//! OpenAI credential pays (Settings › OpenAI); the Finder agent's Voice property picks the voice.
 
 use std::time::Duration;
 
@@ -10,12 +11,17 @@ use futures::StreamExt as _;
 use roostr_core::voice::{self, VoiceEvent, VoiceSession, VoiceState};
 use roostr_core::{State, api};
 use roostr_rt::AsyncCx;
+use serde_json::json;
 
 use crate::finder::{self, Finder};
 use crate::finder_answer;
 
 /// Let the end of what was said arrive before reading it (delegations carry no task text).
 const SETTLE: Duration = Duration::from_millis(800);
+/// A turn whose transcript has been quiet this long is finished: it is posted.
+const TURN_DONE: Duration = Duration::from_millis(1500);
+/// How long a hand-off waits for the turns before it to reach the chat.
+const POSTS_WAIT: Duration = Duration::from_secs(5);
 
 /// The voice session of the open Finder chat.
 #[derive(Default)]
@@ -26,12 +32,19 @@ pub(crate) struct Voice {
     pub connecting: bool,
     /// The talk button is held.
     pub talking: bool,
-    /// What the person has said since the last hand-off, as transcribed.
+    /// The person's turn so far, as transcribed (posted once it ends).
     pub heard: String,
-    /// What the voice is saying now.
+    /// The voice's turn so far (posted once it ends).
     pub said: String,
     /// Why voice can't run (no key, no microphone…), shown in the panel.
     pub error: String,
+    /// Turns on their way to the chat: Finder's own answering waits for them.
+    pub posting: usize,
+    /// The voice's next turn reads out a result Finder already wrote: not posted again.
+    skip_said: bool,
+    /// Bumped by each piece of transcript: a turn is done when its count stops moving.
+    heard_mark: u64,
+    said_mark: u64,
     /// Bumped by every talk and every reply: the idle close checks it.
     activity: u64,
     started: Option<web_time::Instant>,
@@ -39,6 +52,107 @@ pub(crate) struct Voice {
 
 fn voice(s: &mut State) -> &mut Voice {
     s.slot::<Voice>()
+}
+
+/// Post the person's finished turn as their message. The chat's own answering leaves it to the
+/// voice: Finder answers it only if the voice hands it over.
+fn flush_heard(s: &mut State) {
+    let text = std::mem::take(&mut voice(s).heard).trim().to_string();
+    let Some((session_id, space)) = s.get::<Finder>().and_then(|f| f.session.clone()) else {
+        return;
+    };
+    if text.is_empty() {
+        return;
+    }
+    voice(s).posting += 1;
+    let post = api::chat::post(&session_id, &text, "", "", &[], s);
+    s.rt.spawn(async move |cx| {
+        let posted = post.await;
+        let session = match posted {
+            Ok(_) => cx.update(|s| s.store.fetch_object(&session_id)).await.ok(),
+            Err(error) => {
+                log::warn!("[finder voice] posting what was said: {error:#}");
+                None
+            }
+        };
+        cx.update(|s| {
+            let key = session.as_ref().and_then(|o| {
+                finder_answer::lines(o)
+                    .into_iter()
+                    .rfind(|l| !finder::is_finder(l, &space) && l.text.trim() == text)
+                    .map(|l| format!("{session_id}:{}", l.ts))
+            });
+            if let Some(key) = key {
+                s.slot::<Finder>().voice_lines.insert(key);
+            }
+            let v = voice(s);
+            v.posting = v.posting.saturating_sub(1);
+        });
+    })
+    .detach();
+}
+
+/// Post the voice's finished turn as Finder's message (unless it read out a result).
+fn flush_said(s: &mut State) {
+    let v = voice(s);
+    let text = std::mem::take(&mut v.said).trim().to_string();
+    if std::mem::take(&mut v.skip_said) || text.is_empty() {
+        return;
+    }
+    let Some((session_id, space)) = s.get::<Finder>().and_then(|f| f.session.clone()) else {
+        return;
+    };
+    voice(s).posting += 1;
+    let params = json!({
+        "object_id": session_id,
+        "text": text,
+        "as_author": roostr_core::finder::finder_id(&space),
+    });
+    let serde_json::Value::Object(params) = params else {
+        return;
+    };
+    let post = api::mutate("chat_post", params, s);
+    s.rt.spawn(async move |cx| {
+        if let Err(error) = post.await {
+            log::warn!("[finder voice] posting what the voice said: {error:#}");
+        }
+        cx.update(|s| {
+            let v = voice(s);
+            v.posting = v.posting.saturating_sub(1);
+        });
+    })
+    .detach();
+}
+
+/// Post the person's turn once its transcript stops moving and the button is up.
+fn heard_done_later(s: &mut State) {
+    let mark = voice(s).heard_mark;
+    let timer = s.rt.timer(TURN_DONE);
+    s.rt.spawn(async move |cx| {
+        timer.await;
+        cx.update(|s| {
+            let v = voice(s);
+            if v.heard_mark == mark && !v.talking {
+                flush_heard(s);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Post the voice's turn once its transcript stops moving.
+fn said_done_later(s: &mut State) {
+    let mark = voice(s).said_mark;
+    let timer = s.rt.timer(TURN_DONE);
+    s.rt.spawn(async move |cx| {
+        timer.await;
+        cx.update(|s| {
+            if voice(s).said_mark == mark {
+                flush_said(s);
+            }
+        });
+    })
+    .detach();
 }
 
 /// The talk button went down: start talking, opening the session first if there is none.
@@ -93,16 +207,25 @@ pub(crate) fn talk_up(s: &mut State) {
     if let Some(session) = &v.session {
         session.talk(false);
     }
+    // The last words' transcript may still be on its way.
+    heard_done_later(s);
     idle_close(s);
 }
 
 /// End the voice session (the panel closed, or a new chat began).
 pub(crate) fn stop(s: &mut State) {
+    // What was said so far still reaches the chat.
+    flush_heard(s);
+    flush_said(s);
     let v = voice(s);
     if let Some(session) = v.session.take() {
         session.close();
     }
-    *v = Voice::default();
+    let posting = v.posting;
+    *v = Voice {
+        posting,
+        ..Voice::default()
+    };
 }
 
 /// Close the session once nothing happened for [`voice::IDLE_SECS`], or after
@@ -194,10 +317,25 @@ async fn follow_events(
                 VoiceEvent::State(VoiceState::Closed) => return true,
                 VoiceEvent::State(VoiceState::Connecting) => {}
                 VoiceEvent::Heard(text) => {
+                    // The person talking again: the voice's turn before is over.
+                    if !v.said.trim().is_empty() {
+                        flush_said(s);
+                    }
+                    let v = voice(s);
                     v.heard.push_str(text);
-                    v.said.clear();
+                    v.heard_mark += 1;
+                    heard_done_later(s);
                 }
-                VoiceEvent::Said(text) => v.said.push_str(text),
+                VoiceEvent::Said(text) => {
+                    // The voice answering: the person's turn is over.
+                    if !v.heard.trim().is_empty() {
+                        flush_heard(s);
+                    }
+                    let v = voice(s);
+                    v.said.push_str(text);
+                    v.said_mark += 1;
+                    said_done_later(s);
+                }
                 VoiceEvent::Speaking(_) => {}
                 VoiceEvent::Error(error) => {
                     log::warn!("[finder voice] {error}");
@@ -217,6 +355,8 @@ async fn follow_events(
         }
     }
     cx.update(|s| {
+        flush_heard(s);
+        flush_said(s);
         let v = voice(s);
         v.session = None;
         v.ready = false;
@@ -224,46 +364,53 @@ async fn follow_events(
     });
 }
 
-/// The voice handed work over: what was said goes to Finder as the person's message, Finder
-/// answers in the chat, and the voice says the answer.
+/// The voice handed work over: the turns before it reach the chat, Finder answers the person's
+/// last message there, and the voice says the answer.
 async fn delegated(cx: AsyncCx<State>, delegation: String, session_id: String, space: String) {
     cx.update(|s| s.rt.timer(SETTLE)).await;
-    let said = cx.update(|s| std::mem::take(&mut voice(s).heard).trim().to_string());
-    let reply = if said.is_empty() {
+    // What was said, and the voice's "On it", go to the chat first (in that order).
+    cx.update(|s| {
+        flush_heard(s);
+        flush_said(s);
+    });
+    let deadline = cx.update(|s| s.rt.now()) + POSTS_WAIT;
+    while cx.update(|s| voice(s).posting > 0 && s.rt.now() < deadline) {
+        cx.update(|s| s.rt.timer(Duration::from_millis(100))).await;
+    }
+    // The person's newest message, unless Finder answered it already.
+    let session = cx.update(|s| s.store.fetch_object(&session_id)).await.ok();
+    let asked = session.as_ref().and_then(|o| {
+        finder_answer::lines(o)
+            .into_iter()
+            .rfind(|l| !finder::is_finder(l, &space))
+            .map(|l| format!("{session_id}:{}", l.ts))
+    });
+    let fresh = asked
+        .as_ref()
+        .is_some_and(|key| cx.update(|s| s.get::<Finder>().is_none_or(|f| &f.answered != key)));
+    let reply = if !fresh {
         "I didn't catch that - hold the button and say it again.".to_string()
     } else {
         // Finder answers it here, not the chat's own follow-up.
-        cx.update(|s| s.slot::<Finder>().busy = true);
-        let posted = cx
-            .update(|s| api::chat::post(&session_id, &said, "", "", &[], s))
-            .await;
+        cx.update(|s| {
+            let f = s.slot::<Finder>();
+            f.busy = true;
+            f.answered = asked.clone().unwrap_or_default();
+        });
         let since = roostr_core::finder::now_ms();
-        if let Err(error) = posted {
-            cx.update(|s| s.slot::<Finder>().busy = false);
-            format!("I couldn't add that to the chat: {error}")
-        } else {
-            finder_answer::answer(cx.clone(), session_id.clone(), space.clone()).await;
-            let session = cx.update(|s| s.store.fetch_object(&session_id)).await.ok();
-            cx.update(|s| {
-                let f = s.slot::<Finder>();
-                if let Some(newest) = session.as_ref().and_then(|o| {
-                    finder_answer::lines(o)
-                        .into_iter()
-                        .rfind(|l| !finder::is_finder(l, &space))
-                }) {
-                    f.answered = format!("{session_id}:{}", newest.ts);
-                }
-                f.busy = false;
-            });
-            session
-                .map(|o| spoken(&o, &space, since))
-                .unwrap_or_else(|| "Done.".to_string())
-        }
+        finder_answer::answer(cx.clone(), session_id.clone(), space.clone()).await;
+        let session = cx.update(|s| s.store.fetch_object(&session_id)).await.ok();
+        cx.update(|s| s.slot::<Finder>().busy = false);
+        session
+            .map(|o| spoken(&o, &space, since))
+            .unwrap_or_else(|| "Done.".to_string())
     };
     cx.update(|s| {
         let v = voice(s);
         v.activity += 1;
         if let Some(session) = &v.session {
+            // Its read-out is Finder's reply, already in the chat.
+            v.skip_said = true;
             session.send(voice::commentary(&reply, Some(&delegation)));
         }
     });
@@ -275,7 +422,7 @@ pub(crate) fn spoken(session: &roostr_core::types::Object, space: &str, since: i
     let finder_id = roostr_core::finder::finder_id(space);
     let said: Vec<String> = finder_answer::lines(session)
         .into_iter()
-        .filter(|l| l.author == finder_id && l.ts >= since - 1000)
+        .filter(|l| l.author == finder_id && l.ts >= since)
         .map(|l| plain(&l.text))
         .collect();
     let mut out = said.join(" ");
