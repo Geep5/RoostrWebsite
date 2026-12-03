@@ -516,14 +516,15 @@ fn pick_avatar(s: &mut State) {
         cur(s).avatar_state = io::NO_FILE_PICKER.into();
         return;
     }
-    let Some(roostr_core::create::PickFile(pick)) = s.pick_file.clone() else {
+    let Some(picker) = s.pick_file.clone() else {
         cur(s).avatar_state = "This app has no file dialog to choose a picture with.".into();
         return;
     };
-    let picked = pick(s);
+    let pick = roostr_core::create::Pick::one_image(s);
+    let picked = (picker.pick)(s, pick);
     let generation = generation(s);
     s.rt.spawn(async move |cx| {
-        let Some(path) = picked.await else {
+        let Some(path) = picked.await.into_iter().next() else {
             return;
         };
         let open = cx.update(|s| {

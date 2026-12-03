@@ -211,6 +211,11 @@ fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
 
 /// The page open in a 1400×700 window, loaded.
 fn open(vault: &Arc<Vault>) -> Runtime<State> {
+    open_with(vault, |_| {})
+}
+
+/// [`open`], with the state adjusted first (a picker, say) - before the editor opens.
+fn open_with(vault: &Arc<Vault>, setup: impl FnOnce(&mut State)) -> Runtime<State> {
     static UI_STATE: Once = Once::new();
     UI_STATE.call_once(|| {
         let path =
@@ -220,6 +225,7 @@ fn open(vault: &Arc<Vault>) -> Runtime<State> {
     });
     let mut s = State::new(Arc::new(Handle(vault.clone())), None);
     crate::register(&mut s);
+    setup(&mut s);
     crate::open(&mut s, PAGE, false);
     let mut rt = Runtime::new(
         s,
@@ -885,4 +891,103 @@ fn on_a_touch_screen_holding_a_line_selects_it_and_taps_toggle() {
         "the typed-in line's hold selects nothing"
     );
     crate::touch::TOUCH.with(|t| t.set(false));
+}
+
+/// On a phone the slash menu offers Image, Camera and File (Anytype's media entries). Image
+/// asks the library for several; each photo shows at once as an "Uploading…" block, in order,
+/// in place of the empty line; an upload that fails says why on its block, with Retry and
+/// Remove (and Remove takes the block away).
+#[test]
+fn on_a_phone_photos_from_the_slash_menu_show_while_they_upload() {
+    use roostr_core::create::{Pick, PickFile, PickSource};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let vault = Vault::new(vec![text_block("p0", "", Vec::new())]);
+    let dir = std::env::temp_dir().join(format!("roostr-editor-photos-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let photos = vec![dir.join("IMG_0001.jpg"), dir.join("IMG_0002.jpg")];
+    for p in &photos {
+        std::fs::write(p, b"not really a jpeg").expect("write");
+    }
+    let asked: Rc<RefCell<Vec<Pick>>> = Rc::default();
+    let (chosen, record) = (photos.clone(), asked.clone());
+    let mut rt = open_with(&vault, move |s| {
+        s.pick_file = Some(PickFile {
+            pick: Rc::new(move |_, pick| {
+                record.borrow_mut().push(pick);
+                roostr_rt::Task::ready(chosen.clone())
+            }),
+            sources: &[PickSource::Photos, PickSource::Camera, PickSource::Files],
+        });
+    });
+    click(&mut rt, "text-p0");
+    type_text(&mut rt, "/");
+    let labels: Vec<String> = crate::editor::editor(&rt.state, PAGE)
+        .unwrap()
+        .slash_entries("")
+        .iter()
+        .map(|e| e.label.to_string())
+        .collect();
+    for want in ["Image", "Camera", "File"] {
+        assert!(labels.iter().any(|l| l == want), "no {want} in {labels:?}");
+    }
+    assert!(
+        !labels.iter().any(|l| l == "Image or file"),
+        "the desktop's single entry is gone"
+    );
+    type_text(&mut rt, "image");
+    key(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert_eq!(
+        *asked.borrow(),
+        [Pick {
+            source: PickSource::Photos,
+            multiple: true,
+        }]
+    );
+    let files: Vec<(String, std::collections::BTreeMap<String, String>)> = vault
+        .page
+        .lock()
+        .blocks
+        .iter()
+        .filter_map(|b| {
+            let c = b.content.custom.as_ref()?;
+            (c.content_type == "file").then(|| (b.id.clone(), c.meta.clone().unwrap_or_default()))
+        })
+        .collect();
+    assert_eq!(
+        files
+            .iter()
+            .map(|(_, m)| m["name"].as_str())
+            .collect::<Vec<_>>(),
+        ["IMG_0001.jpg", "IMG_0002.jpg"],
+        "both photos are on the page, in order"
+    );
+    assert_eq!(files[0].0, "p0", "the first takes the empty line's place");
+    assert!(
+        files
+            .iter()
+            .all(|(_, m)| m.get("uploading").map(String::as_str) == Some("1"))
+    );
+    // This test has no harness and no account: each upload fails, and says so on its block.
+    // Drawn from the editor's state, which the failure changed without a store write.
+    rt.update(|_, _| {});
+    rt.frame(1. / 60.);
+    let second = files[1].0.clone();
+    assert!(
+        rt.find(&format!("file-upload-error-{second}")).is_some(),
+        "the failure shows on the block"
+    );
+    assert!(
+        rt.find(&format!("file-upload-retry-{second}")).is_some(),
+        "with Retry"
+    );
+    click(&mut rt, &format!("file-upload-remove-{second}"));
+    settle(&mut rt);
+    assert!(
+        !vault.page.lock().blocks.iter().any(|b| b.id == second),
+        "Remove took the block away"
+    );
+    std::fs::remove_dir_all(&dir).ok();
 }

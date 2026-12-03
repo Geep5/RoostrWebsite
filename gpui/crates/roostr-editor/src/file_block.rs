@@ -253,6 +253,70 @@ impl Editor {
     }
 }
 
+/// A file on its way up (Anytype's uploading attachment): a spinner card while it uploads, why
+/// it failed with Retry and Remove, or - on another device, or after Roostr restarted
+/// mid-upload, where the bytes aren't here - that it didn't finish, with Remove.
+fn uploading_view(t: &Theme, e: &Editor, block_id: &str, name: &str) -> El {
+    let pending = e.uploads.get(block_id);
+    if pending.is_some_and(|p| p.error.is_empty()) {
+        return loading_card(
+            format!("file-uploading-{block_id}"),
+            format!("Uploading {name}…"),
+            8.,
+            t.panel,
+            t,
+        );
+    }
+    let why = match pending {
+        Some(p) => p.error.clone(),
+        None => format!("{name} didn't finish uploading."),
+    };
+    let mut line = row().items_center().gap(6.).child(
+        el().grow(1.).shrink().min_w(0.).child(
+            Alert::error(format!("file-upload-error-{block_id}"), why)
+                .size(KitSize::XSmall)
+                .text_size(13.)
+                .build(t),
+        ),
+    );
+    if pending.is_some() {
+        let (oid, bid) = (e.object_id.clone(), block_id.to_string());
+        line = line.child(
+            Button::new(format!("file-upload-retry-{block_id}"))
+                .label("Retry")
+                .outline()
+                .xsmall()
+                .on_press(move |s: &mut State| {
+                    with_editor(s, &oid, |e, s| e.upload_into(&bid, s).detach());
+                })
+                .build(t),
+        );
+    }
+    if !e.read_only {
+        let (oid, bid) = (e.object_id.clone(), block_id.to_string());
+        line = line.child(
+            Button::new(format!("file-upload-remove-{block_id}"))
+                .label("Remove")
+                .ghost()
+                .xsmall()
+                .on_press(move |s: &mut State| {
+                    with_editor(s, &oid, |e, s| {
+                        e.uploads.remove(&bid);
+                        let remove = e.w_block_remove(&bid, s);
+                        let oid = e.object_id.clone();
+                        s.rt.spawn(async move |cx| {
+                            let _ = remove.await;
+                            update_editor(&cx, &oid, |e, s| e.refresh(s).detach());
+                        })
+                        .detach();
+                    });
+                })
+                .build(t),
+        );
+    }
+    line
+}
+
 /// A file block's body (without the gutter/row the editor draws around it).
 pub(crate) fn file_block_view(
     s: &State,
@@ -277,6 +341,9 @@ pub(crate) fn file_block_view(
         .filter(|w| *w > 0.)
         .unwrap_or(FALLBACK_COLUMN);
     let mut root = col().key(root_key).gap(6.).w_full().min_w(0.);
+    if fb.meta.contains_key("uploading") {
+        return root.child(uploading_view(t, e, block_id, &name));
+    }
     if inline && !fb.error.is_empty() {
         let (oid, bid) = (oid.clone(), block_id.to_string());
         root = root.child(

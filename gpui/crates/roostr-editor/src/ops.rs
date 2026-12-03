@@ -34,6 +34,22 @@ fn clipboard_blocks(content: &ClipboardContent) -> Option<Vec<Block>> {
     (content.text() == text && !blocks.is_empty()).then(|| blocks.clone())
 }
 
+/// Where [`Editor::add_uploads`] puts the first file.
+enum FirstUpload {
+    /// In place of this (empty) line.
+    Replace(String),
+    /// At this block, in this position.
+    At(String, u32),
+}
+
+/// A file on its way up, shown by the block it will fill ([`Editor::uploads`]).
+#[derive(Clone, Debug)]
+pub(crate) struct PendingUpload {
+    pub file: PickedFile,
+    /// Why the last try failed ("" while it runs).
+    pub error: String,
+}
+
 impl Editor {
     // ───────────────────────────────────────────── slash
 
@@ -99,19 +115,25 @@ impl Editor {
                 }
                 self.await_then_refresh(tasks, s);
             }
-            SlashPick::File => {
-                let pick = files::pick_file(s);
+            SlashPick::File(source) => {
+                // Several photos at once, as Anytype's "Image from Photo Library" takes them.
+                let pick = files::pick_files(
+                    s,
+                    files::Pick {
+                        source,
+                        multiple: source == files::PickSource::Photos,
+                    },
+                );
                 let oid = self.object_id.clone();
                 s.rt.spawn(async move |cx| {
-                    if let Some(file) = pick.await {
-                        let Some(task) = update_editor(&cx, &oid, |e, s| {
-                            e.insert_file(&id, file, clean, clean_spans, s)
-                        }) else {
-                            return;
-                        };
-                        task.await;
-                    }
-                    update_editor(&cx, &oid, |e, s| e.refresh(s).detach());
+                    let picked = pick.await;
+                    update_editor(&cx, &oid, |e, s| {
+                        if picked.is_empty() {
+                            e.refresh(s).detach();
+                        } else {
+                            e.insert_files(&id, picked, clean, clean_spans, s);
+                        }
+                    });
                 })
                 .detach();
             }
@@ -169,23 +191,35 @@ impl Editor {
 
     // ───────────────────────────────────────────── files
 
-    /// Upload `file` and build the block content that points at it; `None`
-    /// (after saying why) when the upload fails.
-    pub(crate) fn file_content(
-        &mut self,
-        file: PickedFile,
-        s: &mut State,
-    ) -> Task<Option<BlockContent>> {
-        let name = file.name.clone();
-        let mime = file.mime.clone();
+    /// The block a file shows as while it uploads: its name and type, marked `uploading` (the
+    /// File object doesn't exist yet). [`Self::upload_into`] swaps in the real file.
+    fn uploading_content(file: &PickedFile) -> BlockContent {
+        custom_content(
+            "file",
+            &[
+                ("mime", &file.mime),
+                ("name", &file.name),
+                ("uploading", "1"),
+            ],
+        )
+    }
+
+    /// Upload the file waiting on block `block` ([`Self::uploads`]) and point the block at the
+    /// new File object. A failure stays on the block, with Retry (Anytype's red badge).
+    pub(crate) fn upload_into(&mut self, block: &str, s: &mut State) -> Task<()> {
+        let Some(pending) = self.uploads.get_mut(block) else {
+            return Task::ready(());
+        };
+        pending.error.clear();
+        let file = pending.file.clone();
+        let (name, mime) = (file.name.clone(), file.mime.clone());
         let upload = files::upload_file(file, self.space_id(s), s);
-        let oid = self.object_id.clone();
+        let (oid, block) = (self.object_id.clone(), block.to_string());
         s.rt.spawn(async move |cx| {
             let result = upload.await;
-            update_editor(&cx, &oid, |e, _| match result {
+            let write = update_editor(&cx, &oid, |e, s| match result {
                 Ok(up) => {
-                    e.file_notice.clear();
-                    Some(custom_content(
+                    let content = custom_content(
                         "file",
                         &[
                             ("fileId", &up.id),
@@ -193,125 +227,137 @@ impl Editor {
                             ("mime", &mime),
                             ("name", &name),
                         ],
-                    ))
+                    );
+                    Some(e.w_block_update(&block, content, s))
                 }
                 Err(err) => {
-                    e.file_notice = files::add_failure_text(&err, &name);
+                    if let Some(pending) = e.uploads.get_mut(&block) {
+                        pending.error = files::add_failure_text(&err, &name);
+                    }
                     None
                 }
             })
-            .flatten()
+            .flatten();
+            let Some(write) = write else { return };
+            let placed = write.await;
+            update_editor(&cx, &oid, |e, s| {
+                match placed {
+                    Ok(_) => {
+                        e.uploads.remove(&block);
+                    }
+                    // The bytes are a File object by now; pointing the block at it failed.
+                    Err(err) => {
+                        if let Some(pending) = e.uploads.get_mut(&block) {
+                            pending.error = format!(
+                                "{name} was uploaded (it's a File in this space), but it couldn't be placed here: {err:#}."
+                            );
+                        }
+                    }
+                }
+                e.refresh(s).detach();
+            });
         })
     }
 
-    /// Bytes become a File object; the block points at it. An empty block
-    /// becomes the file (a fresh paragraph below keeps somewhere to type);
-    /// a block with text keeps it and the file lands below. Resolves to the
-    /// file block's id ("" when the upload failed).
-    pub(crate) fn insert_file(
+    /// Files become blocks at once, each showing "Uploading…" until its File object exists,
+    /// then uploaded one by one in order. `first`: where the first goes - an empty line it
+    /// replaces, or a block and position it goes at; the rest follow it. Resolves to the
+    /// blocks' ids.
+    fn add_uploads(&mut self, files: Vec<PickedFile>, first: FirstUpload, s: &mut State) {
+        if files.is_empty() {
+            return;
+        }
+        let mut tasks = Vec::new();
+        let mut ids: Vec<String> = Vec::new();
+        for (i, file) in files.into_iter().enumerate() {
+            let content = Self::uploading_content(&file);
+            let id = match (&first, i) {
+                (FirstUpload::Replace(line), 0) => {
+                    tasks.push(self.w_block_update(line, content, s));
+                    line.clone()
+                }
+                _ => {
+                    let (target, position) = match (&first, ids.last()) {
+                        (_, Some(prev)) => (prev.clone(), pos::BOTTOM),
+                        (FirstUpload::At(target, position), None) => (target.clone(), *position),
+                        (FirstUpload::Replace(line), None) => (line.clone(), pos::BOTTOM),
+                    };
+                    let id = new_id();
+                    let block = Block {
+                        id: id.clone(),
+                        content,
+                        ..Default::default()
+                    };
+                    tasks.push(self.w_block_add(block, &target, position, s));
+                    id
+                }
+            };
+            self.uploads.insert(
+                id.clone(),
+                PendingUpload {
+                    file,
+                    error: String::new(),
+                },
+            );
+            ids.push(id);
+        }
+        if let FirstUpload::Replace(_) = first {
+            // Somewhere to keep typing below the files, as one file always had.
+            let para = new_id();
+            let last = ids.last().cloned().unwrap_or_default();
+            tasks.push(self.w_block_add(
+                text_block(&para, "", style::PARAGRAPH),
+                &last,
+                pos::BOTTOM,
+                s,
+            ));
+            self.focus_request = Some((para, 0));
+        }
+        let oid = self.object_id.clone();
+        s.rt.spawn(async move |cx| {
+            for t in tasks {
+                if let Err(err) = t.await {
+                    update_editor(&cx, &oid, |e, _| {
+                        e.file_notice = format!("The files couldn't be placed on this page: {err:#}. Reload and try again.");
+                    });
+                    return;
+                }
+            }
+            update_editor(&cx, &oid, |e, s| e.refresh(s).detach());
+            for id in ids {
+                let Some(upload) = update_editor(&cx, &oid, |e, s| e.upload_into(&id, s)) else {
+                    return;
+                };
+                upload.await;
+            }
+        })
+        .detach();
+    }
+
+    /// Files at a line (picked from the slash menu, pasted): an empty line becomes the first
+    /// file; a line with text keeps it and the files go below.
+    pub(crate) fn insert_files(
         &mut self,
         id: &str,
-        file: PickedFile,
+        files: Vec<PickedFile>,
         clean: String,
         spans: Vec<Span>,
         s: &mut State,
-    ) -> Task<String> {
-        let name = file.name.clone();
-        let content = self.file_content(file, s);
-        let id = id.to_string();
-        let oid = self.object_id.clone();
-        s.rt.spawn(async move |cx| {
-            let Some(block) = content.await else {
-                return String::new();
-            };
-            let Some((tasks, file_id)) = update_editor(&cx, &oid, |e, s| {
-                if clean.is_empty() {
-                    let para = new_id();
-                    let tasks = vec![
-                        e.w_block_update(&id, block, s),
-                        e.w_block_add(text_block(&para, "", style::PARAGRAPH), &id, pos::BOTTOM, s),
-                    ];
-                    e.focus_request = Some((para, 0));
-                    (tasks, id.clone())
-                } else {
-                    let file_id = new_id();
-                    let tasks = vec![
-                        e.w_block_update(&id, e.content_for(&id, &clean, &spans), s),
-                        e.w_block_add(
-                            Block {
-                                id: file_id.clone(),
-                                content: block,
-                                ..Default::default()
-                            },
-                            &id,
-                            pos::BOTTOM,
-                            s,
-                        ),
-                    ];
-                    (tasks, file_id)
-                }
-            }) else {
-                return String::new();
-            };
-            for t in tasks {
-                if let Err(err) = t.await {
-                    // The bytes are a File object by now; placing it on the page failed: say so.
-                    update_editor(&cx, &oid, |e, _| {
-                        e.file_notice = format!(
-                            "{name} was uploaded (it's a File in this space), but it couldn't be placed on this page: {err:#}. Reload and try again."
-                        );
-                    });
-                    return String::new();
-                }
-            }
-            file_id
-        })
+    ) {
+        if clean.is_empty() {
+            self.add_uploads(files, FirstUpload::Replace(id.to_string()), s);
+        } else {
+            let keep = self.w_block_update(id, self.content_for(id, &clean, &spans), s);
+            keep.detach();
+            self.add_uploads(files, FirstUpload::At(id.to_string(), pos::BOTTOM), s);
+        }
     }
 
     /// Pasted image files become File blocks (the first in place of an empty line).
     pub(crate) fn paste_files(&mut self, id: &str, files: Vec<PickedFile>, s: &mut State) {
         let (text, spans) = self.live(id);
         self.cancel_pending(id);
-        let id = id.to_string();
-        let oid = self.object_id.clone();
-        s.rt.spawn(async move |cx| {
-            let mut files = files.into_iter();
-            let Some(first) = files.next() else { return };
-            let Some(task) =
-                update_editor(&cx, &oid, |e, s| e.insert_file(&id, first, text, spans, s))
-            else {
-                return;
-            };
-            let mut last = task.await;
-            for file in files {
-                if last.is_empty() {
-                    break;
-                }
-                let Some(content) = update_editor(&cx, &oid, |e, s| e.file_content(file, s)) else {
-                    return;
-                };
-                let Some(block) = content.await else { break };
-                let next = new_id();
-                let Some(add) = update_editor(&cx, &oid, |e, s| {
-                    e.w_block_add(
-                        Block {
-                            id: next.clone(),
-                            content: block,
-                            ..Default::default()
-                        },
-                        &last,
-                        pos::BOTTOM,
-                        s,
-                    )
-                }) else {
-                    return;
-                };
-                let _ = add.await;
-                last = next;
-            }
-            update_editor(&cx, &oid, |e, s| e.refresh(s).detach());
-        })
-        .detach();
+        self.insert_files(id, files, text, spans, s);
     }
 
     /// Files dropped from another app: read them and drop them at the hinted
@@ -366,40 +412,7 @@ impl Editor {
         } else {
             position
         };
-        let oid = self.object_id.clone();
-        s.rt.spawn(async move |cx| {
-            let mut prev = String::new();
-            for file in files {
-                let Some(content) = update_editor(&cx, &oid, |e, s| e.file_content(file, s)) else {
-                    return;
-                };
-                let Some(block) = content.await else { break };
-                let id = new_id();
-                let (t, p) = if prev.is_empty() {
-                    (target.clone(), at)
-                } else {
-                    (prev.clone(), pos::BOTTOM)
-                };
-                let Some(add) = update_editor(&cx, &oid, |e, s| {
-                    e.w_block_add(
-                        Block {
-                            id: id.clone(),
-                            content: block,
-                            ..Default::default()
-                        },
-                        &t,
-                        p,
-                        s,
-                    )
-                }) else {
-                    return;
-                };
-                let _ = add.await;
-                prev = id;
-            }
-            update_editor(&cx, &oid, |e, s| e.refresh(s).detach());
-        })
-        .detach();
+        self.add_uploads(files, FirstUpload::At(target, at), s);
     }
 
     // ───────────────────────────────────────────── copy / cut / paste

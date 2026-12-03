@@ -7,6 +7,7 @@
 
 mod support;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
@@ -15,7 +16,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 use roostr_core::blossom;
-use roostr_core::create::AddFile;
+use roostr_core::create::{AddFile, Pick, PickSource};
 use roostr_core::nav::Route;
 use roostr_core::types::{
     Block, BlockContent, CustomContent, Fields, Object, ObjectSummary, QueryResult, RelationDef,
@@ -396,9 +397,10 @@ fn the_paperclip_attaches_a_file_chosen_in_the_open_dialog() {
         )));
         // The Open dialog answers with the file the person chose.
         let chosen = chosen.clone();
-        s.pick_file = Some(roostr_core::create::PickFile(Rc::new(move |_| {
-            Task::ready(Some(chosen.clone()))
-        })));
+        s.pick_file = Some(roostr_core::create::PickFile {
+            pick: Rc::new(move |_, _| Task::ready(vec![chosen.clone()])),
+            sources: &[PickSource::Files],
+        });
     });
     app.navigate(Route::Object(PAGE.into()));
     let clip = keys(&app)
@@ -413,6 +415,73 @@ fn the_paperclip_attaches_a_file_chosen_in_the_open_dialog() {
     assert!(
         key_starting(&app, "attachment-").is_some(),
         "no attachment above the field"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A phone's paperclip offers Photos, Camera and Files (Anytype's chat menu); Photos asks the
+/// library for several at once, and every photo chosen goes with the next message.
+#[test]
+fn on_a_phone_the_paperclip_offers_photos_camera_and_files() {
+    let vault = Vault::new(vec![page(Vec::new())]);
+    let dir = std::env::temp_dir().join(format!("roostr-chat-photos-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let photos = vec![dir.join("IMG_0001.jpg"), dir.join("IMG_0002.jpg")];
+    for p in &photos {
+        std::fs::write(p, PNG).expect("write the image");
+    }
+    let asked: Rc<RefCell<Vec<Pick>>> = Rc::default();
+    let (chosen, record) = (photos.clone(), asked.clone());
+    let mut app = App::open_with(Arc::new(Handle(vault.clone())), 1568., 934., move |s| {
+        s.add_file = Some(AddFile(Rc::new(
+            |name, mime, _bytes, space, s: &mut State| {
+                s.slot::<Uploads>().0.push((name, mime, space));
+                Task::ready(Ok("file-9".to_string()))
+            },
+        )));
+        let (chosen, record) = (chosen.clone(), record.clone());
+        s.pick_file = Some(roostr_core::create::PickFile {
+            pick: Rc::new(move |_, pick| {
+                record.borrow_mut().push(pick);
+                Task::ready(chosen.clone())
+            }),
+            sources: &[PickSource::Photos, PickSource::Camera, PickSource::Files],
+        });
+    });
+    app.navigate(Route::Object(PAGE.into()));
+    let clip = keys(&app)
+        .into_iter()
+        .find(|k| k.ends_with("/attach"))
+        .unwrap_or_else(|| panic!("no attach button; keys: {:?}", keys(&app)));
+    app.tap(&clip);
+    app.settle();
+    let items: Vec<String> = keys(&app)
+        .into_iter()
+        .filter(|k| k.contains("attach-menu") && k.contains("-item"))
+        .collect();
+    assert_eq!(items.len(), 3, "Photos, Camera and Files: {items:?}");
+    assert!(
+        asked.borrow().is_empty(),
+        "the menu opens before any picker"
+    );
+    let photos_item = items
+        .iter()
+        .find(|k| k.ends_with("-item0"))
+        .expect("Photos first");
+    app.tap(photos_item);
+    app.settle();
+    assert_eq!(
+        *asked.borrow(),
+        [Pick {
+            source: PickSource::Photos,
+            multiple: true,
+        }]
+    );
+    let uploads = app.state().slot::<Uploads>().0.clone();
+    assert_eq!(
+        uploads.iter().map(|u| u.0.as_str()).collect::<Vec<_>>(),
+        ["IMG_0001.jpg", "IMG_0002.jpg"],
+        "both photos go with the message"
     );
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -17,6 +17,7 @@ use anyhow::Context as _;
 use anyhow::{Result, anyhow};
 use roostr_core::State;
 use roostr_core::blossom;
+pub use roostr_core::create::{Pick, PickSource};
 use roostr_core::harness::{self, Harness};
 use roostr_core::io;
 use roostr_core::types::{Fields, Value, field_str};
@@ -127,35 +128,50 @@ pub fn read_path(path: &Path) -> Result<PickedFile> {
 /// browser cannot ([`io::NO_FILE_PICKER`]).
 pub const CAN_PICK_FILES: bool = !io::WEB;
 
-/// Open the system file picker (`pickFile`). Resolves `None` when cancelled,
-/// and at once where there is no picker ([`CAN_PICK_FILES`]).
+/// Open the host's picker (`pickFile`). Resolves to nothing when cancelled, and at once where
+/// there is no picker ([`CAN_PICK_FILES`]).
 #[cfg(target_family = "wasm")]
-pub fn pick_file(_s: &mut State) -> Task<Option<PickedFile>> {
-    Task::ready(None)
+pub fn pick_files(_s: &mut State, _pick: Pick) -> Task<Vec<PickedFile>> {
+    Task::ready(Vec::new())
 }
 
-/// Open the system file picker (`pickFile`, the app's [`State::pick_file`]
-/// hook) and read the chosen file. Resolves `None` when cancelled, when the
-/// file can't be read, and at once when the app installed no picker.
+/// Open the host's picker (the app's [`State::pick_file`] hook: the desktop's Open dialog,
+/// the iPhone's Photos, Camera or Files) and read what was chosen. Resolves to nothing when
+/// cancelled or when the app installed no picker; a file that can't be read is left out.
 #[cfg(not(target_family = "wasm"))]
-pub fn pick_file(s: &mut State) -> Task<Option<PickedFile>> {
-    let Some(roostr_core::create::PickFile(pick)) = s.pick_file.clone() else {
-        return Task::ready(None);
+pub fn pick_files(s: &mut State, pick: Pick) -> Task<Vec<PickedFile>> {
+    let Some(picker) = s.pick_file.clone() else {
+        return Task::ready(Vec::new());
     };
-    let chosen = pick(s);
+    let chosen = (picker.pick)(s, pick);
     s.rt.spawn(async move |cx| {
-        let path: PathBuf = chosen.await?;
+        let paths: Vec<PathBuf> = chosen.await;
         cx.background(async move {
-            match read_path(&path) {
-                Ok(file) => Some(file),
-                Err(error) => {
-                    log::warn!("{error:#}");
-                    None
-                }
-            }
+            paths
+                .iter()
+                .filter_map(|path| match read_path(path) {
+                    Ok(file) => Some(file),
+                    Err(error) => {
+                        log::warn!("{error:#}");
+                        None
+                    }
+                })
+                .collect()
         })
         .await
     })
+}
+
+/// One file from the host's picker (see [`pick_files`]).
+pub fn pick_file(s: &mut State, pick: Pick) -> Task<Option<PickedFile>> {
+    let picked = pick_files(
+        s,
+        Pick {
+            multiple: false,
+            ..pick
+        },
+    );
+    s.rt.spawn(async move |_| picked.await.into_iter().next())
 }
 
 /// A pasted clipboard image as a file (Rune hands every pasted image over as PNG).

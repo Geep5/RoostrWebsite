@@ -271,14 +271,17 @@ fn random(s: &mut State, key: &str, on_pick: &Option<PickFn>) {
 
 /// Picks a file through the host's file dialog and turns it into an icon data URL.
 fn upload(s: &mut State, key: String, on_pick: Option<PickFn>) {
-    let picker = s.pick_file.as_ref().map(|p| p.0.clone());
+    let picker = s.pick_file.as_ref().map(|p| p.pick.clone());
     let Some(picker) = picker.filter(|_| !roostr_core::io::WEB) else {
         state_mut(s, &key).upload_error = roostr_core::io::NO_FILE_PICKER.to_string();
         return;
     };
-    let chosen = picker(s);
+    let image = roostr_core::create::Pick::one_image(s);
+    let chosen = picker(s, image);
     s.rt.spawn(async move |cx| {
-        let Some(path) = chosen.await else { return };
+        let Some(path) = chosen.await.into_iter().next() else {
+            return;
+        };
         let open = cx.update(|s| match s.slot::<Pickers>().0.get_mut(&key) {
             Some(me) => {
                 me.upload_error.clear();

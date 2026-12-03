@@ -299,6 +299,8 @@ pub(crate) struct Disc {
     pub opened_rank: HashMap<String, usize>,
     /// The reply-audience menu is open.
     pub audience_open: bool,
+    /// The paperclip's Photos / Camera / Files menu is open.
+    pub attach_open: bool,
 
     pub presence: Vec<AgentPresence>,
     /// The agent this device just @-mentioned and the send time: shown typing until it posts
@@ -449,6 +451,7 @@ pub(crate) fn create(s: &mut State, key: String, object_id: String, options: Dis
         tagged_objects: Vec::new(),
         opened_rank: HashMap::new(),
         audience_open: false,
+        attach_open: false,
         presence: Vec::new(),
         expecting: None,
         expect_timer: None,

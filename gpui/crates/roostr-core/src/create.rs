@@ -535,26 +535,90 @@ pub struct AddFile(
 #[allow(clippy::type_complexity)]
 pub struct FileBytes(pub std::rc::Rc<dyn Fn(Fields, &State) -> Task<Result<(Vec<u8>, String)>>>);
 
-/// The host's "open a file" dialog, installed by the app in
-/// [`State::pick_file`]: resolves to the chosen file, `None` when cancelled.
+/// Where a picked file comes from. The desktop has only [`PickSource::Files`] (its Open
+/// dialog); the iPhone has all three (Anytype's Photos, Camera and Files).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickSource {
+    /// The system's file browser (the desktop's Open dialog, the iPhone's Files).
+    Files,
+    /// The photo library: photos and videos.
+    Photos,
+    /// A new photo or video from the camera.
+    Camera,
+}
+
+impl PickSource {
+    /// The menu label.
+    pub fn label(self) -> &'static str {
+        match self {
+            PickSource::Files => "Files",
+            PickSource::Photos => "Photos",
+            PickSource::Camera => "Camera",
+        }
+    }
+}
+
+/// One request to the host's picker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pick {
+    pub source: PickSource,
+    /// The person may choose several (a host that can't returns one).
+    pub multiple: bool,
+}
+
+impl Pick {
+    pub const ONE_FILE: Pick = Pick {
+        source: PickSource::Files,
+        multiple: false,
+    };
+    /// One image: the photo library where there is one, else the file browser.
+    pub fn one_image(s: &State) -> Pick {
+        let source = if s
+            .pick_file
+            .as_ref()
+            .is_some_and(|p| p.offers(PickSource::Photos))
+        {
+            PickSource::Photos
+        } else {
+            PickSource::Files
+        };
+        Pick {
+            source,
+            multiple: false,
+        }
+    }
+}
+
+/// The host's pickers, installed by the app in [`State::pick_file`]: `pick` resolves to the
+/// chosen files (local paths the app may read), none when cancelled; `sources` are the ones
+/// this host has, first the one a plain "choose a file" uses.
 #[derive(Clone)]
 #[allow(clippy::type_complexity)]
-pub struct PickFile(pub std::rc::Rc<dyn Fn(&mut State) -> Task<Option<std::path::PathBuf>>>);
+pub struct PickFile {
+    pub pick: std::rc::Rc<dyn Fn(&mut State, Pick) -> Task<Vec<std::path::PathBuf>>>,
+    pub sources: &'static [PickSource],
+}
+
+impl PickFile {
+    pub fn offers(&self, source: PickSource) -> bool {
+        self.sources.contains(&source)
+    }
+}
 
 /// A file is its bytes: pick first, then add it (through the harness, or
 /// Blossom on this device's own replica) and open it. Cancelled pick → "".
 #[cfg(not(target_family = "wasm"))]
 fn create_file(channel_id: String, s: &mut State) -> Task<Result<String>> {
-    let Some(PickFile(pick)) = s.pick_file.clone() else {
+    let Some(picker) = s.pick_file.clone() else {
         return Task::ready(Err(anyhow!(
             "This app has no file dialog to choose a file with."
         )));
     };
-    let picked = pick(s);
+    let picked = (picker.pick)(s, Pick::ONE_FILE);
     let harness = s.harness.clone();
     let add = s.add_file.clone();
     s.rt.spawn(async move |cx| {
-        let Some(path) = picked.await else {
+        let Some(path) = picked.await.into_iter().next() else {
             return Ok(String::new());
         };
         let name = path

@@ -13,6 +13,7 @@
 //!   method events.
 //! - [`local`], [`network`], [`reminders`], [`reduce_motion`]: the Keychain and `UserDefaults`
 //!   values, reconnecting on network changes, reminders as local notifications, Reduce Motion.
+//! - [`picker`]: the photo library, camera and Files pickers behind "add a file".
 //!
 //! On other targets the crate holds only what its tests check on the host: the keyboard
 //! bridge's model and the deep links.
@@ -34,6 +35,8 @@ mod local;
 mod network;
 #[cfg(target_os = "ios")]
 mod pasteboard;
+#[cfg(target_os = "ios")]
+mod picker;
 #[cfg(target_os = "ios")]
 mod reduce_motion;
 #[cfg(target_os = "ios")]

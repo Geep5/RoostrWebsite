@@ -15,6 +15,7 @@ use roostr_ui::{Theme, radius, rems, shadow, ty};
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 
 use crate::editor::{Editor, with_editor};
+use roostr_core::create::PickSource;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SlashPick {
@@ -24,7 +25,8 @@ pub(crate) enum SlashPick {
     Relation(String),
     PropertyAdd,
     LinkObject,
-    File,
+    /// A file from this picker.
+    File(roostr_core::create::PickSource),
 }
 
 /// How a preview tile draws (`pv-*` classes).
@@ -224,7 +226,7 @@ fn base_entries() -> Vec<SlashEntry> {
             &[
                 "image", "img", "picture", "photo", "pdf", "file", "upload", "attach",
             ],
-            SlashPick::File,
+            SlashPick::File(PickSource::Files),
         ),
     ]
 }
@@ -233,8 +235,51 @@ impl Editor {
     /// The menu's entries for `filter` (label, description or alias match).
     pub(crate) fn slash_entries(&self, filter: &str) -> Vec<SlashEntry> {
         let mut all = base_entries();
-        // No file picker in the browser.
-        all.retain(|e| crate::files::CAN_PICK_FILES || e.pick != SlashPick::File);
+        let sources = self.pick_sources;
+        let file_entry = |e: &SlashEntry| matches!(e.pick, SlashPick::File(_));
+        if !crate::files::CAN_PICK_FILES || sources.is_empty() {
+            // No file picker (the browser).
+            all.retain(|e| !file_entry(e));
+        } else if sources.len() > 1 {
+            // The iPhone: one entry per picker, as Anytype's slash menu has them.
+            let at = all.iter().position(file_entry).unwrap_or(all.len());
+            all.retain(|e| !file_entry(e));
+            let mut entries = Vec::new();
+            for &source in sources {
+                entries.push(match source {
+                    PickSource::Photos => entry(
+                        "Other",
+                        "Image",
+                        "Photos or videos from your library",
+                        "🖼️",
+                        Preview::Link,
+                        &[
+                            "image", "img", "picture", "photo", "video", "library", "upload",
+                        ],
+                        SlashPick::File(source),
+                    ),
+                    PickSource::Camera => entry(
+                        "Other",
+                        "Camera",
+                        "Take a photo or video",
+                        "📷",
+                        Preview::Link,
+                        &["camera", "photo", "picture", "video", "take"],
+                        SlashPick::File(source),
+                    ),
+                    PickSource::Files => entry(
+                        "Other",
+                        "File",
+                        "A PDF or any file from Files",
+                        "📎",
+                        Preview::Link,
+                        &["file", "pdf", "upload", "attach", "document"],
+                        SlashPick::File(source),
+                    ),
+                });
+            }
+            all.splice(at..at, entries);
+        }
         // Anytype's "Relations" section: "New relation" first, then the object's present properties.
         all.push(entry(
             "Properties",

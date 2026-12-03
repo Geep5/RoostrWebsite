@@ -44,8 +44,8 @@ use roostr_core::create::{AddFile, FileBytes};
 pub use editor::Editors;
 pub use file_view::{FileViews, close_file, file_view, open_file};
 pub use files::{
-    CAN_PICK_FILES, PickedFile, Uploaded, file_image, pasted_image, pasted_png, pick_file,
-    upload_file,
+    CAN_PICK_FILES, Pick, PickSource, PickedFile, Uploaded, file_image, pasted_image, pasted_png,
+    pick_file, pick_files, upload_file,
 };
 pub use render::view;
 

@@ -208,7 +208,8 @@ fn dismiss_chooser(s: &mut State, id: &str) {
 }
 
 fn pick_cover(s: &mut State, id: &str) {
-    let pick = roostr_editor::pick_file(s);
+    let image = roostr_editor::Pick::one_image(s);
+    let pick = roostr_editor::pick_file(s, image);
     let id = id.to_string();
     s.rt.spawn(async move |cx| {
         if let Some(file) = pick.await {

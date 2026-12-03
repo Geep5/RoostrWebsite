@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use roostr_core::State;
-use roostr_core::create::PickFile;
+use roostr_core::create::{Pick, PickFile, PickSource};
 use roostr_core::daemon::{DaemonBackend, DaemonConfig};
 use roostr_core::harness::Harness;
 use roostr_core::mode::{self, Mode};
@@ -107,7 +107,10 @@ fn init() -> State {
         }
     };
     roostr_app::register(&mut s);
-    s.pick_file = Some(PickFile(std::rc::Rc::new(pick_file)));
+    s.pick_file = Some(PickFile {
+        pick: std::rc::Rc::new(pick_file),
+        sources: &[PickSource::Files],
+    });
     if let Some(path) = route_arg() {
         roostr_shell::open_when_ready(&mut s, Route::parse(&path));
     }
@@ -127,19 +130,19 @@ fn setup(s: &mut State, waker: rune::Waker) {
     }
 }
 
-/// The system's Open dialog (a sheet over the window), for "File" blocks
-/// and covers.
-fn pick_file(s: &mut State) -> roostr_rt::Task<Option<std::path::PathBuf>> {
+/// The system's Open dialog (a sheet over the window), for "File" blocks, attachments and
+/// covers: one file (the desktop has no photo library or camera to pick from).
+fn pick_file(s: &mut State, _pick: Pick) -> roostr_rt::Task<Vec<std::path::PathBuf>> {
     s.rt.spawn(async |_| {
         let options = FileDialogOptions {
             title: "Choose a file".into(),
             ..FileDialogOptions::default()
         };
         match FileDialogs::native().open(options).await {
-            Ok(path) => path,
+            Ok(path) => path.into_iter().collect(),
             Err(error) => {
                 log::warn!("file dialog: {error}");
-                None
+                Vec::new()
             }
         }
     })

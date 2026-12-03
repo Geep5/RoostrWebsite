@@ -183,6 +183,10 @@ pub struct Editor {
     pub(crate) paste_menu: Option<PasteMenu>,
     pub(crate) spell_menu: Option<SpellMenu>,
     pub(crate) file_notice: String,
+    /// Files on their way up, by the block that shows them ("Uploading…", or why not and Retry).
+    pub(crate) uploads: HashMap<String, crate::ops::PendingUpload>,
+    /// The pickers this app has (the slash menu offers one entry per source).
+    pub(crate) pick_sources: &'static [roostr_core::create::PickSource],
     // Drag & drop.
     pub(crate) dragging: Option<String>,
     pub(crate) drop_hint: Option<DropHint>,
@@ -346,6 +350,8 @@ impl Editor {
             paste_menu: None,
             spell_menu: None,
             file_notice: String::new(),
+            uploads: HashMap::new(),
+            pick_sources: s.pick_file.as_ref().map_or(&[], |p| p.sources),
             dragging: None,
             drop_hint: None,
             last_valid_drop: None,

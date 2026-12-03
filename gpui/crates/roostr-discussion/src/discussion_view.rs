@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use roostr_core::State;
+use roostr_core::create::{Pick, PickSource};
 use roostr_core::nav::{self, Route};
 use roostr_core::objects::{is_image_icon, object_icon};
 use roostr_ui::color::{Bubble, bubble};
@@ -2078,20 +2079,46 @@ fn composer(d: &Disc, s: &State, cx: &mut Cx<State>, t: &Theme, layer: &mut Vec<
                 .pt(4.)
                 .pb(8.)
                 .min_h(48.)
-                .child(attach_button(d, s, t).unwrap_or_else(el))
+                .child(attach_button(d, s, t, layer).unwrap_or_else(el))
                 .child(send),
         );
     frame
 }
 
-/// The paperclip left of Send: the system's Open dialog, and the chosen file goes with the
-/// next message as a dropped one does. Only where this app can pick files (not the browser).
-fn attach_button(d: &Disc, s: &State, t: &Theme) -> Option<El> {
-    if !d.takes_files() || roostr_core::io::WEB || s.pick_file.is_none() {
+/// The paperclip left of Send: what is chosen goes with the next message, as dropped files
+/// do. With one picker (the desktop's Open dialog) it opens it; with several (the iPhone's
+/// Photos, Camera and Files, as Anytype's chat has) it offers them. Only where this app can
+/// pick files (not the browser).
+fn attach_button(d: &Disc, s: &State, t: &Theme, layer: &mut Vec<El>) -> Option<El> {
+    if !d.takes_files() || roostr_core::io::WEB {
         return None;
     }
+    let sources = s.pick_file.as_ref()?.sources;
     let key = d.key.clone();
-    let button = row()
+    let choose = move |source: PickSource| {
+        let key = key.clone();
+        move |s: &mut State| {
+            with(s, &key, |d, _| d.attach_open = false);
+            let Some(picker) = s.pick_file.clone() else {
+                return;
+            };
+            // Several photos at once, as Anytype's chat takes them.
+            let chosen = (picker.pick)(
+                s,
+                Pick {
+                    source,
+                    multiple: source != PickSource::Camera,
+                },
+            );
+            let key = key.clone();
+            s.rt.spawn(async move |cx| {
+                let paths = chosen.await;
+                cx.update(|s| with(s, &key, |d, s| d.drop_files(paths, s)));
+            })
+            .detach();
+        }
+    };
+    let mut button = row()
         .key(path(&d.key, "attach"))
         .role("button")
         .label("Attach a file")
@@ -2100,19 +2127,30 @@ fn attach_button(d: &Disc, s: &State, t: &Theme) -> Option<El> {
         .radius(radius::SM)
         .hover(t.hover)
         .cursor(rune::Cursor::Pointer)
-        .on_press(move |s: &mut State| {
-            let Some(roostr_core::create::PickFile(pick)) = s.pick_file.clone() else {
-                return;
-            };
-            let chosen = pick(s);
-            let key = key.clone();
-            s.rt.spawn(async move |cx| {
-                let Some(path) = chosen.await else { return };
-                cx.update(|s| with(s, &key, |d, s| d.drop_files(vec![path], s)));
-            })
-            .detach();
-        })
         .child(glyph(Glyph::Paperclip, 16.).color(t.muted));
+    let [only] = sources else {
+        let k_open = d.key.clone();
+        button = button.on_press(move |s: &mut State| {
+            with(s, &k_open, |d, _| d.attach_open = !d.attach_open);
+        });
+        let mut menu = PopupMenu::new();
+        for &source in sources {
+            menu = menu.item(PopupMenuItem::new(source.label()).on_press(choose(source)));
+        }
+        let k_close = d.key.clone();
+        return Some(
+            DropdownMenu::new(path(&d.key, "attach-menu"))
+                .trigger(button)
+                .menu(menu)
+                .open(d.attach_open)
+                .placement(Placement::TopStart)
+                .on_close(move |s: &mut State| {
+                    with(s, &k_close, |d, _| d.attach_open = false);
+                })
+                .build(t, layer),
+        );
+    };
+    let button = button.on_press(choose(*only));
     Some(roostr_ui::tooltip(button, "Attach a file"))
 }
 
