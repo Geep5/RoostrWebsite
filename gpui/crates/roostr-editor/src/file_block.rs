@@ -255,7 +255,7 @@ impl Editor {
 
 /// A file on its way up (Anytype's uploading attachment): a spinner card while it uploads, why
 /// it failed with Retry and Remove, or - on another device, or after Roostr restarted
-/// mid-upload, where the bytes aren't here - that it didn't finish, with Remove.
+/// mid-upload, where the bytes aren't here - that it's coming from elsewhere, with Remove.
 fn uploading_view(t: &Theme, e: &Editor, block_id: &str, name: &str) -> El {
     let pending = e.uploads.get(block_id);
     if pending.is_some_and(|p| p.error.is_empty()) {
@@ -269,7 +269,11 @@ fn uploading_view(t: &Theme, e: &Editor, block_id: &str, name: &str) -> El {
     }
     let why = match pending {
         Some(p) => p.error.clone(),
-        None => format!("{name} didn't finish uploading."),
+        // Not this device's upload: it's on its way from another, or that device stopped
+        // before it finished.
+        None => {
+            format!("{name} is uploading from another device - if it never arrives, remove it.")
+        }
     };
     let mut line = row().items_center().gap(6.).child(
         el().grow(1.).shrink().min_w(0.).child(
