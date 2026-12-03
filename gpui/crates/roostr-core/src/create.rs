@@ -29,7 +29,7 @@ pub const FALLBACK_TYPE: &str = "page";
 /// The built-in Tools (by name) a new agent gets when its template sets none.
 pub const DEFAULT_TOOLS: &[&str] = &["shell_exec", "web_fetch"];
 /// The Model a new agent starts with when its template sets none.
-pub const DEFAULT_AGENT_MODEL: &str = "claude-sonnet-4-5";
+pub const DEFAULT_AGENT_MODEL: &str = "claude-opus-5-5";
 
 /// A template's own identity and bookkeeping, never a default for what it creates.
 const TEMPLATE_OWN: &[&str] = &[
