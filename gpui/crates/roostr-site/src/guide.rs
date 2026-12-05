@@ -102,7 +102,7 @@ pub(crate) static BLOCKS: &[Block] = &[
         "**Check first** runs a small tool before each run, without AI. If it finds nothing new, the agent isn't woken at all - no cost, no noise. If it finds something, the agent gets that list along with its instructions.",
         "**Run now** (open the Repeat row) starts a run right away, from any device - the computer that runs the task does it. Only one run happens at a time; while one is going, the Repeat row says _Running now_.",
         "**Stuck runs:** if a run never finishes - say it's waiting for an agent whose computer is off - the Repeat row says _Stuck since …_ and the Error says what it's waiting for. Fix that, then press **Retry run** (redoes the stuck run, then the schedule carries on) or **Skip this run**.",
-        "Every run is recorded; a failed run shows in the Error property until the next good one.",
+        "Every run is a **Run** you can open: its plan (the instructions it started with), the agent's work in its chat, and how it ended - Done, Failed (with why), or Waiting while a daily run isn't marked done yet. A failed run also shows in the object's Error property until the next good one.",
     ]),
     H2(Some("jev"), "Jev Skills: scores your agents fill in"),
     Ul(&[
