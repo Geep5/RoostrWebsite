@@ -873,7 +873,13 @@ fn cell_save(s: &mut State, id: &str, v: Value) {
     after(s, id, task);
 }
 
+/// A cell's value as the one line its cell shows (a multi-line value laid out every line and
+/// made its row tall).
 fn cell_text(s: &State, t: &Table, r: &QueryRow, key: &str, relations: &[RelationDef]) -> String {
+    roostr_ui::one_line(&cell_value(s, t, r, key, relations))
+}
+
+fn cell_value(s: &State, t: &Table, r: &QueryRow, key: &str, relations: &[RelationDef]) -> String {
     match key {
         "serving" => {
             return t

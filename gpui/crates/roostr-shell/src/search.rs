@@ -632,8 +632,9 @@ fn capitalize(text: &str) -> String {
 }
 
 /// `<mark>`: accent + semibold (white on the highlighted row); on a phone a translucent
-/// blue wash instead.
+/// blue wash instead. One line: a name or snippet with new lines would make its row tall.
 fn highlighted(t: &Theme, content: String, q: &str, selected: bool, mobile: bool) -> El {
+    let content = roostr_ui::one_line(&content);
     let spans = match find_ci(&content, q) {
         Some(r) => {
             let span = Span::new(r.start, r.end).weight(ty::SEMIBOLD);

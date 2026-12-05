@@ -505,3 +505,74 @@ fn the_new_object_entry_starts_full_width() {
     assert!(entry[2] >= 440., "the entry row is full width: {entry:?}");
     assert!(input[2] >= 400., "the input fills it: {input:?}");
 }
+
+/// A text cell shows its value on one line. Field report: a row whose Repeat
+/// instructions ran over several lines stood ~200pt tall with blank space -
+/// each line was cut off sideways but every line still took room downwards.
+#[test]
+fn a_multi_line_text_value_keeps_its_row_one_line_tall() {
+    let objects = vec![
+        object(
+            "type-task",
+            "type",
+            &[
+                ("name", Value::string("Task")),
+                ("key", Value::string("task")),
+            ],
+        ),
+        object(
+            "q1",
+            "query",
+            &[
+                ("name", Value::string("Repeating")),
+                ("setOf", Value::values(vec![Value::string("task")])),
+                (
+                    "viewRelations",
+                    columns(&["repeat_instructions".into()], 200),
+                ),
+            ],
+        ),
+        object(
+            "short",
+            "task",
+            &[
+                ("name", Value::string("Update featured")),
+                (
+                    "repeat_instructions",
+                    Value::string("Check the featured list."),
+                ),
+            ],
+        ),
+        object(
+            "long",
+            "task",
+            &[
+                ("name", Value::string("Daily digest")),
+                (
+                    "repeat_instructions",
+                    Value::string(
+                        "\n\nEvery day at 6 PM, send Grant the digest.\n\n- what changed\n- what is due\n- what failed\n\nKeep it short.\n",
+                    ),
+                ),
+            ],
+        ),
+    ];
+    let vault = Vault::new(
+        objects,
+        vec![relation(
+            "rel-ri",
+            "repeat_instructions",
+            "longtext",
+            "Repeat instructions",
+        )],
+        query_rows("task"),
+    );
+    let mut app = App::new(vault, "q1", DataViewKind::Query, (1400., 600.));
+    app.until_shown("cell-long-repeat_instructions");
+    let short = app.rect("row-short").expect("the one-line row");
+    let long = app.rect("row-long").expect("the multi-line row");
+    assert!(
+        (long[3] - short[3]).abs() < 1.,
+        "both rows are one line tall: {short:?} vs {long:?}"
+    );
+}

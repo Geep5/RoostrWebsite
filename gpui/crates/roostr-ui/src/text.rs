@@ -7,6 +7,13 @@ use rune::{Color, El, Family, Span, TextStyle, row, text};
 use crate::theme::{Theme, ty};
 use crate::ty::Weights as _;
 
+/// `s` as one line: every run of whitespace (new lines included) becomes one space, and the
+/// ends are trimmed. For text shown in a single-line slot (a table cell, a search result): a
+/// truncated text still lays out every line it holds, so a multi-line value made its row tall.
+pub fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// A section heading (`roostr_core::ui::section_label`): 11px, 600, uppercase, letter-spacing
 /// 0.05em, muted.
 pub fn section_label(t: &Theme, s: impl Into<String>) -> El {
