@@ -96,14 +96,14 @@ The mode choice is `<config dir>/Roostr/mode` (`localStorage`
 | `roostr-replica` | The daemon-less backend (`engine/backend.ts`, iOS `Backend.swift`): replay, query cache, mutations, shared spaces, identity and device-local storage; `sync/` is the relay sync (`sync.ts`, `SyncEngine.swift`) |
 | `roostr-nostr` | The replica's Nostr host side (`engine/{keys,negentropy,spacekeys,profile}.ts`, sync.ts' relay and gift-wrap code, the iOS `RoostrSync` equivalents): keys and BIP-340 signing, NIP-01 events, NIP-44, NIP-59, space keyring, NIP-77 negentropy, the relay client (native and browser websockets), NIP-11/Blossom discovery. `cargo test -p roostr-nostr -- --ignored` also checks Roostr's live relay |
 | `roostr-direct` | Direct lines: an agent's live progress over a WebRTC data channel (`roostr-live`) from the computer running it, introduced by kind-25079 signals. The viewer state machine (hello every minute, answer offers addressed to this device, trickle ICE, bye), str0m natively (one UDP socket, STUN for a server-reflexive candidate, no TURN; DTLS over Windows' own crypto there, RustCrypto elsewhere) and `RTCPeerConnection` in the browser |
-| `roostr-properties` | Property values and pickers, properties pane, object meta, type and property pages, repeat, credentials, capabilities, emoji picker |
+| `roostr-properties` | Property values and pickers, properties pane, object meta, type and property pages, repeat, credentials, capabilities, emoji picker; cover images (`cover_image`: a page's cover File loaded once into the shared `Images` cache, for the object page's banner and the pinned gallery's cards) |
 | `roostr-editor` | Block editor, slash/block menus, tables, links and mentions, spellcheck, tool-code lint, file blocks and the File page (harness + Blossom) |
 | `roostr-sets` | Query/set/collection/type views: controls, table, kanban, gallery, calendar, row menu |
 | `roostr-discussion` | Discussion, agent exchanges, chat & properties drawer, chat page |
 | `roostr-graph` | Schema/object graph |
 | `roostr-settings` | Settings, space page, install-computer card, identity gate, export |
 | `roostr-site` | Landing, guide, privacy, office and join pages |
-| `roostr-shell` | Space rail, sidebar, tab strip, header, search, New menu, pinned widgets; at a window 720pt wide or less (a phone in portrait), the mobile shell instead: Spaces list → space home → object, as the web app showed on phones |
+| `roostr-shell` | Space rail, sidebar, tab strip, header, search, New menu, pinned widgets (a gallery's cards show their objects' covers); at a window 720pt wide or less (a phone in portrait), the mobile shell instead: Spaces list → space home → object, as the web app showed on phones |
 | `roostr-app` | What both front ends run: feature init, the page per route, the object page with its cover (`object_page/cover.rs`: banner, Add/Change cover, Reposition, the generate panel over `roostr_core::cover`'s `cover` / `cover_y` / `cover_request` / `cover_generation` fields) |
 | `roostr` | The desktop app: window, menus |
 | `roostr-web` | roostr.space (wasm): entry point, the website pages before any vault, replica or pairing gate, address-bar routing, the WebGL2 colour fix (`gamma_canvas.rs`), `www/` page template and loader |
