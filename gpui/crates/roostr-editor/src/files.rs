@@ -362,25 +362,6 @@ pub fn file_block_blob(
     })
 }
 
-/// A File object's bytes for an image (a page's cover, a generated try):
-/// its fields, then its bytes the usual way. Resolves (bytes, mime); an
-/// error when the File is not an image.
-pub fn file_image(file_id: &str, s: &State) -> Task<Result<(Vec<u8>, String)>> {
-    let fetch = s.store.fetch_object(file_id);
-    let relays = relays(s);
-    let harness = s.harness.clone();
-    s.rt.spawn(async move |cx| {
-        let fields = fetch.await?.fields;
-        let (bytes, mime) = cx
-            .background(async move { fetch_file_blob(&fields, &relays, harness.as_deref()).await })
-            .await?;
-        if !mime.to_ascii_lowercase().starts_with("image/") {
-            return Err(anyhow!("{mime} is not an image"));
-        }
-        Ok((bytes, mime))
-    })
-}
-
 /// The identity's relays (Blossom server discovery).
 pub fn relays(s: &State) -> Vec<String> {
     s.store

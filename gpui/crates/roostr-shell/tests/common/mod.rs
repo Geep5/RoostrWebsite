@@ -107,11 +107,31 @@ impl Harness {
         Self::build(backend, size, serde_json::json!({}), pages)
     }
 
+    /// [`Self::new`] with `setup` run on the state before the shell registers
+    /// (hooks other crates install, as `State::file_bytes`).
+    pub fn with_setup(
+        backend: Arc<dyn Backend>,
+        size: (f32, f32),
+        setup: impl FnOnce(&mut State),
+    ) -> Harness {
+        Self::build_with(backend, size, serde_json::json!({}), test_pages(), setup)
+    }
+
     pub fn build(
         backend: Arc<dyn Backend>,
         size: (f32, f32),
         ui: serde_json::Value,
         pages: Pages,
+    ) -> Harness {
+        Self::build_with(backend, size, ui, pages, |_| {})
+    }
+
+    fn build_with(
+        backend: Arc<dyn Backend>,
+        size: (f32, f32),
+        ui: serde_json::Value,
+        pages: Pages,
+        setup: impl FnOnce(&mut State),
     ) -> Harness {
         let dir = tempfile::tempdir().expect("temp dir");
         let ui_path = dir.path().join("ui-state.json");
@@ -130,6 +150,7 @@ impl Harness {
         });
         s.rt.set_waker(waker.clone());
         s.put(Images::new(waker, 2.0));
+        setup(&mut s);
         roostr_shell::register(&mut s, pages);
         let rt = Runtime::new(s, roostr_shell::view, size, Env::new(true, 2.0));
         let mut h = Harness {

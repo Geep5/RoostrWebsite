@@ -10,11 +10,11 @@ use roostr_core::create::add_failure_text;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::types::Object;
 use roostr_editor::PickedFile;
+use roostr_properties::cover_image::{self, cover_rect};
 use roostr_ui::overlay::{anchored, dismissable};
 use roostr_ui::ty::Weights as _;
 use roostr_ui::{
-    Glyph, Images, Placement, Spinner, Textarea, TextareaState, Theme, color, glyph, radius,
-    shadow, ty,
+    Glyph, Placement, Spinner, Textarea, TextareaState, Theme, color, glyph, radius, shadow, ty,
 };
 use rune::{Cursor, Drag, El, Phase, Tx, col, el, row, text};
 
@@ -38,8 +38,8 @@ const TRIGGER: &str = "cover-trigger";
 /// The cover's state on one page.
 #[derive(Default)]
 pub(super) struct CoverUi {
-    /// The banner's File and whether its image is in [`Images`] (under [`image_uri`]).
-    banner: Option<(String, Banner)>,
+    /// The banner's File (its image: [`cover_image`]).
+    banner: Option<String>,
     /// The pointer is over the icon and title (desktop: shows Add cover).
     pub(super) head_hovered: bool,
     /// The pointer is over the banner (desktop: shows its actions).
@@ -50,13 +50,6 @@ pub(super) struct CoverUi {
     prompt: Option<TextareaState>,
     /// Asking for a cover failed before any computer saw it.
     ask_error: String,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Banner {
-    Loading,
-    Ready,
-    Unreadable,
 }
 
 /// Reposition: the focus being dragged, unsaved.
@@ -83,20 +76,6 @@ enum Tab {
     Generate,
 }
 
-/// Where a File's bytes are kept in [`Images`].
-fn image_uri(file_id: &str) -> String {
-    format!("roostr-file:{file_id}")
-}
-
-/// The banner image positioned like CSS `object-fit: cover` with
-/// `object-position: 50% (y * 100)%`: `[x, y, w, h]` inside a banner of `banner` `[w, h]`.
-pub(super) fn cover_rect(banner: [f32; 2], image: [f32; 2], y: f32) -> [f32; 4] {
-    let [w, h] = banner;
-    let scale = (w / image[0]).max(h / image[1]);
-    let (iw, ih) = (image[0] * scale, image[1] * scale);
-    [(w - iw) / 2., (h - ih) * y, iw, ih]
-}
-
 /// How much taller the image is than the banner once it fills its width.
 pub(super) fn overflow(banner: [f32; 2], image: [f32; 2]) -> f32 {
     if image[0] <= 0. || image[1] <= 0. {
@@ -107,8 +86,7 @@ pub(super) fn overflow(banner: [f32; 2], image: [f32; 2]) -> f32 {
 
 /// The decoded size of the banner's image, once it decoded.
 fn image_size(s: &State, file: &str) -> Option<[f32; 2]> {
-    let image = s.get::<Images>()?.image(&image_uri(file), BANNER_H)?;
-    let [w, h] = image.size()?;
+    let [w, h] = cover_image::image(s, file)?.size()?;
     Some([w as f32, h as f32])
 }
 
@@ -123,50 +101,13 @@ pub(super) fn sync(s: &mut State, id: &str, object: &Object) {
     if file.is_none() {
         page.cover.reposition = None;
     }
-    if page.cover.banner.as_ref().map(|(f, _)| f) == file.as_ref() {
+    if page.cover.banner == file {
         return;
     }
-    let Some(file) = file else {
-        page.cover.banner = None;
-        return;
-    };
-    let cached = s
-        .get::<Images>()
-        .and_then(|images| images.image(&image_uri(&file), BANNER_H))
-        .is_some();
-    let page = page_mut(s, id).expect("checked above");
-    if cached {
-        page.cover.banner = Some((file, Banner::Ready));
-        return;
+    page.cover.banner = file.clone();
+    if let Some(file) = file {
+        cover_image::request(s, &file);
     }
-    page.cover.banner = Some((file.clone(), Banner::Loading));
-    let load = roostr_editor::file_image(&file, s);
-    let id = id.to_string();
-    s.rt.spawn(async move |cx| {
-        let loaded = load.await;
-        cx.update(|s| {
-            let state = match loaded {
-                Ok((bytes, _mime)) => match s.get::<Images>() {
-                    Some(images) => {
-                        images.insert(&image_uri(&file), bytes);
-                        Banner::Ready
-                    }
-                    None => Banner::Unreadable,
-                },
-                Err(error) => {
-                    log::warn!("cover {file}: {error:#}");
-                    Banner::Unreadable
-                }
-            };
-            if let Some(page) = page_mut(s, &id)
-                && let Some((shown, slot)) = &mut page.cover.banner
-                && *shown == file
-            {
-                *slot = state;
-            }
-        });
-    })
-    .detach();
 }
 
 /// The phone's ⋯ menu asked for this page's cover menu.
@@ -376,7 +317,7 @@ fn dismiss_failure(s: &mut State, id: &str) {
 
 /// Reposition's drag: the image follows the pointer vertically.
 fn drag_banner(s: &mut State, id: &str, d: &Drag) {
-    let file = page(s, id).and_then(|p| p.cover.banner.as_ref().map(|(f, _)| f.clone()));
+    let file = page(s, id).and_then(|p| p.cover.banner.clone());
     let image = file.and_then(|f| image_size(s, &f)).unwrap_or_default();
     let overflow = overflow([d.w, d.h], image);
     let Some(r) = page_mut(s, id).and_then(|p| p.cover.reposition.as_mut()) else {
@@ -452,11 +393,10 @@ pub(super) fn banner(c: &mut Ctx) -> Option<El> {
     if c.mobile {
         banner = banner.mt(-24.);
     }
-    let image = ui.banner.as_ref().and_then(|(file, state)| {
-        (*state == Banner::Ready)
-            .then(|| s.get::<Images>()?.image(&image_uri(file), height))
-            .flatten()
-    });
+    let image = ui
+        .banner
+        .as_deref()
+        .and_then(|file| cover_image::image(s, file));
     if let Some(image) = image {
         let painted = match (c.cx.layout_size("object-cover"), image.size()) {
             (Some(size), Some([iw, ih])) => {

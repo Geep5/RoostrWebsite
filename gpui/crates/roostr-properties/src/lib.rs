@@ -6,6 +6,7 @@
 
 mod calendar;
 mod capability;
+pub mod cover_image;
 mod credential_ui;
 mod credentials;
 mod emoji;

@@ -17,12 +17,13 @@ use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::object_icon;
 use roostr_core::relations::{object_space_id, space_relations};
 use roostr_core::types::{Object, QueryRow, RelationDef, Value, field_str};
-use roostr_core::{State, StoreEvent, api, collection, lite_ui};
+use roostr_core::{State, StoreEvent, api, collection, cover, lite_ui};
+use roostr_properties::cover_image::{self, Load, cover_rect};
 use roostr_rt::Task;
-use roostr_ui::color::mix_srgb;
+use roostr_ui::color::{hsla, mix_srgb};
 use roostr_ui::ty::{self, Weights as _};
 use roostr_ui::{ShimmerText, Skeleton, Theme, motion, radius};
-use rune::{Cursor, Cx, El, TextStyle, col, el, row, text};
+use rune::{Cursor, Cx, El, SurfaceFit, TextStyle, col, el, row, text};
 use serde_json::{Value as Json, json};
 
 use crate::drag::{self, Axis};
@@ -31,6 +32,8 @@ use crate::shell::{fill, hover_fg, icon_text};
 /// Rows a list widget fetches: all of them, short of a query matching thousands.
 const LIST_FETCH: usize = 500;
 const GALLERY_LIMIT: usize = 8;
+/// A gallery card with a cover: tall enough for the art to read.
+const COVER_CARD_H: f32 = 56.;
 const DOW: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 /// A list widget's row: the 24px line and the 1px below it.
 const ROW_PITCH: f32 = 25.;
@@ -177,6 +180,7 @@ fn load(s: &mut State, id: &str) {
                 }
                 None => w.obj = None,
             }
+            load_covers(s, &id_);
         });
     });
     if let Some(w) = s.slot::<Pinned>().widgets.get_mut(id) {
@@ -222,6 +226,29 @@ fn lite(s: &mut State, id: &str, o: &Object) {
 
 fn is_set(o: &Object) -> bool {
     matches!(o.type_key.as_str(), "query" | "set" | "collection")
+}
+
+fn is_gallery(o: &Object) -> bool {
+    is_set(o) && o.field_str("viewType") == "gallery"
+}
+
+/// A gallery widget's shown cards load their covers, each File once: one
+/// that can't be read stays the plain card until the app restarts.
+fn load_covers(s: &mut State, id: &str) {
+    let files: Vec<String> = match s.get::<Pinned>().and_then(|p| p.widgets.get(id)) {
+        Some(w) if w.obj.as_deref().is_some_and(is_gallery) => w
+            .rows
+            .iter()
+            .take(GALLERY_LIMIT)
+            .filter_map(|r| cover::cover_file(&r.fields))
+            .collect(),
+        _ => return,
+    };
+    for file in files {
+        if cover_image::status(s, &file).is_none() {
+            cover_image::request(s, &file);
+        }
+    }
 }
 
 fn space_rels(s: &State, o: &Object) -> Vec<RelationDef> {
@@ -323,7 +350,7 @@ fn query_body(s: &State, o: &Object) -> Option<Json> {
         } else {
             sorts
         };
-        let shown: Vec<&str> = [
+        let mut shown: Vec<&str> = [
             "name",
             "iconEmoji",
             "done",
@@ -333,6 +360,9 @@ fn query_body(s: &State, o: &Object) -> Option<Json> {
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect();
+        if is_gallery(o) {
+            shown.extend([cover::COVER, cover::COVER_Y]);
+        }
         let map = body.as_object_mut().expect("object body");
         map.insert("sorts".into(), json!(sorts));
         // Every row shows (no "+N more"); a cap only against a query matching thousands.
@@ -549,12 +579,19 @@ pub(crate) fn widget(
         let mut items: Vec<(Option<String>, El)> = shown
             .iter()
             .map(|r| {
-                let card = card(t, format!("w-card:{}", r.id), r.id == current_id)
-                    .child(icon_text(s, &row_icon(r), 15., ty::ui(15.).medium()).color(t.fg))
+                let key = format!("w-card:{}", r.id);
+                let backdrop = backdrop(s, cx, &key, r);
+                let fg = if matches!(backdrop, Backdrop::Art(_)) {
+                    t.white
+                } else {
+                    t.fg
+                };
+                let card = card(t, key, r.id == current_id, backdrop)
+                    .child(icon_text(s, &row_icon(r), 15., ty::ui(15.).medium()).color(fg))
                     .child(
                         text(row_name(r))
                             .font(ty::ui(13.).medium())
-                            .color(t.fg)
+                            .color(fg)
                             .truncate()
                             .shrink()
                             .min_w(0.),
@@ -565,7 +602,7 @@ pub(crate) fn widget(
         if w.rows.len() > GALLERY_LIMIT {
             items.push((
                 None,
-                card(t, "w-card-more".into(), false)
+                card(t, "w-card-more".into(), false, Backdrop::Plain)
                     .justify_center()
                     .border_dash(2., 1.)
                     .child(
@@ -761,6 +798,8 @@ fn reorder(s: &mut State, pin: &str, dragged: &str, target: &str, after: bool) {
             .fields
             .insert("collectionIds".into(), value.clone());
     }
+    // A card the move brought into the shown eight may have a cover to load.
+    load_covers(s, pin);
     api::note::set_field(pin, "collectionIds", value, s).detach_and_log_err(&s.rt);
 }
 
@@ -1017,10 +1056,70 @@ fn gallery_columns(inner: f32, needs: &[f32]) -> usize {
         .unwrap_or(1)
 }
 
+/// What a gallery card shows behind its icon and name.
+enum Backdrop {
+    /// No cover, or one that can't be read or decoded: the plain card.
+    Plain,
+    /// The cover is loading or decoding: the plain card at the cover's height.
+    Pending,
+    /// The cover's image, cropped to the card at its focus, under a scrim.
+    Art(El),
+}
+
+/// The backdrop of the gallery card keyed `key` for row `r`: its `cover`
+/// cropped like the page's banner (`object-fit: cover` at `cover_y`), under a
+/// scrim darkest behind the icon and name so they read on any picture.
+fn backdrop(s: &State, cx: &mut Cx<State>, key: &str, r: &QueryRow) -> Backdrop {
+    let Some(file) = cover::cover_file(&r.fields) else {
+        return Backdrop::Plain;
+    };
+    match cover_image::status(s, &file) {
+        Some(Load::Ready) => {}
+        Some(Load::Unreadable) => return Backdrop::Plain,
+        Some(Load::Loading) | None => return Backdrop::Pending,
+    }
+    let Some(image) = cover_image::image(s, &file).filter(|i| i.error().is_none()) else {
+        return Backdrop::Plain;
+    };
+    let Some([iw, ih]) = image.size() else {
+        return Backdrop::Pending;
+    };
+    let painted = match cx.layout_size(key) {
+        Some(size) => {
+            let [x, y, w, h] = cover_rect(size, [iw as f32, ih as f32], cover::cover_y(&r.fields));
+            el().pin(Some(x), Some(y), None, None)
+                .size(w, h)
+                .pixels(image.pixels())
+        }
+        None => el()
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+            .pixels_fit(image.pixels(), SurfaceFit::Fill),
+    };
+    let scrim = el()
+        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+        .linear_gradient(
+            std::f32::consts::FRAC_PI_2,
+            [
+                (0., hsla(0., 0., 0., 0.62)),
+                (0.6, hsla(0., 0., 0., 0.4)),
+                (1., hsla(0., 0., 0., 0.22)),
+            ],
+        );
+    Backdrop::Art(
+        el().key(format!("w-cover:{}", r.id))
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+            .clip_rounded(radius::MENU)
+            .inert()
+            .child(painted)
+            .child(scrim),
+    )
+}
+
 /// A gallery card: icon and name on `hl-light` in a 1px border that
 /// strengthens under the pointer (`hl-med` and a stronger border while
-/// current). Callers add the content and the press.
-fn card(t: &Theme, key: String, current: bool) -> El {
+/// current); a card with a cover is taller, its art under the border.
+/// Callers add the content and the press.
+fn card(t: &Theme, key: String, current: bool, backdrop: Backdrop) -> El {
     let (fill_color, border) = if current {
         (t.hl_med, mix_srgb(t.border, 0.4, t.fg))
     } else {
@@ -1039,6 +1138,19 @@ fn card(t: &Theme, key: String, current: bool) -> El {
         .border(1., border)
         .cursor(Cursor::Pointer)
         .hover_group();
+    match backdrop {
+        Backdrop::Plain => {}
+        Backdrop::Pending => e = e.h(COVER_CARD_H),
+        Backdrop::Art(art) => {
+            // The art covers the card's own border: it is drawn again over it.
+            e = e.h(COVER_CARD_H).child(art).child(
+                el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                    .radius(radius::MENU)
+                    .border(1., border)
+                    .inert(),
+            );
+        }
+    }
     if !current {
         // The hover border, drawn over the resting one while the card is hovered. It sits
         // on the card's own edge: one point outside, the fold's clip cut its left side off.
