@@ -67,7 +67,11 @@ fn relay_binary() -> PathBuf {
             .arg(format!("-out:{}", out.display()))
             .status()
             .expect("odin builds RoostrRelay (or set ROOSTR_RELAY_BIN)");
-        assert!(status.success(), "building RoostrRelay from {}", source.display());
+        assert!(
+            status.success(),
+            "building RoostrRelay from {}",
+            source.display()
+        );
     });
     out
 }
@@ -81,7 +85,11 @@ struct LocalRelay {
 
 impl LocalRelay {
     fn start() -> Self {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let mut relay = Self {
             child: None,
             port,
@@ -131,8 +139,16 @@ impl Drop for LocalRelay {
 
 // ── Replicas ────────────────────────────────────────────────────────
 
-async fn record_replica(dir: &Path, relays: &[&str], keys: &Keys) -> (ReplicaBackend, Arc<SqliteChangeStore>) {
-    let store = Arc::new(SqliteChangeStore::open(dir.join("replica.sqlite")).await.unwrap());
+async fn record_replica(
+    dir: &Path,
+    relays: &[&str],
+    keys: &Keys,
+) -> (ReplicaBackend, Arc<SqliteChangeStore>) {
+    let store = Arc::new(
+        SqliteChangeStore::open(dir.join("replica.sqlite"))
+            .await
+            .unwrap(),
+    );
     let kv = Arc::new(FileLocalKv::open(dir.join("local.json")).unwrap());
     kv.set(RELAYS, Some(&serde_json::to_string(relays).unwrap()));
     kv.set(roostr_replica::records::RECORDS_FLAG, Some("1"));
@@ -147,7 +163,10 @@ async fn record_replica(dir: &Path, relays: &[&str], keys: &Keys) -> (ReplicaBac
     .unwrap();
     assert!(backend.records().is_some(), "the flag turns record mode on");
     backend
-        .mutate("nostr_key_import", params(json!({ "key": keys.secret_hex() })))
+        .mutate(
+            "nostr_key_import",
+            params(json!({ "key": keys.secret_hex() })),
+        )
         .await
         .unwrap();
     backend.start().await.unwrap();
@@ -181,19 +200,32 @@ impl RecordHost for Spaces {
 async fn bare_sync(keys: &Keys, relay: &str) -> RecordSync {
     let store: Arc<dyn RecordStore> = Arc::new(SqliteChangeStore::in_memory().await.unwrap());
     let records = Arc::new(Records::open(store).await.unwrap());
-    RecordSync::new(keys.clone(), vec![relay.to_string()], records, Arc::new(Nobody)).unwrap()
+    RecordSync::new(
+        keys.clone(),
+        vec![relay.to_string()],
+        records,
+        Arc::new(Nobody),
+    )
+    .unwrap()
 }
 
 /// The stream's head on the relay (EOSE `{head, oldest}`).
 async fn heads(relay: &str, stream: &StreamKey, keys: &Keys) -> (u64, u64) {
     let relay = Relay::new(relay);
-    let filter = Filter::new().kinds([PATCH_KIND]).authors([keys.pubkey()]).after(0).limit(1);
+    let filter = Filter::new()
+        .kinds([PATCH_KIND])
+        .authors([keys.pubkey()])
+        .after(0)
+        .limit(1);
     assert!(stream.s.is_none(), "personal stream");
     let mut sub = relay.subscribe(vec![filter]);
     loop {
         match sub.next().await {
             Some(Ok(SubscriptionItem::Cursor(value))) => {
-                return (value["head"].as_u64().unwrap(), value["oldest"].as_u64().unwrap());
+                return (
+                    value["head"].as_u64().unwrap(),
+                    value["oldest"].as_u64().unwrap(),
+                );
             }
             Some(Ok(_)) => {}
             other => panic!("no EOSE heads: {other:?}"),
@@ -203,11 +235,21 @@ async fn heads(relay: &str, stream: &StreamKey, keys: &Keys) -> (u64, u64) {
 
 /// What a pack builder does: pack `records` at `cursor`, upload the blob
 /// to the relay's Blossom, announce it, delete the patches it covers.
-async fn build_pack(relay: &LocalRelay, keys: &Keys, stream: &StreamKey, records: &[Record], cursor: u64) -> PackAnnouncement {
+async fn build_pack(
+    relay: &LocalRelay,
+    keys: &Keys,
+    stream: &StreamKey,
+    records: &[Record],
+    cursor: u64,
+) -> PackAnnouncement {
     let pack = pack_build(records, &stream.stream, cursor).unwrap();
     let blob = stream.pack_blob(&pack.plaintext, cursor);
     let sha = roostr_core::blossom::sha256_hex(&blob);
-    let auth = keys.sign(roostr_nostr::blossom::upload_auth_template(&sha, "pack", roostr_nostr::now_s()));
+    let auth = keys.sign(roostr_nostr::blossom::upload_auth_template(
+        &sha,
+        "pack",
+        roostr_nostr::now_s(),
+    ));
     let url = roostr_core::blossom::upload_blob(
         &relay.http(),
         &blob,
@@ -224,7 +266,12 @@ async fn build_pack(relay: &LocalRelay, keys: &Keys, stream: &StreamKey, records
         size: blob.len() as u64,
         url,
         root: hex::encode(pack.root),
-        buckets: pack.header.buckets.iter().map(|b| hex::encode(&b.hash[..8])).collect(),
+        buckets: pack
+            .header
+            .buckets
+            .iter()
+            .map(|b| hex::encode(&b.hash[..8]))
+            .collect(),
         records: pack.header.records,
         built_at: 0,
         builder: keys.pubkey().to_string(),
@@ -235,25 +282,41 @@ async fn build_pack(relay: &LocalRelay, keys: &Keys, stream: &StreamKey, records
     client.publish(&event, T).await.unwrap();
     // Retention: the covered patches go (NIP-09).
     let covered = client
-        .query(vec![Filter::new().kinds([PATCH_KIND]).authors([keys.pubkey()])], T)
+        .query(
+            vec![Filter::new().kinds([PATCH_KIND]).authors([keys.pubkey()])],
+            T,
+        )
         .await
         .unwrap();
     assert!(!covered.is_empty());
     let deletion = keys.sign(EventTemplate {
         kind: 5,
         created_at: roostr_nostr::now_s(),
-        tags: covered.iter().map(|e| vec!["e".to_string(), e.id.clone()]).collect(),
+        tags: covered
+            .iter()
+            .map(|e| vec!["e".to_string(), e.id.clone()])
+            .collect(),
         content: String::new(),
     });
     client.publish(&deletion, T).await.unwrap();
     let left = client
-        .query(vec![Filter::new().kinds([PATCH_KIND]).authors([keys.pubkey()])], T)
+        .query(
+            vec![Filter::new().kinds([PATCH_KIND]).authors([keys.pubkey()])],
+            T,
+        )
         .await
         .unwrap();
     assert!(left.is_empty(), "the relay dropped the covered patches");
     // The announcement is on the relay.
     let announced = client
-        .query(vec![Filter::new().kinds([PACK_KIND]).tag('d', [stream.d.clone()])], T)
+        .query(
+            vec![
+                Filter::new()
+                    .kinds([PACK_KIND])
+                    .tag('d', [stream.d.clone()]),
+            ],
+            T,
+        )
         .await
         .unwrap();
     assert_eq!(announced.len(), 1);
@@ -280,7 +343,10 @@ async fn world() -> World {
     let (a, store) = record_replica(dir.path(), &[relay.url.as_str()], &keys).await;
     let mut pages = Vec::new();
     for i in 0..3 {
-        let page = a.mutate("create", params(json!({ "name": format!("Page {i}") }))).await.unwrap();
+        let page = a
+            .mutate("create", params(json!({ "name": format!("Page {i}") })))
+            .await
+            .unwrap();
         pages.push(page["id"].as_str().unwrap().to_string());
     }
     assert!(journal_drains(&store).await, "A's patches reach the relay");
@@ -288,7 +354,11 @@ async fn world() -> World {
     let records = a.records().unwrap();
     for id in &pages {
         let view = records.view(id).await.unwrap().unwrap();
-        assert_eq!(view["fields"]["name"]["stringValue"], format!("Page {}", pages.iter().position(|p| p == id).unwrap()), "{view}");
+        assert_eq!(
+            view["fields"]["name"]["stringValue"],
+            format!("Page {}", pages.iter().position(|p| p == id).unwrap()),
+            "{view}"
+        );
     }
     let sync = a.record_sync().unwrap();
     let stream = sync.streams()[0].clone();
@@ -305,11 +375,17 @@ async fn world() -> World {
     )
     .await
     .unwrap();
-    let late = a.mutate("create", params(json!({ "name": "After the pack" }))).await.unwrap();
+    let late = a
+        .mutate("create", params(json!({ "name": "After the pack" })))
+        .await
+        .unwrap();
     let late = late["id"].as_str().unwrap().to_string();
     assert!(journal_drains(&store).await);
     let (after, oldest) = heads(&relay.url, &stream, &keys).await;
-    assert!(after > head && oldest > head, "patches after the pack only: head {after}, oldest {oldest}");
+    assert!(
+        after > head && oldest > head,
+        "patches after the pack only: head {after}, oldest {oldest}"
+    );
     let root = records.root(|_| true).await.unwrap();
     let all = records.all().await.unwrap();
     a.stop();
@@ -334,7 +410,9 @@ fn a_new_device_loads_the_pack_and_catches_up_to_the_builders_root() {
         let (b, _store) = record_replica(dir.path(), &[w.relay.url.as_str()], &w.keys).await;
         let records = b.records().unwrap();
         assert!(
-            eventually(WAIT, async || records.root(|_| true).await.unwrap() == w.root).await,
+            eventually(WAIT, async || records.root(|_| true).await.unwrap()
+                == w.root)
+            .await,
             "B's fingerprint root is A's"
         );
         // The pack's records came from Blossom (the relay no longer holds
@@ -355,12 +433,19 @@ fn a_new_device_loads_the_pack_and_catches_up_to_the_builders_root() {
             .await
             .unwrap();
         assert_eq!(
-            found.records.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            found
+                .records
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
             [w.edited.as_str()],
             "search finds the renamed page"
         );
         let all = b.query(&json!({ "limit": 100 })).await.unwrap();
-        assert!(all.records.iter().any(|r| r.id == w.late), "the page made after the pack is listed");
+        assert!(
+            all.records.iter().any(|r| r.id == w.late),
+            "the page made after the pack is listed"
+        );
         b.stop();
     });
 }
@@ -401,7 +486,11 @@ fn an_offline_edit_is_sent_on_reconnect() {
         let dir = tempfile::tempdir().unwrap();
         let (b, store) = record_replica(dir.path(), &[w.relay.url.as_str()], &w.keys).await;
         let records = b.records().unwrap();
-        assert!(eventually(WAIT, async || records.root(|_| true).await.unwrap() == w.root).await);
+        assert!(
+            eventually(WAIT, async || records.root(|_| true).await.unwrap()
+                == w.root)
+            .await
+        );
 
         w.relay.down();
         b.mutate(
@@ -412,7 +501,11 @@ fn an_offline_edit_is_sent_on_reconnect() {
         .unwrap();
         assert_eq!(b.object(&w.late).await.unwrap().name(), "Written offline");
         roostr_nostr::sleep(Duration::from_millis(300)).await;
-        assert_eq!(store.journal().await.unwrap().len(), 1, "kept until a relay accepts it");
+        assert_eq!(
+            store.journal().await.unwrap().len(),
+            1,
+            "kept until a relay accepts it"
+        );
 
         w.relay.up();
         assert!(journal_drains(&store).await, "sent once the relay is back");
@@ -423,7 +516,10 @@ fn an_offline_edit_is_sent_on_reconnect() {
         let other = bare_sync(&w.keys, &w.relay.url).await;
         other.start().await.unwrap();
         let view = other.records().view(&w.late).await.unwrap().unwrap();
-        assert_eq!(view["fields"]["name"]["stringValue"], "Written offline", "{view}");
+        assert_eq!(
+            view["fields"]["name"]["stringValue"], "Written offline",
+            "{view}"
+        );
         assert_eq!(other.records().root(|_| true).await.unwrap(), root);
         other.stop();
     });
@@ -444,11 +540,17 @@ fn a_device_behind_a_retention_cut_reloads_the_pack_while_the_window_looks_open(
             tags: Vec::new(),
             content: "{}".into(),
         });
-        Relay::new(relay.url.as_str()).publish(&profile, T).await.unwrap();
+        Relay::new(relay.url.as_str())
+            .publish(&profile, T)
+            .await
+            .unwrap();
         let dir_a = tempfile::tempdir().unwrap();
         let (a, a_store) = record_replica(dir_a.path(), &[relay.url.as_str()], &keys).await;
         let records = a.records().unwrap();
-        let page = a.mutate("create", params(json!({ "name": "Before" }))).await.unwrap();
+        let page = a
+            .mutate("create", params(json!({ "name": "Before" })))
+            .await
+            .unwrap();
         let page = page["id"].as_str().unwrap().to_string();
         assert!(journal_drains(&a_store).await);
 
@@ -457,7 +559,11 @@ fn a_device_behind_a_retention_cut_reloads_the_pack_while_the_window_looks_open(
         let (b, b_store) = record_replica(dir_b.path(), &[relay.url.as_str()], &keys).await;
         let before = records.root(|_| true).await.unwrap();
         let b_records = b.records().unwrap();
-        assert!(eventually(WAIT, async || b_records.root(|_| true).await.unwrap() == before).await);
+        assert!(
+            eventually(WAIT, async || b_records.root(|_| true).await.unwrap()
+                == before)
+            .await
+        );
         let stream = b.record_sync().unwrap().streams()[0].clone();
         let away_at = b_records.cursor(&stream).await.unwrap().unwrap();
         b.stop();
@@ -466,7 +572,9 @@ fn a_device_behind_a_retention_cut_reloads_the_pack_while_the_window_looks_open(
         // A writes on, packs at the head and deletes every patch it covers.
         a.mutate(
             "set_field",
-            params(json!({ "object_id": page, "key": "name", "value": { "stringValue": "After" } })),
+            params(
+                json!({ "object_id": page, "key": "name", "value": { "stringValue": "After" } }),
+            ),
         )
         .await
         .unwrap();
@@ -475,7 +583,10 @@ fn a_device_behind_a_retention_cut_reloads_the_pack_while_the_window_looks_open(
         let pack = build_pack(&relay, &keys, &stream, &records.all().await.unwrap(), head).await;
         assert!(pack.deleted_through > away_at);
         let (_, oldest) = heads(&relay.url, &stream, &keys).await;
-        assert!(away_at + 1 >= oldest, "the profile holds the window open: oldest {oldest}, B at {away_at}");
+        assert!(
+            away_at + 1 >= oldest,
+            "the profile holds the window open: oldest {oldest}, B at {away_at}"
+        );
         let root = records.root(|_| true).await.unwrap();
         a.stop();
 
@@ -483,7 +594,9 @@ fn a_device_behind_a_retention_cut_reloads_the_pack_while_the_window_looks_open(
         let (b, _store) = record_replica(dir_b.path(), &[relay.url.as_str()], &keys).await;
         let b_records = b.records().unwrap();
         assert!(
-            eventually(WAIT, async || b_records.root(|_| true).await.unwrap() == root).await,
+            eventually(WAIT, async || b_records.root(|_| true).await.unwrap()
+                == root)
+            .await,
             "B loaded the pack"
         );
         assert_eq!(b.object(&page).await.unwrap().name(), "After");
@@ -525,7 +638,9 @@ fn a_replica_reaches_the_daemons_root() {
             var("RECORDS_DAEMON_SPACE_KEY"),
             var("RECORDS_DAEMON_SPACE_ROOT"),
         );
-        let daemon: Value = serde_json::from_str(&std::fs::read_to_string(var("RECORDS_DAEMON_VIEWS")).unwrap()).unwrap();
+        let daemon: Value =
+            serde_json::from_str(&std::fs::read_to_string(var("RECORDS_DAEMON_VIEWS")).unwrap())
+                .unwrap();
 
         let dir = tempfile::tempdir().unwrap();
         // The space's key, as the account's keyring backup delivers it (owner = us).
@@ -550,7 +665,10 @@ fn a_replica_reaches_the_daemons_root() {
                 hex::encode(records.root(|id| in_space.contains(id)).await.unwrap()),
             )
         };
-        let reached = eventually(WAIT, async || roots().await == (personal_root.clone(), space_root.clone())).await;
+        let reached = eventually(WAIT, async || {
+            roots().await == (personal_root.clone(), space_root.clone())
+        })
+        .await;
         assert!(
             reached,
             "the replica's roots (personal, space) {:?} are the daemon's ({personal_root}, {space_root}); streams {:?}",
@@ -575,21 +693,40 @@ fn a_replica_reaches_the_daemons_root() {
             Arc::new(Spaces(spaces)),
         )
         .unwrap();
-        lite.set_spaces(vec![(space.clone(), space_key.clone(), keys.pubkey().to_string())])
-            .await
-            .unwrap();
+        lite.set_spaces(vec![(
+            space.clone(),
+            space_key.clone(),
+            keys.pubkey().to_string(),
+        )])
+        .await
+        .unwrap();
 
         for (id, want) in daemon["views"].as_object().unwrap() {
-            let mut view = records.view(id).await.unwrap().unwrap_or_else(|| panic!("the replica holds {id}"));
+            let mut view = records
+                .view(id)
+                .await
+                .unwrap()
+                .unwrap_or_else(|| panic!("the replica holds {id}"));
             view.as_object_mut().unwrap().remove("heads");
             assert_eq!(&view, want, "the replica's view of {id} is the daemon's");
-            let fetched = lite.fetch_object(id).await.unwrap().unwrap_or_else(|| panic!("a Lite read finds {id}"));
-            assert_eq!(&record_view(&fetched), want, "the Lite read of {id} is the daemon's view");
+            let fetched = lite
+                .fetch_object(id)
+                .await
+                .unwrap()
+                .unwrap_or_else(|| panic!("a Lite read finds {id}"));
+            assert_eq!(
+                &record_view(&fetched),
+                want,
+                "the Lite read of {id} is the daemon's view"
+            );
         }
         for id in daemon["vanished"].as_array().unwrap() {
             let id = id.as_str().unwrap();
             assert!(records.get(id).await.unwrap().is_none(), "{id} vanished");
-            assert!(lite.fetch_object(id).await.unwrap().is_none(), "a Lite read of {id} sees the vanish");
+            assert!(
+                lite.fetch_object(id).await.unwrap().is_none(),
+                "a Lite read of {id} sees the vanish"
+            );
         }
         b.stop();
     });
@@ -622,19 +759,120 @@ fn a_reopened_device_catches_up_without_reading_as_the_first_load() {
         let records = Arc::new(Records::open(store).await.unwrap());
         let start = async |records: &Arc<Records>| {
             let host = Arc::new(Statuses::default());
-            let sync = RecordSync::new(w.keys.clone(), vec![w.relay.url.clone()], records.clone(), host.clone()).unwrap();
+            let sync = RecordSync::new(
+                w.keys.clone(),
+                vec![w.relay.url.clone()],
+                records.clone(),
+                host.clone(),
+            )
+            .unwrap();
             sync.start().await.unwrap();
             sync.stop();
             std::mem::take(&mut *host.0.lock())
         };
 
         let first = start(&records).await;
-        let loading: Vec<_> = first.iter().filter(|s| s.phase == Phase::Backfill).collect();
-        assert!(!loading.is_empty() && loading.iter().all(|s| !s.bootstrapped), "{first:?}");
-        assert!(first.last().is_some_and(|s| s.phase == Phase::Live && s.bootstrapped));
+        let loading: Vec<_> = first
+            .iter()
+            .filter(|s| s.phase == Phase::Backfill)
+            .collect();
+        assert!(
+            !loading.is_empty() && loading.iter().all(|s| !s.bootstrapped),
+            "{first:?}"
+        );
+        assert!(
+            first
+                .last()
+                .is_some_and(|s| s.phase == Phase::Live && s.bootstrapped)
+        );
 
         let again = start(&records).await;
-        assert!(again.iter().any(|s| s.phase == Phase::Backfill), "{again:?}");
+        assert!(
+            again.iter().any(|s| s.phase == Phase::Backfill),
+            "{again:?}"
+        );
         assert!(again.iter().all(|s| s.bootstrapped), "{again:?}");
+    });
+}
+
+/// A space shared from another device of the account opens on a new record-mode
+/// device: its key comes by the account's keyring backup (as the daemon publishes
+/// it, NIP-44 to itself), and the space - its own object included - by its stream.
+#[test]
+fn a_new_device_opens_a_shared_space_from_the_keyring_backup() {
+    let _turn = ENGINE_TURN.lock();
+    block_on(async {
+        let relay = LocalRelay::start();
+        let keys = Keys::generate();
+        let space = "shared-space-1";
+        // A holds the space's key as the account's own shared space (owner = us).
+        let file = json!({ "version": 1, "channels": { space: {
+            "key": Keys::generate().secret_hex(), "keyId": 1, "createdAt": 0, "owner": keys.pubkey()
+        } } });
+        let dir_a = tempfile::tempdir().unwrap();
+        FileLocalKv::open(dir_a.path().join("local.json"))
+            .unwrap()
+            .set(SPACE_KEYS, Some(&file.to_string()));
+        let (a, store_a) = record_replica(dir_a.path(), &[relay.url.as_str()], &keys).await;
+        assert!(
+            eventually(WAIT, async || a
+                .record_sync()
+                .unwrap()
+                .streams()
+                .iter()
+                .any(|s| s.s.is_some()))
+            .await,
+            "A syncs the space on its own stream"
+        );
+        a.mutate(
+            "create",
+            params(json!({ "id": space, "type_key": "channel", "name": "Shared" })),
+        )
+        .await
+        .unwrap();
+        a.mutate("create", params(json!({ "name": "In the space", "fields": { "channel": { "stringValue": space } } })))
+            .await
+            .unwrap();
+        assert!(
+            journal_drains(&store_a).await,
+            "A's patches reach the relay"
+        );
+        a.stop();
+
+        // The account's keyring backup, as the daemon publishes it: the key file, NIP-44 to itself.
+        let ck = roostr_nostr::nip44::conversation_key(&keys, keys.pubkey()).unwrap();
+        let backup = keys.sign(EventTemplate {
+            kind: roostr_nostr::kinds::KEYRING,
+            created_at: roostr_nostr::now_s(),
+            tags: vec![vec!["d".into(), roostr_nostr::kinds::KEYRING_D.into()]],
+            content: roostr_nostr::nip44::encrypt(&file.to_string(), &ck).unwrap(),
+        });
+        Relay::new(relay.url.as_str())
+            .publish(&backup, T)
+            .await
+            .unwrap();
+
+        let dir_b = tempfile::tempdir().unwrap();
+        let (b, _store_b) = record_replica(dir_b.path(), &[relay.url.as_str()], &keys).await;
+        let names = async || {
+            b.channels()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| (s.id, s.name))
+                .collect::<Vec<_>>()
+        };
+        let opened = eventually(WAIT, async || {
+            names()
+                .await
+                .contains(&(space.to_string(), "Shared".to_string()))
+        })
+        .await;
+        assert!(
+            opened,
+            "B lists the shared space; B's spaces: {:?}",
+            names().await
+        );
+        b.stop();
     });
 }

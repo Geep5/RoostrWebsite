@@ -463,6 +463,12 @@ impl RelaySync {
         self.inner.stop();
     }
 
+    /// Record mode (the session syncs records, not through this): only the
+    /// space keys - keyring backup and gift wraps - in, now and periodically.
+    pub fn start_keys(&self) {
+        self.inner.clone().spawn_keys();
+    }
+
     /// Sockets may be dead (sleep, network change): drop them, resubscribe
     /// and run a history pass. Concurrent calls share one pass.
     pub fn resume(&self) {

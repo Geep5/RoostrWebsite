@@ -922,6 +922,8 @@ impl Inner {
     /// answers. A lite replica then fetches its directories.
     async fn start_sync(self: &Arc<Self>, session: &Arc<Session>) {
         if let Some(records) = session.records.clone() {
+            // Records carry the objects; space keys still come by keyring backup and gift wrap.
+            session.sync.start_keys();
             let this = self.clone();
             rt::spawn(async move {
                 let started = match this.ensure_complete().await {

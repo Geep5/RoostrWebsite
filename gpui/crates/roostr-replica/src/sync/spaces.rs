@@ -7,6 +7,7 @@
 //! agree on what was already sent or seen.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use roostr_nostr::nip44;
@@ -24,8 +25,31 @@ const INVITES_SENT: &str = "roostr-invites-sent";
 const SPACE_DELETIONS_SENT: &str = "roostr-space-deletions-sent";
 /// How long a requester's kind-0 lookup may take.
 const PROFILE_TIMEOUT: Duration = Duration::from_secs(8);
+/// Record mode: how often the keyring backup and gift wraps are fetched again.
+const KEYS_PERIOD: Duration = Duration::from_secs(30);
 
 impl Inner {
+    /// Record mode, where this relay sync never starts: space keys still
+    /// arrive through it - the account's keyring backup (a space shared or
+    /// re-keyed on another device) and gift wraps addressed to it (invites,
+    /// join requests) - now and every [`KEYS_PERIOD`] until the session ends.
+    pub(super) fn spawn_keys(self: Arc<Self>) {
+        let weak = Arc::downgrade(&self);
+        drop(self);
+        crate::rt::spawn(async move {
+            loop {
+                let Some(this) = weak.upgrade() else { return };
+                if this.stopped() {
+                    return;
+                }
+                this.fetch_wraps().await;
+                this.fetch_keyring_backup().await;
+                drop(this);
+                roostr_nostr::sleep(KEYS_PERIOD).await;
+            }
+        });
+    }
+
     fn read_json<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> T {
         self.local
             .get(key)

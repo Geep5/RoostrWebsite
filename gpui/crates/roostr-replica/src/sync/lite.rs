@@ -235,7 +235,11 @@ impl Inner {
         }
         let filters: Vec<Filter> = tags
             .chunks(BASE_HASH_BATCH)
-            .map(|chunk| Filter::new().kinds(kinds::DAG).tag('h', chunk.iter().cloned()))
+            .map(|chunk| {
+                Filter::new()
+                    .kinds(kinds::DAG)
+                    .tag('h', chunk.iter().cloned())
+            })
             .collect();
         self.walk_filters(pass, &filters, since).await?;
         self.fetch_base_parts(pass).await?;
@@ -346,10 +350,17 @@ impl Inner {
         pass: &Pass,
         tags_of: &[(&str, Vec<String>)],
     ) -> anyhow::Result<()> {
-        let all: Vec<String> = tags_of.iter().flat_map(|(_, tags)| tags.iter().cloned()).collect();
+        let all: Vec<String> = tags_of
+            .iter()
+            .flat_map(|(_, tags)| tags.iter().cloned())
+            .collect();
         let bases: Vec<Filter> = all
             .chunks(BASE_HASH_BATCH)
-            .map(|tags| Filter::new().kinds([kinds::BASE]).tag('h', tags.iter().cloned()))
+            .map(|tags| {
+                Filter::new()
+                    .kinds([kinds::BASE])
+                    .tag('h', tags.iter().cloned())
+            })
             .collect();
         self.walk_filters(pass, &bases, 1).await?;
         self.fetch_base_parts(pass).await?;
