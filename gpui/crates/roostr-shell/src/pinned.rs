@@ -20,10 +20,10 @@ use roostr_core::types::{Object, QueryRow, RelationDef, Value, field_str};
 use roostr_core::{State, StoreEvent, api, collection, cover, lite_ui};
 use roostr_properties::cover_image::{self, Load, cover_rect};
 use roostr_rt::Task;
-use roostr_ui::color::{hsla, mix_srgb};
+use roostr_ui::color::mix_srgb;
 use roostr_ui::ty::{self, Weights as _};
 use roostr_ui::{ShimmerText, Skeleton, Theme, motion, radius};
-use rune::{Cursor, Cx, El, SurfaceFit, TextStyle, col, el, row, text};
+use rune::{Color, Cursor, Cx, El, SurfaceFit, TextStyle, col, el, row, text};
 use serde_json::{Value as Json, json};
 
 use crate::drag::{self, Axis};
@@ -580,13 +580,10 @@ pub(crate) fn widget(
             .iter()
             .map(|r| {
                 let key = format!("w-card:{}", r.id);
-                let backdrop = backdrop(s, cx, &key, r);
-                let fg = if matches!(backdrop, Backdrop::Art(_)) {
-                    t.white
-                } else {
-                    t.fg
-                };
-                let card = card(t, key, r.id == current_id, backdrop)
+                let current = r.id == current_id;
+                let backdrop = backdrop(s, cx, t, current, &key, r);
+                let fg = t.fg;
+                let card = card(t, key, current, backdrop)
                     .child(icon_text(s, &row_icon(r), 15., ty::ui(15.).medium()).color(fg))
                     .child(
                         text(row_name(r))
@@ -1062,14 +1059,24 @@ enum Backdrop {
     Plain,
     /// The cover is loading or decoding: the plain card at the cover's height.
     Pending,
-    /// The cover's image, cropped to the card at its focus, under a scrim.
+    /// The cover's image, cropped to the card at its focus, peeking out on its right.
     Art(El),
 }
 
 /// The backdrop of the gallery card keyed `key` for row `r`: its `cover`
-/// cropped like the page's banner (`object-fit: cover` at `cover_y`), under a
-/// scrim darkest behind the icon and name so they read on any picture.
-fn backdrop(s: &State, cx: &mut Cx<State>, key: &str, r: &QueryRow) -> Backdrop {
+/// cropped like the page's banner (`object-fit: cover` at `cover_y`), peeking
+/// out on the card's right. The icon and name sit on the card's own colour, as
+/// on a card without a cover, which fades into the picture past the middle; a
+/// wash of that colour mutes the picture until the card is hovered or current,
+/// so a column of covers stays calm.
+fn backdrop(
+    s: &State,
+    cx: &mut Cx<State>,
+    t: &Theme,
+    current: bool,
+    key: &str,
+    r: &QueryRow,
+) -> Backdrop {
     let Some(file) = cover::cover_file(&r.fields) else {
         return Backdrop::Plain;
     };
@@ -1095,24 +1102,30 @@ fn backdrop(s: &State, cx: &mut Cx<State>, key: &str, r: &QueryRow) -> Backdrop 
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .pixels_fit(image.pixels(), SurfaceFit::Fill),
     };
-    let scrim = el()
+    // The card's fill as it shows: its translucent highlight over the pin's panel.
+    let tint = if current { t.hl_med } else { t.hl_light };
+    let solid = mix_srgb(Color { a: 1., ..tint }, tint.a, t.panel);
+    let at = |a: f32| Color { a, ..solid };
+    let fade = el()
         .pin(Some(0.), Some(0.), Some(0.), Some(0.))
         .linear_gradient(
             std::f32::consts::FRAC_PI_2,
-            [
-                (0., hsla(0., 0., 0., 0.62)),
-                (0.6, hsla(0., 0., 0., 0.4)),
-                (1., hsla(0., 0., 0., 0.22)),
-            ],
+            [(0., at(1.)), (0.4, at(1.)), (0.8, at(0.))],
         );
-    Backdrop::Art(
-        el().key(format!("w-cover:{}", r.id))
-            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-            .clip_rounded(radius::MENU)
-            .inert()
-            .child(painted)
-            .child(scrim),
-    )
+    let mut art = el()
+        .key(format!("w-cover:{}", r.id))
+        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+        .clip_rounded(radius::MENU)
+        .inert()
+        .child(painted);
+    if !current {
+        art = art.child(
+            el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .fill(at(0.45))
+                .group_opacity(1., 0.),
+        );
+    }
+    Backdrop::Art(art.child(fade))
 }
 
 /// A gallery card: icon and name on `hl-light` in a 1px border that
