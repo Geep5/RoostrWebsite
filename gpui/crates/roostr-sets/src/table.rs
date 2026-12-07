@@ -23,7 +23,7 @@ use roostr_properties::{
     CredentialCell, FlowEvent, FlowItem, PropertyFlow, PropertyFlowState, PropertyValue,
     credential_cell_badge, credential_status_badge, credential_status_text, reconnect_target,
 };
-use roostr_rt::Task;
+use roostr_rt::{AsyncCx, Task};
 use roostr_ui::color::{rgb, rgba};
 use roostr_ui::motion;
 use roostr_ui::overlay::{self, Placement};
@@ -80,7 +80,8 @@ const TABLE_SCROLLBAR_ROOM: f32 = 10.;
 /// The header row (35 with its rule).
 const HEADER_H: f32 = 35.;
 /// What every row draws whatever the columns - and its space (`channel`):
-/// a cell's editor offers and creates linked objects in the row's space.
+/// a cell's editor offers and creates linked objects in the row's space; a
+/// built-in tool's cells stay read-only (`tool_builtin`, `tool_runtime`).
 const ROW_FIELDS: &[&str] = &[
     "name",
     "channel",
@@ -92,6 +93,8 @@ const ROW_FIELDS: &[&str] = &[
     "served_by",
     "check_requested",
     "checked_at",
+    "tool_builtin",
+    "tool_runtime",
 ];
 /// The Served by column edits `served_by`.
 const SERVING_KEY: &str = "served_by";
@@ -335,7 +338,10 @@ pub(crate) fn set_input(s: &mut State, id: &str, input: ViewInput) {
 
 /// The engine sorts and filters; the table fetches a page at a time. Only
 /// what the engine can't compute (Served by, a sort by next repeat) needs
-/// every row. `keep_count`: a refresh keeps the rows already scrolled in.
+/// every row. Either way the rows carry only the fields the table draws: an
+/// agent's prompt and credentials alone run to ~20 KB, and parsing them for
+/// every agent held the table empty. `keep_count`: a refresh keeps the rows
+/// already scrolled in.
 pub(crate) fn load(s: &mut State, id: &str, keep_count: bool) {
     let columns: Vec<String> = cols(s, id).into_iter().map(|c| c.key).collect();
     let Some(t) = table_mut(s, id) else { return };
@@ -373,14 +379,15 @@ pub(crate) fn load(s: &mut State, id: &str, keep_count: bool) {
         || repeat_sort
         || !rules.is_empty()
         || columns.iter().any(|c| c == "serving");
+    let mut fields: Vec<String> = ROW_FIELDS.iter().map(|s| (*s).to_string()).collect();
+    let repeat = repeat_sort.then(|| "repeat".to_string());
+    for c in columns.iter().chain(&repeat) {
+        if !fields.contains(c) {
+            fields.push(c.clone());
+        }
+    }
     let view = id.to_string();
     if !needs_every_row {
-        let mut fields: Vec<String> = ROW_FIELDS.iter().map(|s| (*s).to_string()).collect();
-        for c in &columns {
-            if !fields.contains(c) {
-                fields.push(c.clone());
-            }
-        }
         let query = engine_body(&body, json!({"sorts": sorts, "fields": fields}));
         let limit = if keep_count {
             PAGE.max(t.rows.len())
@@ -411,8 +418,16 @@ pub(crate) fn load(s: &mut State, id: &str, keep_count: bool) {
         return;
     }
     t.page_query = None;
-    let task = api::query(engine_body(&body, json!({"sorts": sorts})), s);
+    let task = api::query(
+        engine_body(&body, json!({"sorts": sorts, "fields": fields})),
+        s,
+    );
     let with_serving = columns.iter().any(|c| c == "serving") || !rules.is_empty() || serving_sort;
+    // The machines load with the rows, not after them.
+    let machines = with_serving.then(|| fetch_machines(s));
+    // Served by orders the rows only when it sorts or filters them; as a
+    // column it fills in once resolved, after the rows show.
+    let serving_orders = serving_sort || !rules.is_empty();
     s.rt.spawn(async move |cx| {
         let mut all = match task.await {
             Ok(res) => res.records,
@@ -443,91 +458,112 @@ pub(crate) fn load(s: &mut State, id: &str, keep_count: bool) {
                 }
             });
         }
-        let mut serving: Option<(HashMap<String, ServingInfo>, Vec<MachineRow>)> = None;
-        if with_serving {
-            let machines_task = cx.read(fetch_machines);
-            let (machine_rows, machines) = match machines_task.await {
-                Ok(m) => m,
-                Err(error) => {
-                    log::error!("machines: {error:#}");
-                    return;
-                }
-            };
-            let ids: Vec<String> = all.iter().map(|r| r.id.clone()).collect();
-            let resolve = cx.read(|s| resolve_many(&ids, s));
-            let resolved = resolve.await.unwrap_or_default();
-            let icons: Vec<String> = cx.read(|s| {
-                let space = current_space_id(s);
-                resolved
+        let ids: Vec<String> = all.iter().map(|r| r.id.clone()).collect();
+        if !serving_orders {
+            let rows = std::mem::take(&mut all);
+            cx.update(|s| show_rows(s, &view, generation, rows));
+        }
+        let Some(machines) = machines else { return };
+        let Some((map, machines)) = serving_of(&cx, machines, &ids).await else {
+            return;
+        };
+        if !rules.is_empty() {
+            all.retain(|r| {
+                rules
                     .iter()
-                    .map(|r| {
-                        if r.machine_id.is_empty() {
-                            return String::new();
-                        }
-                        let emoji = machine_rows
-                            .iter()
-                            .find(|m| field_str(&m.fields, "machine_id") == r.machine_id)
-                            .map(|m| field_str(&m.fields, "iconEmoji").to_string())
-                            .unwrap_or_default();
-                        object_icon(&s.store, &emoji, "machine", &space)
-                    })
-                    .collect()
+                    .all(|(c, v)| serving_match(c, v, map.get(&r.id)))
             });
-            let mut map = HashMap::new();
-            for (i, r) in all.iter().enumerate() {
-                let sv = resolved.get(i).cloned().unwrap_or_default();
-                let copy = serving_copy(&sv, &machines);
-                let label = if sv.machine_id.is_empty() {
-                    "No machine".to_string()
-                } else {
-                    machine_name(&machines, &sv.machine_id)
-                };
-                map.insert(
-                    r.id.clone(),
-                    ServingInfo {
-                        text: copy.text,
-                        label,
-                        warning: copy.warning,
-                        reason: sv.reason.clone(),
-                        machine_id: sv.machine_id.clone(),
-                        icon: icons.get(i).cloned().unwrap_or_default(),
-                    },
-                );
-            }
-            if !rules.is_empty() {
-                all.retain(|r| {
-                    rules
-                        .iter()
-                        .all(|(c, v)| serving_match(c, v, map.get(&r.id)))
-                });
-            }
-            if serving_sort {
-                let d = if desc { -1 } else { 1 };
-                all.sort_by(|a, b| {
-                    let ra = serving_rank(map.get(&a.id));
-                    let rb = serving_rank(map.get(&b.id));
-                    (d * (ra - rb))
-                        .cmp(&0)
-                        .then(b.updated_at.cmp(&a.updated_at))
-                });
-            }
-            serving = Some((map, machines));
+        }
+        if serving_sort {
+            let d = if desc { -1 } else { 1 };
+            all.sort_by(|a, b| {
+                let ra = serving_rank(map.get(&a.id));
+                let rb = serving_rank(map.get(&b.id));
+                (d * (ra - rb))
+                    .cmp(&0)
+                    .then(b.updated_at.cmp(&a.updated_at))
+            });
         }
         cx.update(|s| {
             let Some(t) = table_mut(s, &view) else { return };
             if t.generation != generation {
                 return;
             }
-            if let Some((map, machines)) = serving {
-                t.serving_by_id = map;
-                t.machines_now = machines;
+            t.serving_by_id = map;
+            t.machines_now = machines;
+            if serving_orders {
+                show_rows(s, &view, generation, all);
             }
-            t.total = all.len();
-            t.rows = all;
-            after_rows(t);
         });
     })
     .detach();
+}
+
+/// The loaded rows, unless a newer load has started since.
+fn show_rows(s: &mut State, id: &str, generation: u64, rows: Vec<QueryRow>) {
+    let Some(t) = table_mut(s, id) else { return };
+    if t.generation != generation {
+        return;
+    }
+    t.total = rows.len();
+    t.rows = rows;
+    after_rows(t);
+}
+
+/// Who serves each of `ids`, against the machines `machines` loads.
+async fn serving_of(
+    cx: &AsyncCx<State>,
+    machines: Task<anyhow::Result<(Vec<QueryRow>, Vec<MachineRow>)>>,
+    ids: &[String],
+) -> Option<(HashMap<String, ServingInfo>, Vec<MachineRow>)> {
+    let resolve = cx.read(|s| resolve_many(ids, s));
+    let (machine_rows, machines) = match machines.await {
+        Ok(m) => m,
+        Err(error) => {
+            log::error!("machines: {error:#}");
+            return None;
+        }
+    };
+    let resolved = resolve.await.unwrap_or_default();
+    let icons: Vec<String> = cx.read(|s| {
+        let space = current_space_id(s);
+        resolved
+            .iter()
+            .map(|r| {
+                if r.machine_id.is_empty() {
+                    return String::new();
+                }
+                let emoji = machine_rows
+                    .iter()
+                    .find(|m| field_str(&m.fields, "machine_id") == r.machine_id)
+                    .map(|m| field_str(&m.fields, "iconEmoji").to_string())
+                    .unwrap_or_default();
+                object_icon(&s.store, &emoji, "machine", &space)
+            })
+            .collect()
+    });
+    let mut map = HashMap::new();
+    for (i, id) in ids.iter().enumerate() {
+        let sv = resolved.get(i).cloned().unwrap_or_default();
+        let copy = serving_copy(&sv, &machines);
+        let label = if sv.machine_id.is_empty() {
+            "No machine".to_string()
+        } else {
+            machine_name(&machines, &sv.machine_id)
+        };
+        map.insert(
+            id.clone(),
+            ServingInfo {
+                text: copy.text,
+                label,
+                warning: copy.warning,
+                reason: sv.reason.clone(),
+                machine_id: sv.machine_id.clone(),
+                icon: icons.get(i).cloned().unwrap_or_default(),
+            },
+        );
+    }
+    Some((map, machines))
 }
 
 /// The next page of a paged view, in the same order.
@@ -1098,13 +1134,10 @@ fn open_menu(s: &mut State, id: &str, row: &str, at: PointerPress) {
     } else {
         vec![row.to_string()]
     };
-    let fields: HashMap<String, roostr_core::Fields> = t
-        .rows
-        .iter()
-        .filter(|r| targets.contains(&r.id))
-        .map(|r| (r.id.clone(), r.fields.clone()))
-        .collect();
-    crate::context_menu::open(s, id, targets, (at.x, at.y), fields, columns);
+    // No fields: the rows carry only what the table draws, so the menu reads
+    // each target's whole object (a tag merge over a projected row would drop
+    // the values the table never fetched).
+    crate::context_menu::open(s, id, targets, (at.x, at.y), HashMap::new(), columns);
 }
 
 fn delete_selected(s: &mut State, id: &str) {

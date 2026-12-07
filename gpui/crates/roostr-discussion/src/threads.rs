@@ -194,7 +194,8 @@ pub(crate) fn endpoint_name(store: &Store, endpoint: &AgentEndpoint) -> String {
     }
 }
 
-/// `loadObjectAgents`: the agents of the object's space, as @-options.
+/// `loadObjectAgents`: the agents of the object's space, as @-options. Only the
+/// fields the options read: an agent's prompt and credentials run to ~20 KB.
 pub(crate) fn load_object_agents(
     object: &Object,
     s: &State,
@@ -205,7 +206,11 @@ pub(crate) fn load_object_agents(
         object.channel().to_string()
     };
     let rows = roostr_core::api::query_all(
-        json!({ "type": "agent", "filters": [{ "key": "channel", "condition": "equal", "value": space_id }] }),
+        json!({
+            "type": "agent",
+            "filters": [{ "key": "channel", "condition": "equal", "value": space_id }],
+            "fields": ["name", "channel", "spawn_parent", "iconEmoji"],
+        }),
         s,
     );
     let (object_id, type_key, fields, object_name) = (

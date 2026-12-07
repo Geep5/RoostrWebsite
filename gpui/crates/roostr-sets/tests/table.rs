@@ -5,6 +5,11 @@
 
 mod support;
 
+use std::sync::Arc;
+
+use futures::FutureExt as _;
+use parking_lot::Mutex;
+use roostr_core::backend::JsonMap;
 use roostr_core::types::{QueryRow, Value};
 use roostr_core::{Route, nav};
 use roostr_sets::DataViewKind;
@@ -575,4 +580,98 @@ fn a_multi_line_text_value_keeps_its_row_one_line_tall() {
         (long[3] - short[3]).abs() < 1.,
         "both rows are one line tall: {short:?} vs {long:?}"
     );
+}
+
+/// A table with the Served by column shows its rows before Served by resolves,
+/// and fetches only the fields it draws. Field report: All Agents and the
+/// Error Query opened ~250 ms after any other query, "No objects match."
+/// meanwhile - their rows (each agent carrying ~20 KB of prompt sections)
+/// came whole, then waited on the machines, the skills and `/api/serving`
+/// in turn before any showed.
+#[test]
+fn a_served_by_column_fills_in_after_its_rows_show() {
+    const AGENTS: usize = 25;
+    let big = "prompt section ".repeat(1400);
+    let mut objects = vec![
+        object(
+            "type-agent",
+            "type",
+            &[
+                ("name", Value::string("Agent")),
+                ("key", Value::string("agent")),
+            ],
+        ),
+        object(
+            "q1",
+            "query",
+            &[
+                ("name", Value::string("All Agents")),
+                ("setOf", Value::values(vec![Value::string("agent")])),
+                (
+                    "viewRelations",
+                    columns(&["serving".into(), "model".into()], 150),
+                ),
+            ],
+        ),
+        object(
+            "mac",
+            "machine",
+            &[
+                ("name", Value::string("Studio Mac")),
+                ("machine_id", Value::string("m1")),
+            ],
+        ),
+    ];
+    objects.extend((0..AGENTS).map(|i| {
+        object(
+            &format!("a{i}"),
+            "agent",
+            &[
+                ("name", Value::string(format!("Agent {i}"))),
+                ("model", Value::string("opus")),
+                ("system_effective", Value::string(big.clone())),
+            ],
+        )
+    }));
+    let bodies: Arc<Mutex<Vec<Json>>> = Arc::default();
+    let seen = bodies.clone();
+    let rows = query_rows("agent");
+    let vault = Vault::new(
+        objects,
+        vec![relation("rel-model", "model", "shorttext", "Model")],
+        Box::new(move |vault, body| {
+            seen.lock().push(body.clone());
+            rows(vault, body)
+        }),
+    );
+    let (answer, held) = futures::channel::oneshot::channel();
+    *vault.held_serving.lock() = Some(held.shared());
+    let mut app = App::new(vault, "q1", DataViewKind::Query, (1400., 900.));
+    // `/api/serving` hasn't answered: the rows show all the same.
+    app.until_shown("cell-a0-model");
+    let row_queries: Vec<Json> = bodies
+        .lock()
+        .iter()
+        .filter(|b| b["setId"] == "q1")
+        .cloned()
+        .collect();
+    assert!(!row_queries.is_empty(), "the rows came from the query");
+    for body in &row_queries {
+        let fields = body["fields"]
+            .as_array()
+            .unwrap_or_else(|| panic!("the rows query names its fields: {body}"));
+        assert!(
+            fields.iter().any(|f| f == "model") && fields.iter().any(|f| f == "served_by"),
+            "it names the columns and what every row draws: {body}"
+        );
+        assert!(
+            !fields.iter().any(|f| f == "system_effective"),
+            "it leaves out what no column shows: {body}"
+        );
+    }
+    let serving: JsonMap = (0..AGENTS)
+        .map(|i| (format!("a{i}"), json!({"machineId": "m1", "reason": "pinned"})))
+        .collect();
+    answer.send(serving).expect("the serving request waits");
+    app.until_text("cell-a0-serving", "Studio Mac");
 }

@@ -62,6 +62,9 @@ pub fn value(json: Json) -> Value {
 
 type QueryFn = Box<dyn Fn(&Vault, &Json) -> Vec<QueryRow> + Send + Sync>;
 
+/// An answer to `/api/serving` the test sends when it chooses.
+pub type HeldServing = futures::future::Shared<futures::channel::oneshot::Receiver<JsonMap>>;
+
 /// The fake vault: objects, relations and one space; every mutation recorded and
 /// `set_field` written. `on_query` picks the rows a query answers.
 pub struct Vault {
@@ -69,6 +72,8 @@ pub struct Vault {
     pub relations: Mutex<Vec<RelationDef>>,
     pub mutations: Mutex<Vec<(String, JsonMap)>>,
     pub on_query: QueryFn,
+    /// `/api/serving` waits for this answer; without one it answers nothing at once.
+    pub held_serving: Mutex<Option<HeldServing>>,
 }
 
 impl Vault {
@@ -78,6 +83,7 @@ impl Vault {
             relations: Mutex::new(relations),
             mutations: Mutex::new(Vec::new()),
             on_query,
+            held_serving: Mutex::new(None),
         }
     }
 
@@ -190,7 +196,10 @@ impl Backend for Shared {
         ready(Ok(JsonMap::new()))
     }
     fn serving(&self, _: &[String]) -> BoxFuture<anyhow::Result<JsonMap>> {
-        ready(Ok(JsonMap::new()))
+        match self.0.held_serving.lock().clone() {
+            Some(answer) => Box::pin(async move { Ok(answer.await.unwrap_or_default()) }),
+            None => ready(Ok(JsonMap::new())),
+        }
     }
     fn sync_digest(&self) -> BoxFuture<anyhow::Result<JsonMap>> {
         ready(Ok(JsonMap::new()))
@@ -325,6 +334,28 @@ impl App {
                     .collect();
                 panic!("timed out waiting for {key} to show; drawn: {keys:?}");
             }
+            let _ = self.woke.recv_timeout(left.min(Duration::from_millis(50)));
+        }
+    }
+
+    /// Waits until a text element inside the one keyed `scope` shows `text`.
+    pub fn until_text(&mut self, scope: &str, text: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.step();
+            if self
+                .rt
+                .elements()
+                .iter()
+                .any(|e| e.path.contains(scope) && e.text.as_deref() == Some(text))
+            {
+                return;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "timed out waiting for {scope} to show {text:?}"
+            );
             let _ = self.woke.recv_timeout(left.min(Duration::from_millis(50)));
         }
     }

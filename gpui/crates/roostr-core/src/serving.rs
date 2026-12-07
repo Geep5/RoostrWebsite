@@ -78,22 +78,25 @@ pub fn fetch_machines(s: &State) -> Task<Result<(Vec<QueryRow>, Vec<MachineRow>)
 }
 
 async fn refresh_skill_names(backend: Arc<dyn Backend>) -> Result<()> {
-    let names = query_all(backend, json!({ "type": "skill" }))
-        .await?
-        .into_iter()
-        .filter_map(|s| {
-            let key = field_str(&s.fields, "key").to_string();
-            let name = field_str(&s.fields, "name").to_string();
-            (!key.is_empty() && !name.is_empty()).then_some((key, name))
-        })
-        .collect();
+    let names = query_all(
+        backend,
+        json!({ "type": "skill", "fields": ["key", "name"] }),
+    )
+    .await?
+    .into_iter()
+    .filter_map(|s| {
+        let key = field_str(&s.fields, "key").to_string();
+        let name = field_str(&s.fields, "name").to_string();
+        (!key.is_empty() && !name.is_empty()).then_some((key, name))
+    })
+    .collect();
     *SKILL_NAMES.lock() = names;
     Ok(())
 }
 
 async fn resolve(backend: Arc<dyn Backend>, ids: Vec<String>) -> Result<Vec<Serving>> {
-    refresh_skill_names(backend.clone()).await?;
-    let answer = backend.serving(&ids).await?;
+    let ((), answer) =
+        futures::try_join!(refresh_skill_names(backend.clone()), backend.serving(&ids))?;
     Ok(ids
         .iter()
         .map(|id| {
