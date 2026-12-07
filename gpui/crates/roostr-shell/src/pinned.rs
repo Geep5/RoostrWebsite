@@ -232,23 +232,78 @@ fn is_gallery(o: &Object) -> bool {
     is_set(o) && o.field_str("viewType") == "gallery"
 }
 
-/// A gallery widget's shown cards load their covers, each File once: one
-/// that can't be read stays the plain card until the app restarts.
+/// A widget loads its own cover (the band across its box's top) and, as a
+/// gallery, its shown cards' covers - each File once: one that can't be read
+/// stays plain until the app restarts.
 fn load_covers(s: &mut State, id: &str) {
     let files: Vec<String> = match s.get::<Pinned>().and_then(|p| p.widgets.get(id)) {
-        Some(w) if w.obj.as_deref().is_some_and(is_gallery) => w
-            .rows
-            .iter()
-            .take(GALLERY_LIMIT)
-            .filter_map(|r| cover::cover_file(&r.fields))
-            .collect(),
-        _ => return,
+        Some(w) => {
+            let obj = w.obj.as_deref();
+            let own = obj.and_then(|o| cover::cover_file(&o.fields));
+            let cards = obj.is_some_and(is_gallery).then(|| {
+                w.rows
+                    .iter()
+                    .take(GALLERY_LIMIT)
+                    .filter_map(|r| cover::cover_file(&r.fields))
+                    .collect::<Vec<_>>()
+            });
+            own.into_iter().chain(cards.into_iter().flatten()).collect()
+        }
+        None => return,
     };
     for file in files {
         if cover_image::status(s, &file).is_none() {
             cover_image::request(s, &file);
         }
     }
+}
+
+/// The band across the top of pin `id`'s box when its object has a cover:
+/// the picture sits on the left behind the pin's name - muted enough to read
+/// it - and fades out to the right and down into the box: the mirror of its
+/// gallery cards, whose covers peek out on the right, so the two never stack.
+/// None while there is no cover or it isn't loaded yet.
+pub(crate) fn head_band(s: &State, cx: &mut Cx<State>, t: &Theme, id: &str) -> Option<El> {
+    const BAND_H: f32 = 64.;
+    let obj = s.get::<Pinned>()?.widgets.get(id)?.obj.clone()?;
+    let file = cover::cover_file(&obj.fields)?;
+    if cover_image::status(s, &file) != Some(Load::Ready) {
+        return None;
+    }
+    let image = cover_image::image(s, &file).filter(|i| i.error().is_none())?;
+    let [iw, ih] = image.size()?;
+    let key = format!("widget-band:{id}");
+    let painted = match cx.layout_size(&key) {
+        Some(size) => {
+            let [x, y, w, h] =
+                cover_rect(size, [iw as f32, ih as f32], cover::cover_y(&obj.fields));
+            el().pin(Some(x), Some(y), None, None)
+                .size(w, h)
+                .pixels(image.pixels())
+        }
+        None => el()
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+            .pixels_fit(image.pixels(), SurfaceFit::Fill),
+    };
+    let at = |a: f32| Color { a, ..t.panel };
+    let cover_all = || el().pin(Some(0.), Some(0.), Some(0.), Some(0.));
+    Some(
+        el().key(key)
+            .pin(Some(0.), Some(0.), Some(0.), None)
+            .h(BAND_H)
+            .clip_rounded(radius::MENU)
+            .inert()
+            .child(painted)
+            .child(cover_all().fill(at(0.55)))
+            .child(cover_all().linear_gradient(
+                std::f32::consts::FRAC_PI_2,
+                [(0., at(0.)), (0.3, at(0.)), (0.75, at(1.))],
+            ))
+            .child(cover_all().linear_gradient(
+                std::f32::consts::PI,
+                [(0., at(0.)), (0.45, at(0.)), (1., at(1.))],
+            )),
+    )
 }
 
 fn space_rels(s: &State, o: &Object) -> Vec<RelationDef> {

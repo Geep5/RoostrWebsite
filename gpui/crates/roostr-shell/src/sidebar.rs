@@ -263,14 +263,19 @@ fn pinned_card(
         Axis::Y,
         drop_widget,
     );
-    let boxed = col()
+    let mut boxed = col()
         .key(format!("widget-box:{id}"))
         .w_full()
         .fill(t.panel)
         .border(1., t.border)
         .border_layout()
         .radius(radius::MENU)
-        .padding(8.)
+        .padding(8.);
+    // The pin's own cover, peeking out behind its name (drawn first: under the rest).
+    if let Some(band) = crate::pinned::head_band(s, cx, t, id) {
+        boxed = boxed.child(band);
+    }
+    let boxed = boxed
         .child(row().w_full().items_center().child(arrow).child(head))
         .child(list_motion::fold(
             format!("widget-fold:{id}"),
