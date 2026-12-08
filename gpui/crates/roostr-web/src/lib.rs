@@ -97,6 +97,9 @@ pub fn run(base: String) -> Result<(), JsValue> {
 /// The tab's state: every feature registered on an unopened vault, the
 /// router following the address bar, then the first route's stage.
 fn start(base: String) -> State {
+    // A session handed over in the address (Roostr Ext's side panel) is kept before the router
+    // reads the address, so the tab opens paired and the token never becomes a route.
+    transport::take_fragment_pairing();
     let mut s = State::unopened();
     roostr_app::register(&mut s);
     s.on_nav(follow_site);

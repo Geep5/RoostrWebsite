@@ -213,6 +213,32 @@ fn store_session(value: &Json) -> Result<PairedSession> {
     Ok(session)
 }
 
+/// Take a session handed over in the address (`#roostr-pair=…`, [`crate::launch`]: Roostr
+/// Ext's side panel opens the local app with one): keep it as this tab's pairing, and take it
+/// out of the address and its history entry whether it was good or not. True when one was kept.
+pub fn take_fragment_pairing() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let location = window.location();
+    let hash = location.hash().unwrap_or_default();
+    if !hash.starts_with(crate::launch::PAIR_FRAGMENT) {
+        return false;
+    }
+    let kept = crate::launch::pairing_in_fragment(&hash)
+        .and_then(|value| store_session(&value).ok())
+        .is_some();
+    let path = format!(
+        "{}{}",
+        location.pathname().unwrap_or_default(),
+        location.search().unwrap_or_default()
+    );
+    if let Ok(history) = window.history() {
+        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&path));
+    }
+    kept
+}
+
 /// Pair with the daemon's one-use code (`pairLocal`). Errors are the
 /// sentences the pairing gate shows.
 pub async fn pair(code: &str) -> Result<PairedSession> {
