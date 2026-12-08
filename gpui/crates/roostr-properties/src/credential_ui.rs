@@ -518,7 +518,7 @@ fn reconnect_block(s: &State, t: &Theme, cell_key: &str, open: u64, b: &Reconnec
     if browser_login(fields) {
         c = c.child(muted_line(
             t,
-            format!("Roostr Pass brings {name}'s sign-in from Chrome: sign in there if it asks."),
+            format!("Roostr Ext brings {name}'s sign-in from Chrome: sign in there if it asks."),
         ));
     } else if !connectable {
         c = c.child(muted_line(

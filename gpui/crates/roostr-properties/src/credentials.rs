@@ -70,13 +70,13 @@ pub fn credential_status_badge(status: &str) -> (Glyph, &'static str) {
     }
 }
 
-/// Connect can sign this in: a Google account. A browser sign-in has no Connect: Roostr Pass
+/// Connect can sign this in: a Google account. A browser sign-in has no Connect: Roostr Ext
 /// brings it from Chrome when the credential is signed out (glonOdin `harness/src/pass.ts`).
 pub(crate) fn can_connect(fields: &Fields) -> bool {
     field_str(fields, "service") == GOOGLE_ACCOUNT
 }
 
-/// A browser sign-in (its login page and proof cookie, not Google): Roostr Pass's to bring.
+/// A browser sign-in (its login page and proof cookie, not Google): Roostr Ext's to bring.
 pub(crate) fn browser_login(fields: &Fields) -> bool {
     field_str(fields, "service") != GOOGLE_ACCOUNT
         && ["login_url", "session_host", "session_cookie"]
@@ -130,7 +130,7 @@ pub(crate) fn action_gate(
         );
     }
     let linked = paired && !this_machine.is_empty();
-    // No Connect: Roostr Pass brings it; the computer serving it checks it straight.
+    // No Connect: Roostr Ext brings it; the computer serving it checks it straight.
     if browser_login(fields) {
         return gate(
             false,
