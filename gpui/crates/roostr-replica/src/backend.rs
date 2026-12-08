@@ -3560,6 +3560,10 @@ impl Backend for ReplicaBackend {
         true
     }
 
+    fn reports_sync_status(&self) -> bool {
+        true
+    }
+
     /// Sealed and sent by the relay sync, once the session is up.
     fn publish_signal(&self, signal: Json, space: Option<String>) -> BoxFuture<Result<()>> {
         let inner = self.inner.clone();

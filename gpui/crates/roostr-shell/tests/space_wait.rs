@@ -194,6 +194,9 @@ impl Backend for Shared {
     fn describe(&self) -> String {
         self.0.describe()
     }
+    fn reports_sync_status(&self) -> bool {
+        true
+    }
     fn settings(&self) -> BoxFuture<Result<Settings>> {
         self.0.settings()
     }

@@ -310,7 +310,15 @@ impl Store {
                 for id in cached {
                     self.reload_object(&id);
                 }
-                self.schedule_refresh();
+                if self.backend.reports_sync_status() {
+                    self.bootstrap_held = false;
+                    self.schedule_refresh();
+                } else {
+                    // No sync status will come: the first refresh started
+                    // after this hello is the first load.
+                    self.bootstrap_held = true;
+                    self.refresh_all();
+                }
                 self.events.push(StoreEvent::Reconnected);
             }
             Ok(BackendEvent::Committed(id)) => {

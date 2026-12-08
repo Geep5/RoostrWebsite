@@ -41,6 +41,8 @@ struct Fake {
     /// One sender per commit-stream connection.
     streams: Mutex<Vec<mpsc::UnboundedSender<Result<BackendEvent>>>>,
     mutations: AtomicUsize,
+    /// Report sync status, as the replica does.
+    reports_status: AtomicBool,
 }
 
 impl Fake {
@@ -89,6 +91,10 @@ struct Handle(Arc<Fake>);
 impl Backend for Handle {
     fn describe(&self) -> String {
         "fake".into()
+    }
+
+    fn reports_sync_status(&self) -> bool {
+        self.0.reports_status.load(Ordering::SeqCst)
     }
 
     fn settings(&self) -> BoxFuture<Result<Settings>> {
@@ -326,6 +332,7 @@ fn a_commit_during_a_refresh_queues_exactly_one_more() {
 #[test]
 fn bootstrapped_waits_for_a_refresh_that_started_after_it() {
     let mut app = App::new();
+    app.fake.reports_status.store(true, Ordering::SeqCst);
     app.fake.hold_refreshes.store(true, Ordering::SeqCst);
     app.fake.send(Ok(BackendEvent::Status(SyncStatus {
         phase: SyncPhase::Live,
@@ -342,6 +349,46 @@ fn bootstrapped_waits_for_a_refresh_that_started_after_it() {
     );
     app.fake.release_refreshes();
     app.until("bootstrapped", |s, _| s.store.status.bootstrapped);
+}
+
+#[test]
+fn without_sync_status_the_first_refresh_after_hello_bootstraps() {
+    let mut app = App::new();
+    app.fake.hold_refreshes.store(true, Ordering::SeqCst);
+    app.fake.send(Ok(BackendEvent::Hello));
+    app.until("the refresh after hello", |_, f| {
+        f.refreshes.load(Ordering::SeqCst) == 2
+    });
+    assert_eq!(app.s.store.status.phase, SyncPhase::Live);
+    assert!(
+        !app.s.store.status.bootstrapped,
+        "held until the refresh lands"
+    );
+    app.fake.release_refreshes();
+    app.until("bootstrapped", |s, _| s.store.status.bootstrapped);
+}
+
+#[test]
+fn with_sync_status_a_refresh_after_hello_does_not_bootstrap() {
+    let mut app = App::new();
+    app.fake.reports_status.store(true, Ordering::SeqCst);
+    app.fake.send(Ok(BackendEvent::Hello));
+    app.until("the hello", |s, _| {
+        s.get::<Heard>()
+            .is_some_and(|h| h.store.contains(&StoreEvent::Reconnected))
+    });
+    app.s.rt.advance(THROTTLE);
+    app.until("the refresh after hello", |s, _| {
+        s.get::<Heard>().is_some_and(|h| {
+            h.store
+                .iter()
+                .filter(|e| **e == StoreEvent::Refreshed)
+                .count()
+                == 2
+        })
+    });
+    assert_eq!(app.s.store.status.phase, SyncPhase::Live);
+    assert!(!app.s.store.status.bootstrapped, "waits for its status");
 }
 
 #[test]

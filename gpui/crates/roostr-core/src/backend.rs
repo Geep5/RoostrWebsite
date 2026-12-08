@@ -81,6 +81,13 @@ pub trait Backend: MaybeSend + MaybeSync + 'static {
     fn direct_lines(&self) -> bool {
         false
     }
+    /// Whether this backend reports sync progress ([`BackendEvent::Status`]);
+    /// only then does `bootstrapped` wait for its say. Otherwise (a daemon,
+    /// whose sync runs in the harness) the first complete refresh after a
+    /// [`BackendEvent::Hello`] is the first load.
+    fn reports_sync_status(&self) -> bool {
+        false
+    }
     /// Send one direct-line signal payload in `space` (`None` = the
     /// account's own scope; a hello goes out in every scope).
     fn publish_signal(&self, _signal: Json, _space: Option<String>) -> BoxFuture<Result<()>> {
