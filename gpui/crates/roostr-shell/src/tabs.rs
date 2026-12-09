@@ -232,7 +232,8 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
         // The active tab's look slides to the picked tab; a dragged tab carries its own.
         .sliding(lifted.is_none())
         .indicator_place(indicator_place(s, active))
-        .px(8.)
+        // The first tab starts on the page card's left edge (its 6 pt inset), so the two line up.
+        .px(6.)
         // The nav's own colour, so the strip runs on from the sidebar beside it without a seam.
         .fill(t.gutter)
         .no_baseline()

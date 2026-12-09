@@ -871,6 +871,17 @@ fn tabs_over_page(s: &State) -> bool {
     s.nav.tabs().len() > 1
 }
 
+/// The page card's corners: square top-left under the first tab when it is the active one.
+fn page_corners(s: &State) -> [f32; 4] {
+    let r = radius::PAGE;
+    let top_left = if tabs_over_page(s) && s.nav.active_index() == 0 {
+        0.
+    } else {
+        r
+    };
+    [top_left, r, r, r]
+}
+
 /// The middle column: the page card, with the header over the scrolling
 /// page (wide pages run the header's inset; others a 920 pt column).
 fn main_column(
@@ -902,9 +913,10 @@ fn main_column(
         // Under the tab strip the page meets the active tab, which runs down into it.
         .mt(if tabs_over_page(s) { 0. } else { 6. })
         .mb(6.)
-        .radius(radius::PAGE)
+        // Under the first tab, active, the corner is square: the tab runs straight down into it.
+        .corners(page_corners(s))
         .fill(t.bg)
-        .clip_rounded(radius::PAGE)
+        .clip_corners(page_corners(s))
         .child(
             col()
                 .w_full()

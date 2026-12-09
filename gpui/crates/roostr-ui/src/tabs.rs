@@ -11,6 +11,9 @@ use crate::KitSize;
 use crate::icons::{Glyph, glyph};
 use crate::theme::{Theme, radius, rems, shadow, ty};
 
+/// A joined bar's selected tab: its top corners and the flares at its foot.
+pub const JOIN_RADIUS: f32 = 10.0;
+
 /// gpui-kit's `spring_move` (280 ms, damping 0.85): the indicator's slide.
 const SPRING_MOVE: Spring = Spring::new(0.28, 0.15);
 
@@ -614,9 +617,30 @@ impl<S: 'static> TabBar<S> {
                 TabVariant::Tab => match self.joined {
                     // The bar seats its tabs on its bottom edge (below), so the selected one
                     // meets the surface under the bar.
+                    // A browser tab: rounded on top, flaring into the surface at its foot (a
+                    // quarter of the bar's colour cut from a square of the surface's), so tab and
+                    // page read as one shape. No left flare on the first tab, which sits on the
+                    // surface's own edge.
                     Some(fill) => {
-                        let r = v.radius(size);
-                        ind.fill(fill).corners([r, r, 0.0, 0.0])
+                        let bar_fill = self.fill.unwrap_or(t.kit.tab_bar);
+                        let flare = |x: f32, corners: [f32; 4]| {
+                            el().absolute(x, h - JOIN_RADIUS)
+                                .w(JOIN_RADIUS)
+                                .h(JOIN_RADIUS)
+                                .fill(fill)
+                                .inert()
+                                .child(el().w_full().h_full().fill(bar_fill).corners(corners))
+                        };
+                        let r = JOIN_RADIUS;
+                        let ind = ind
+                            .fill(fill)
+                            .corners([r, r, 0.0, 0.0])
+                            .child(flare(width, [0.0, 0.0, 0.0, r]));
+                        if left > 0.5 {
+                            ind.child(flare(-r, [0.0, 0.0, r, 0.0]))
+                        } else {
+                            ind
+                        }
                     }
                     None => {
                         let look = v.selected(t);
