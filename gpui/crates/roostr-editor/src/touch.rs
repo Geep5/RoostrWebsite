@@ -220,8 +220,8 @@ pub(crate) fn selection_bar(e: &Editor, t: &Theme, win_w: f32, win_h: f32) -> El
     let count = e.selected.len();
     let act = |name: &str, label: &str, f: fn(&mut Editor, &mut State, &mut rune::Tx)| {
         let o = oid.clone();
-        bar_button(t, format!("ed-{oid}-sel-{name}"), label).on_press_tx(
-            move |s: &mut State, tx| {
+        bar_button(t, format!("ed-{oid}-sel-{name}"), label).on_press(
+            move |s: &mut State, tx: &mut rune::Tx| {
                 with_editor(s, &o, |e, s| f(e, s, tx));
             },
         )

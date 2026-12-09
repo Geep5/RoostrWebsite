@@ -112,7 +112,7 @@ pub(crate) fn embed_view(
         .radius(10.)
         .clip_rounded(10.)
         .cursor(Cursor::Pointer)
-        .on_press_tx(move |_: &mut State, tx: &mut Tx| open(&open_url, tx));
+        .on_press(move |_: &mut State, tx: &mut Tx| open(&open_url, tx));
     let black = Color::BLACK;
     if processor == Some(Processor::Spotify) {
         // Spotify's compact player: cover art, title, provider, play.
@@ -238,7 +238,7 @@ pub(crate) fn bookmark_view(
         .my(4.)
         .cursor(Cursor::Pointer)
         .hover(t.hover)
-        .on_press_tx(move |_: &mut State, tx: &mut Tx| open(&open_url, tx))
+        .on_press(move |_: &mut State, tx: &mut Tx| open(&open_url, tx))
         .child(icon)
         .child(
             col()

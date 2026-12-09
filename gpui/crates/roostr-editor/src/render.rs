@@ -1302,7 +1302,7 @@ fn render_link(block: &Block, meta: &BTreeMap<String, String>, f: &Frame, s: &St
                     .child(text(name).font(ty::ui(15.).medium()).color(t.fg).truncate()),
             )
             .child(text(type_name).font(ty::ui(12.).lh(16.)).color(t.muted))
-            .on_press_tx(click)
+            .on_press(click)
     } else {
         row()
             .key(format!("link-{}", block.id))
@@ -1316,7 +1316,7 @@ fn render_link(block: &Block, meta: &BTreeMap<String, String>, f: &Frame, s: &St
                 el().border_sides([0., 0., 1., 0.], t.border)
                     .child(text(name).font(ty::ui(15.).medium()).color(t.fg).truncate()),
             )
-            .on_press_tx(click)
+            .on_press(click)
     };
     wrap.child(body)
 }

@@ -23,7 +23,8 @@ use roostr_core::sync_status::{count, sync_progress, sync_tip};
 use roostr_core::types::{ObjectSummary, RelationDef, Space, SyncPhase};
 use roostr_ui::ty::Weights as _;
 use roostr_ui::{
-    CountBadge, Glyph, ProgressCircle, Theme, checkbox, checkbox_display, glyph, motion, shadow, ty,
+    CountBadge, Glyph, ProgressCircle, Theme, always_bounce, checkbox, checkbox_display, glyph,
+    motion, shadow, ty,
 };
 use rune::{
     Color, Cursor, Cx, Drag, Effect, El, LoopSpec, Phase as DragPhase, ScrollSpec, Shadow,
@@ -93,6 +94,8 @@ pub(crate) struct Mobile {
 struct Scroller {
     /// The viewport's top (window points).
     view_y: Option<f32>,
+    /// The viewport's height, which its content is kept taller than ([`always_bounce`]).
+    view_h: f32,
     /// The content's top (window points), after scrolling.
     top_y: Option<f32>,
     /// A native pull past the top already synced: once per pull.
@@ -893,7 +896,14 @@ fn short_date(ms: i64) -> String {
 /// requests); a native pan's rubber band past [`PULL_SHOWN`] syncs now, and
 /// a hand scroll ([`HandScroll`]) shows its pull as the same band.
 fn scroll_view(s: &State, list: &'static str, content: Vec<El>) -> El {
-    let pull = scroller(s, list).map_or(0., |sc| sc.pull);
+    let (pull, view_h) = scroller(s, list).map_or((0., 0.), |sc| (sc.pull, sc.view_h));
+    let top = el().key(format!("{list}-top")).w_full().on_layout_tx(
+        move |s: &mut State, r, tx: &mut Tx| {
+            if !watch_pull(s, list, r[1]) {
+                tx.live_only();
+            }
+        },
+    );
     col()
         .key(list)
         .grow(1.)
@@ -904,17 +914,19 @@ fn scroll_view(s: &State, list: &'static str, content: Vec<El>) -> El {
         })
         .offset(0., rubber(pull))
         .on_layout_tx(move |s: &mut State, r, tx: &mut Tx| {
-            s.slot::<Mobile>().scrollers.entry(list).or_default().view_y = Some(r[1]);
-            tx.live_only();
+            let sc = s.slot::<Mobile>().scrollers.entry(list).or_default();
+            sc.view_y = Some(r[1]);
+            // A new height rebuilds, for the content to stay taller than it.
+            if (sc.view_h - r[3]).abs() <= 0.5 {
+                tx.live_only();
+            }
+            sc.view_h = r[3];
         })
-        .child(el().key(format!("{list}-top")).w_full().on_layout_tx(
-            move |s: &mut State, r, tx: &mut Tx| {
-                if !watch_pull(s, list, r[1]) {
-                    tx.live_only();
-                }
-            },
+        // A short list still pans and pulls down, as the iOS web view's page did.
+        .child(always_bounce(
+            col().w_full().child(top).children(content),
+            view_h,
         ))
-        .children(content)
 }
 
 /// The content of `list` sits at `top_y`: pulled down past its top by more

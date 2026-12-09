@@ -139,7 +139,7 @@ fn block(style: &DocStyle, block: &Block) -> El {
                 .font(font(14.))
                 .color(dim())
                 .cursor(Cursor::Pointer)
-                .on_press_tx(|s: &mut State, tx: &mut Tx| home().open(s, tx)),
+                .on_press(|s: &mut State, tx: &mut Tx| home().open(s, tx)),
         ),
         Block::Title(s) => line(s, font(34.).bold(), page_fg()),
         Block::Updated(s) => line(s, font(style.updated_size), dim()),
@@ -156,7 +156,7 @@ fn block(style: &DocStyle, block: &Block) -> El {
                     .font(font(14.))
                     .color(link())
                     .cursor(Cursor::Pointer)
-                    .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                    .on_press(move |_: &mut State, tx: &mut Tx| {
                         // `scroll-margin-top: 16px`.
                         tx.scroll_key_to(anchor_key(anchor), 16.);
                     })

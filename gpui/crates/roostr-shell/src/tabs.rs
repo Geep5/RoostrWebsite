@@ -272,7 +272,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
             )
             // Middle-click closes.
             .pointer_buttons([PointerButton::Middle])
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            .on_press(move |s: &mut State, tx: &mut Tx| {
                 if take_swallowed(s) {
                     return;
                 }

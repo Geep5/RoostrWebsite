@@ -319,7 +319,8 @@ impl<S: 'static> Btn<S> {
                 } else {
                     motion::pressable(b)
                 };
-                b.focusable(true).on_press_tx(move |s: &mut S, tx| f(s, tx))
+                b.focusable(true)
+                    .on_press(move |s: &mut S, tx: &mut Tx| f(s, tx))
             }
             None => b,
         }

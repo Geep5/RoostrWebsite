@@ -1614,7 +1614,7 @@ fn menu_row(t: &Theme, oid: &str, index: usize, it: Item, lit: bool, sub: Option
     let act = it.act.clone();
     let (press_oid, hover_oid) = (oid.to_string(), oid.to_string());
     roostr_ui::motion::pressable(r)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             let act = act.clone();
             with_editor(s, &press_oid, |e, s| e.block_menu_activate(act, s, tx));
         })
@@ -1670,7 +1670,7 @@ fn fly_item(
         r = r.child(glyph(Glyph::Check, rems(0.75)).color(t.kit.foreground));
     }
     let oid = oid.to_string();
-    roostr_ui::motion::pressable(r).on_press_tx(move |s: &mut State, tx: &mut Tx| {
+    roostr_ui::motion::pressable(r).on_press(move |s: &mut State, tx: &mut Tx| {
         let fired = Fired::Action(action.clone());
         with_editor(s, &oid, |e, s| e.block_menu_fire(fired, s, tx));
     })

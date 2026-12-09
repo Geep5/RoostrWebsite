@@ -275,27 +275,28 @@ fn the_phone_sync_percentage_rolls() {
     h.rt.update(|s, _| syncing(20)(s));
     h.rt.frame(1. / 120.);
     assert_eq!(label(&h, "m-sync-label"), "20%");
-    let glyphs = h.rt.elements();
-    let rolling = |exiting: bool, digit: &str| {
-        glyphs.iter().any(|e| {
-            e.exiting == exiting
-                && e.text.as_deref() == Some(digit)
-                && e.key
-                    .as_deref()
-                    .is_some_and(|k| k.starts_with("m-sync-label."))
-        })
-    };
-    assert!(rolling(true, "1"), "the old tens digit rolls out");
-    assert!(rolling(false, "2"), "the new one rolls in");
+    // The tens place is a wheel of faces (rune-kit's RollingText): right after the change it
+    // still shows "1" and rolls up until "2" sits in the label's line.
+    assert!(
+        face_drop(&h, "1").abs() < 0.5,
+        "the old tens digit still shows"
+    );
+    assert!(face_drop(&h, "2") > 4., "the new one rolls in from below");
     h.settle();
-    assert!(!rolling_left(&h), "the roll settles");
+    assert!(
+        face_drop(&h, "2").abs() < 0.5,
+        "the roll settles on the new digit"
+    );
 }
 
-fn rolling_left(h: &Harness) -> bool {
-    h.rt.elements().iter().any(|e| {
-        e.exiting
-            && e.key
-                .as_deref()
-                .is_some_and(|k| k.starts_with("m-sync-label."))
-    })
+/// How far below the sync label's line the face showing `digit` of its tens wheel is drawn.
+fn face_drop(h: &Harness, digit: &str) -> f32 {
+    let line = h.rect("m-sync-label").expect("the sync label")[1];
+    let face =
+        h.rt.elements()
+            .into_iter()
+            .filter_map(|e| e.key.filter(|_| e.text.as_deref() == Some(digit)))
+            .find(|k| k.starts_with("m-sync-label.") && k.contains(".t."))
+            .unwrap_or_else(|| panic!("no wheel face {digit}"));
+    h.rect(&face).expect("the face is drawn")[1] - line
 }

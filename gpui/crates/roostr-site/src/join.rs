@@ -264,7 +264,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, blob: &str) -> El {
         .items_center()
         .gap(8.)
         .cursor(Cursor::Pointer)
-        .on_press_tx(|s: &mut State, tx: &mut rune::Tx| home().open(s, tx));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| home().open(s, tx));
     if let Some(images) = s.get::<roostr_ui::Images>() {
         let logo = images.bundled("site:logo", LOGO, 22.);
         brand = brand.child(el().size(22., 22.).pixels(logo.pixels()));

@@ -180,7 +180,7 @@ fn config_error(error: &ConfigError, cx: &mut Cx<State>) -> El {
                 .border(1., t.border)
                 .cursor(Cursor::Pointer)
                 .hover(t.hover)
-                .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                .on_press(move |_: &mut State, tx: &mut Tx| {
                     if mode::switch(mode) {
                         tx.quit();
                     }

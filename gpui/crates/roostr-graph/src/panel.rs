@@ -204,7 +204,7 @@ pub(crate) fn found_list(page: &Page, key: &PageKey) -> El {
             .py(6.)
             .cursor(Cursor::Pointer)
             .on_hover(move |s: &mut State| set_hit(s, &k1, i))
-            .on_press_tx(move |s: &mut State, tx| fly_to(s, &k2, i, tx))
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| fly_to(s, &k2, i, tx))
             .child(dot(f.color, 8.))
             .child(
                 el().grow(1.)

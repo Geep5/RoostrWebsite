@@ -652,7 +652,7 @@ fn chooser(c: &Ctx, has_cover: bool, float: bool) -> Option<El> {
                 zone = roostr_ui::motion::pressable(zone)
                     .cursor(Cursor::Pointer)
                     .hover(t.hl_light)
-                    .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
                         if roostr_editor::CAN_PICK_FILES {
                             pick_cover(s, &pick)
                         } else {
@@ -679,7 +679,7 @@ fn chooser(c: &Ctx, has_cover: bool, float: bool) -> Option<El> {
                     line = roostr_ui::motion::pressable_row(line)
                         .cursor(Cursor::Pointer)
                         .hover(t.hl_med)
-                        .on_press_tx(move |_: &mut State, tx: &mut Tx| paste_cover(&paste, tx));
+                        .on_press(move |_: &mut State, tx: &mut Tx| paste_cover(&paste, tx));
                 }
                 body = body.child(
                     col()

@@ -2508,7 +2508,7 @@ fn body_row(
         .stuck_shadow(pin_shadow)
         .cursor(Cursor::Pointer)
         .pointer_buttons([PointerButton::Middle])
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| on_row_press(s, &press_id, &press_row, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| on_row_press(s, &press_id, &press_row, tx))
         .on_secondary_press(move |s: &mut State, p: PointerPress, _: &mut Tx| {
             open_menu(s, &menu_id, &menu_row, p)
         })
@@ -2564,7 +2564,7 @@ fn body_row(
     let (h_id, h_row) = (id.to_string(), r.id.clone());
     let line = line
         .pointer_buttons([PointerButton::Middle])
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| on_row_press(s, &press_id, &press_row, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| on_row_press(s, &press_id, &press_row, tx))
         .on_secondary_press(move |s: &mut State, p: PointerPress, _: &mut Tx| {
             open_menu(s, &menu_id, &menu_row, p)
         })

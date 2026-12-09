@@ -849,7 +849,7 @@ impl<S: 'static> TabBar<S> {
                 .focus_selected(selected)
                 .cursor(Cursor::Pointer);
             if let Some(f) = click {
-                e = e.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                e = e.on_press(move |s: &mut S, tx: &mut Tx| {
                     tx.scroll_into_view(&key);
                     f(s)
                 });

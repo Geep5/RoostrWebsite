@@ -543,7 +543,7 @@ fn wire<S: 'static>(a: &Access<S>, e: El, act: Act<'_>, h: &Hooks) -> El {
                 highlight(&a, &h, s, Some(p), tx);
             }
         }),
-        Act::Confirm(p) => e.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        Act::Confirm(p) => e.on_press(move |s: &mut S, tx: &mut Tx| {
             if let Some(f) = hook::<PathFn<S>>(&h.confirm) {
                 f(s, p, tx);
             }

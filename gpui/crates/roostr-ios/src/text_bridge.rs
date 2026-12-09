@@ -150,7 +150,7 @@ impl Document {
             Some(marked) => {
                 let first = first_line(text);
                 out.push(Input::Ime(if first.is_empty() {
-                    Ime::Preedit(String::new(), None)
+                    Ime::Preedit(String::new(), None, Vec::new())
                 } else {
                     Ime::Commit(first.to_string())
                 }));
@@ -211,7 +211,7 @@ impl Document {
             self.selection = previous.start..previous.start;
             if marked.is_empty() {
                 self.marked = None;
-                return vec![Input::Ime(Ime::Preedit(String::new(), None))];
+                return vec![Input::Ime(Ime::Preedit(String::new(), None, Vec::new()))];
             }
             self.marked = Some(marked);
             return vec![self.preedit()];
@@ -251,7 +251,7 @@ impl Document {
         self.replace(range.clone(), text);
         if text.is_empty() {
             if self.marked.take().is_some() {
-                out.push(Input::Ime(Ime::Preedit(String::new(), None)));
+                out.push(Input::Ime(Ime::Preedit(String::new(), None, Vec::new())));
             }
             return out;
         }
@@ -349,7 +349,7 @@ impl Document {
             utf16_to_byte(text, offset)
         };
         let cursor = (local(self.selection.start), local(self.selection.end));
-        Input::Ime(Ime::Preedit(text.to_string(), Some(cursor)))
+        Input::Ime(Ime::Preedit(text.to_string(), Some(cursor), Vec::new()))
     }
 
     fn text_range(&self, range: Range<usize>) -> &str {
@@ -533,7 +533,7 @@ mod tests {
     }
 
     fn preedit(t: &str, cursor: (usize, usize)) -> Input {
-        Input::Ime(Ime::Preedit(t.into(), Some(cursor)))
+        Input::Ime(Ime::Preedit(t.into(), Some(cursor), Vec::new()))
     }
 
     fn commit(t: &str) -> Input {
@@ -615,7 +615,7 @@ mod tests {
         d.set_marked_text("ka", 2..2);
         assert_eq!(
             d.set_marked_text("", 0..0),
-            [Input::Ime(Ime::Preedit(String::new(), None))]
+            [Input::Ime(Ime::Preedit(String::new(), None, Vec::new()))]
         );
         assert_eq!(d.text_in(0..2).as_deref(), Some("日本"));
     }
@@ -627,7 +627,7 @@ mod tests {
         assert_eq!(d.delete_backward(), [preedit("a", (1, 1))]);
         assert_eq!(
             d.delete_backward(),
-            [Input::Ime(Ime::Preedit(String::new(), None))]
+            [Input::Ime(Ime::Preedit(String::new(), None, Vec::new()))]
         );
         assert_eq!(d.marked(), None);
         assert!(d.is_empty());

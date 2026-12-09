@@ -164,7 +164,7 @@ pub(crate) fn panel(t: &Theme, titles: &[&'static str], active: usize) -> El {
                 .cursor(Cursor::Pointer)
                 .hover_group()
                 .hover(t.hover)
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| go_to(s, ix, tx))
+                .on_press(move |s: &mut State, tx: &mut Tx| go_to(s, ix, tx))
                 .child(label(
                     t,
                     title,
@@ -206,7 +206,7 @@ pub(crate) fn chips(t: &Theme, titles: &[&'static str], active: usize) -> El {
                         .radius(999.0)
                         .border(1.0, if current { t.muted } else { t.border })
                         .cursor(Cursor::Pointer)
-                        .on_press_tx(move |s: &mut State, tx: &mut Tx| go_to(s, ix, tx))
+                        .on_press(move |s: &mut State, tx: &mut Tx| go_to(s, ix, tx))
                         .child(label(
                             t,
                             title,

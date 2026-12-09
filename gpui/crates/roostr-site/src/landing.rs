@@ -159,7 +159,7 @@ fn button(
             .offset(0., if on { -2. } else { 0. })
             .offset_motion(motion::CONTROL.anim())
             .child(content)
-            .on_press_tx(on_press),
+            .on_press(on_press),
         name,
     )
 }
@@ -254,9 +254,17 @@ fn header(s: &State, m: &Metrics) -> El {
 /// The headline, lede and actions, in a column `width` wide.
 fn hero_copy(s: &State, m: &Metrics, width: f32) -> El {
     let lines: &[(&str, bool)] = if m.narrow {
-        &[("THE WORKSPACE", false), ("PEOPLE AND", false), ("AGENTS SHARE", true)]
+        &[
+            ("THE WORKSPACE", false),
+            ("PEOPLE AND", false),
+            ("AGENTS SHARE", true),
+        ]
     } else {
-        &[("THE WORKSPACE", false), ("PEOPLE AND AGENTS", false), ("SHARE", true)]
+        &[
+            ("THE WORKSPACE", false),
+            ("PEOPLE AND AGENTS", false),
+            ("SHARE", true),
+        ]
     };
     // The widest line must fit the column: measure it in Archivo Black at 100pt (plus the
     // red period's room) and cap the size so it spans at most the column width.
@@ -292,7 +300,10 @@ fn hero_copy(s: &State, m: &Metrics, width: f32) -> El {
         }
         l.build(Theme::dark())
     };
-    let lines: Vec<El> = lines.iter().map(|(line, dot)| h1_line(line, *dot)).collect();
+    let lines: Vec<El> = lines
+        .iter()
+        .map(|(line, dot)| h1_line(line, *dot))
+        .collect();
     // The headline says "people + agents" now: no eyebrow above it.
     let mut copy = col().child(col().mb(clamp(10., m.vh(2.4), 24.)).children(lines));
     if m.lede {

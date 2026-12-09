@@ -196,7 +196,7 @@ fn pick<S: 'static>(f: impl Fn(&mut S, &mut Tx) + 'static) -> Pick {
         let close = close
             .and_then(|c| c.downcast_ref::<Rc<dyn Fn(&mut S)>>())
             .cloned();
-        e.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        e.on_press(move |s: &mut S, tx: &mut Tx| {
             f(s, tx);
             if let Some(close) = &close {
                 close(s);

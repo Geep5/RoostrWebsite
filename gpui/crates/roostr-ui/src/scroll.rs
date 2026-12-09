@@ -69,6 +69,23 @@ impl Default for ScrollbarMode {
     }
 }
 
+/// How much taller than its viewport [`always_bounce`] makes a scroll viewport's content.
+const BOUNCE_ROOM: f32 = 1.0;
+
+/// A vertical scroll viewport's `content`, made a hair taller than the viewport (`viewport_h`,
+/// its height as last laid out), so a touch pan on it always takes the viewport and rubber-bands
+/// past its ends, as UIKit's `alwaysBounceVertical` does. Rune passes a touch pan over a viewport
+/// with nothing to scroll to the one around it (as Chromium does), so a short list would
+/// neither pull down (pull to sync) nor move under the finger. For touch screens: on a desktop
+/// the extra point would show a scroll bar.
+pub fn always_bounce(content: El, viewport_h: f32) -> El {
+    if viewport_h > 0.0 {
+        content.min_h(viewport_h + BOUNCE_ROOM)
+    } else {
+        content
+    }
+}
+
 /// gpui-kit's `overflow_y_scrollbar()` / `overflow_x_scrollbar()`: `content` in a scroll
 /// viewport keyed `key` (the area around it is `{key}-scroll-area`) with a scrollbar over its
 /// end edge. Size it like the box it replaces (`.h(..)`, `.max_h(..)`, `.grow()`).

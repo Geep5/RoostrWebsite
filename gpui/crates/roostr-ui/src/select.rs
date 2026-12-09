@@ -24,7 +24,7 @@ use crate::icons::{Glyph, glyph};
 use crate::input::{
     InputState, fade, input_fill, input_h, input_px, input_text, kit_text_icon_button, lens,
 };
-use crate::overlay::{Placement, dismissable, split};
+use crate::overlay::{Placement, dismissable};
 use crate::theme::{Theme, radius, rems, shadow, ty};
 use crate::{Input, motion};
 
@@ -304,14 +304,14 @@ fn wire<S: 'static>(a: &Access<S>, e: El, act: Act<'_>, on_change: Option<&Rc<dy
                 st.trigger_w = r[2];
             }
         }),
-        Act::Pick(i) => motion::pressable(e).on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        Act::Pick(i) => motion::pressable(e).on_press(move |s: &mut S, tx: &mut Tx| {
             if let Some(v) = a(s).confirm(Some(i))
                 && let Some(f) = &f
             {
                 f(s, Some(&v), tx);
             }
         }),
-        Act::Clear => e.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        Act::Clear => e.on_press(move |s: &mut S, tx: &mut Tx| {
             a(s).clear();
             if let Some(f) = &f {
                 f(s, None, tx);
@@ -567,7 +567,7 @@ impl Select {
         if open {
             let key = self.key.clone();
             let surface = self.build_surface(t);
-            let (side, align) = split(Placement::BottomStart);
+            let (side, align) = Placement::BottomStart.split();
             let surface = match &self.wire {
                 Some(w) => w(surface, Act::Dismiss(&key, layer), self.on_change.as_ref()),
                 None => surface,

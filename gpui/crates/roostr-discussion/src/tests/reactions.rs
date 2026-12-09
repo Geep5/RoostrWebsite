@@ -300,9 +300,10 @@ fn on_a_touch_screen_holding_a_message_still_opens_the_bar_and_a_pan_does_not() 
         h.rect("msg-text-m1").unwrap()[1] > before + 20.,
         "the list pans"
     );
+    // The list took the finger: the message's hover (its hold) ended with the pan.
     assert!(
-        shown(&h, Place::Pane).unwrap().hold.is_some(),
-        "the finger is still down"
+        shown(&h, Place::Pane).unwrap().hold.is_none(),
+        "a pan ends the hold"
     );
     h.advance(Duration::from_millis(600));
     assert!(!h.has("react-pick-0"), "a pan is no hold");

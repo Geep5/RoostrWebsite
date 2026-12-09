@@ -19,7 +19,7 @@ use crate::motion;
 /// animation). Above or below the anchor it is at most as tall as the window leaves it
 /// (`El::anchored_fit`): give a long body a scroll viewport that shrinks.
 pub fn anchored(content: El, anchor: &str, placement: Placement, gap: f32) -> El {
-    let (side, align) = split(placement);
+    let (side, align) = placement.split();
     let from_y = match side {
         Side::Top => 4.0,
         Side::Bottom => -4.0,
@@ -35,27 +35,11 @@ pub fn anchored(content: El, anchor: &str, placement: Placement, gap: f32) -> El
 
 /// `content` placed next to `anchor` with no entrance at all (lands on its first frame).
 pub fn anchored_still(content: El, anchor: &str, placement: Placement, gap: f32) -> El {
-    let (side, align) = split(placement);
+    let (side, align) = placement.split();
     content
         .anchored(anchor, side, align, gap)
         .transition(Transition::none())
         .instant_changes()
-}
-
-/// The side and alignment a placement names.
-pub fn split(p: Placement) -> (Side, rune::Align) {
-    use rune::Align;
-    match p {
-        Placement::Top => (Side::Top, Align::Center),
-        Placement::TopStart => (Side::Top, Align::Start),
-        Placement::TopEnd => (Side::Top, Align::End),
-        Placement::Bottom => (Side::Bottom, Align::Center),
-        Placement::BottomStart => (Side::Bottom, Align::Start),
-        Placement::BottomEnd => (Side::Bottom, Align::End),
-        Placement::Left => (Side::Left, Align::Center),
-        Placement::Right => (Side::Right, Align::Center),
-        Placement::RightStart => (Side::Right, Align::Start),
-    }
 }
 
 /// Makes `surface` dismissable: pushes a scrim keyed `{key}-scrim` that closes on an outside
@@ -84,7 +68,7 @@ impl Acts {
         self.0.push(Box::new(move |e: El| e.on_press(f)));
     }
     pub fn press_tx<S: 'static>(&mut self, f: impl Fn(&mut S, &mut Tx) + 'static) {
-        self.0.push(Box::new(move |e: El| e.on_press_tx(f)));
+        self.0.push(Box::new(move |e: El| e.on_press(f)));
     }
     /// Any other attachment (`on_secondary_press`, `on_hover`, …).
     pub fn with(&mut self, f: impl FnOnce(El) -> El + 'static) {

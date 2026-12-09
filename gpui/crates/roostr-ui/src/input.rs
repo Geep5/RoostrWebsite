@@ -384,7 +384,7 @@ fn attach<S: 'static>(b: &Binds, mut p: Parts) -> Parts {
         p.field = p.field.on_input_paste(|_: &mut S, _, _| true);
     }
     if let (Some(clear), Some(a)) = (p.clear.take(), access.clone()) {
-        p.clear = Some(clear.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        p.clear = Some(clear.on_press(move |s: &mut S, tx: &mut Tx| {
             let e = a(s);
             e.clear();
             e.focused = true;

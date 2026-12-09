@@ -16,7 +16,7 @@ use roostr_ui::ty::Weights as _;
 use roostr_ui::{
     Alert, AlertVariant, Button, ButtonCustomVariant, Checkbox, DropdownMenu, Glyph, Images,
     KitSize, Placement, PopupMenu, PopupMenuItem, ScrollArea, ScrollbarMode, Spinner, Tag, Theme,
-    glyph, motion, overlay, radius, rems, ty,
+    always_bounce, glyph, motion, overlay, radius, rems, ty,
 };
 use rune::{
     Color, Cursor, Cx, Cycle, El, GrowthSpec, PillStyle, PointerPress, ScrollSpec, Side,
@@ -436,21 +436,28 @@ pub(crate) fn view(
             .growth(GrowthSpec::default())
             .selection_group(true)
             .drawn_rect_into(&d.list_rect)
-            .children(rows)
-            .on_layout_tx(move |s: &mut State, _: [f32; 4], tx: &mut Tx| {
-                with(s, &k1, |d, _| match d.scroll_ask.take() {
-                    Some(ScrollAsk::Land) => {
-                        tx.scroll_to_bottom_instant(vp_follow.clone());
-                        d.tall_armed = false;
-                    }
-                    Some(ScrollAsk::Follow) => {
-                        tx.scroll_to_bottom(vp_follow.clone());
-                        d.tall_armed = true;
-                    }
-                    None => {}
-                });
-                tx.live_only();
+            .children(rows);
+        // On a touch screen a short conversation still moves under a finger (a pan, which
+        // keeps a hold from opening the reaction bar), as a native list's bounce does.
+        let content = if touch_screen(s) {
+            always_bounce(content, d.viewport_h)
+        } else {
+            content
+        };
+        let content = content.on_layout_tx(move |s: &mut State, _: [f32; 4], tx: &mut Tx| {
+            with(s, &k1, |d, _| match d.scroll_ask.take() {
+                Some(ScrollAsk::Land) => {
+                    tx.scroll_to_bottom_instant(vp_follow.clone());
+                    d.tall_armed = false;
+                }
+                Some(ScrollAsk::Follow) => {
+                    tx.scroll_to_bottom(vp_follow.clone());
+                    d.tall_armed = true;
+                }
+                None => {}
             });
+            tx.live_only();
+        });
         root = root.child(
             col()
                 .key("chat-messages")
@@ -461,8 +468,13 @@ pub(crate) fn view(
                     with(s, &k2, |d, _| d.at_end = at);
                 })
                 .on_layout_tx(move |s: &mut State, r: [f32; 4], tx: &mut Tx| {
-                    with(s, &k3, |d, _| d.viewport_h = r[3]);
-                    tx.live_only();
+                    with(s, &k3, |d, s| {
+                        // A new height rebuilds where the content stays taller than it.
+                        if (d.viewport_h - r[3]).abs() <= 0.5 || !touch_screen(s) {
+                            tx.live_only();
+                        }
+                        d.viewport_h = r[3];
+                    });
                 })
                 .child(content),
         );
@@ -1104,7 +1116,7 @@ fn react_bar(
             glyph(Glyph::Copy, 14.).color(t.muted),
             "Copy text",
         )
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.copy(words.clone());
             with(s, &k, |d, _| d.close_react_bar());
         })
