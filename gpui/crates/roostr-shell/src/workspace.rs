@@ -716,7 +716,8 @@ fn desk(
         slide,
         NavSlide::Move { hiding: true } | NavSlide::Prep { hiding: false }
     );
-    let sheet = row()
+    // The open tabs head the sheet: the nav runs the window's full height beside them.
+    let sheet = col()
         .key("page-sheet")
         .pin(Some(sheet_left), Some(0.), None, Some(0.))
         .w(sheet_w)
@@ -738,8 +739,9 @@ fn desk(
     // rather than springing there.
     let mut body = row()
         .key("page-sheet-body")
+        .w_full()
         .grow(1.)
-        .h_full()
+        .min_h(0.)
         .min_w(0.)
         .token_motion(RUNE_DEFAULT_MOTION)
         .child(main_column(s, cx, t, &route, wide, layer))
@@ -764,7 +766,9 @@ fn desk(
     if matches!(slide, NavSlide::Prep { .. } | NavSlide::Land) {
         body = body.instant_changes();
     }
-    let sheet = sheet.child(body);
+    let sheet = sheet
+        .children(tabs_shown.then(|| crate::tabs::view(s, cx, t)))
+        .child(body);
 
     let mut shell = row()
         .key("desk")
@@ -854,11 +858,12 @@ fn desk(
             Some(right),
         ));
     }
-    let mut desk = col().key("desk-frame").w_full().grow(1.).min_h(0.);
-    if tabs_shown {
-        desk = desk.child(crate::tabs::view(s, cx, t));
-    }
-    desk.child(shell)
+    col()
+        .key("desk-frame")
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .child(shell)
 }
 
 /// The middle column: the page card, with the header over the scrolling
