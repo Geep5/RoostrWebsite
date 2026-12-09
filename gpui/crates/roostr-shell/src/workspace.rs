@@ -705,7 +705,7 @@ fn desk(
     let wide = open_object_id(s)
         .and_then(|id| s.store.summary(&id).map(|o| o.type_key.clone()))
         .is_some_and(|k| matches!(k.as_str(), "query" | "set" | "collection"));
-    let tabs_shown = s.nav.tabs().len() > 1;
+    let tabs_shown = tabs_over_page(s);
     let nav_tab_left = if sh.nav_hidden {
         0.
     } else {
@@ -866,6 +866,11 @@ fn desk(
         .child(shell)
 }
 
+/// Whether the tab strip heads the page sheet (more than one tab open).
+fn tabs_over_page(s: &State) -> bool {
+    s.nav.tabs().len() > 1
+}
+
 /// The middle column: the page card, with the header over the scrolling
 /// page (wide pages run the header's inset; others a 920 pt column).
 fn main_column(
@@ -894,7 +899,9 @@ fn main_column(
         .min_w(0.)
         .min_h(0.)
         .mx(6.)
-        .my(6.)
+        // Under the tab strip the page meets the active tab, which runs down into it.
+        .mt(if tabs_over_page(s) { 0. } else { 6. })
+        .mb(6.)
         .radius(radius::PAGE)
         .fill(t.bg)
         .clip_rounded(radius::PAGE)
@@ -973,7 +980,8 @@ fn pane_column(
         .key(format!("pane-col-{}", tab.name()))
         .w(width)
         .h_full()
-        .py(6.)
+        .pt(if tabs_over_page(s) { 0. } else { 6. })
+        .pb(6.)
         .clip_rounded(0.)
         .motion(motion::COLUMNS.spring());
     if let Some(inner) = inner {

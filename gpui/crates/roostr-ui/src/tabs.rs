@@ -383,6 +383,8 @@ pub struct TabBar<S> {
     scroll: bool,
     /// The default variant's active look is one element that slides to the selected tab.
     slide: bool,
+    /// The selected tab's fill when it joins the surface under the bar (`joined`).
+    joined: Option<Color>,
     /// Where the indicator goes (left in the tab row, width), when the caller knows: it then
     /// moves in the same commit as the selection, not a layout read later.
     place: Option<(f32, f32)>,
@@ -410,6 +412,7 @@ impl<S: 'static> TabBar<S> {
             h: None,
             scroll: false,
             slide: false,
+            joined: None,
             place: None,
         }
     }
@@ -508,6 +511,13 @@ impl<S: 'static> TabBar<S> {
         self.scroll = true;
         self
     }
+    /// The selected tab as the top of the surface under the bar: `fill` (that surface's colour),
+    /// rounded only on top, without borders, and the tabs seated on the bar's bottom edge, so
+    /// the selected one runs into what is below - as a browser's active tab does.
+    pub fn joined(mut self, fill: Color) -> Self {
+        self.joined = Some(fill);
+        self
+    }
     /// The selected tab's look slides from tab to tab as the selection moves (the variants
     /// with an indicator always do; this turns it on for the default `Tab` variant).
     pub fn sliding(mut self, on: bool) -> Self {
@@ -601,13 +611,21 @@ impl<S: 'static> TabBar<S> {
                     ind.center_y().child(inner)
                 }
                 TabVariant::Pill => ind.fill(t.kit.primary).radius(9999.0),
-                TabVariant::Tab => {
-                    let look = v.selected(t);
-                    ind.fill(look.bg)
-                        .radius(v.radius(size))
-                        .border_sides(look.borders, look.border)
-                        .border_layout()
-                }
+                TabVariant::Tab => match self.joined {
+                    // The bar seats its tabs on its bottom edge (below), so the selected one
+                    // meets the surface under the bar.
+                    Some(fill) => {
+                        let r = v.radius(size);
+                        ind.fill(fill).corners([r, r, 0.0, 0.0])
+                    }
+                    None => {
+                        let look = v.selected(t);
+                        ind.fill(look.bg)
+                            .radius(v.radius(size))
+                            .border_sides(look.borders, look.border)
+                            .border_layout()
+                    }
+                },
                 _ => ind.child(
                     el().absolute(0.0, h - 2.0)
                         .w_full()
@@ -634,7 +652,12 @@ impl<S: 'static> TabBar<S> {
             .key(k.clone())
             .role("tablist")
             .focus_group()
-            .center_y()
+            .center_y();
+        // A joined bar's tabs sit on its bottom edge, the selected one touching what is below.
+        if self.joined.is_some() {
+            bar = bar.items_end();
+        }
+        bar = bar
             .fill(self.fill.unwrap_or(bg))
             .radius(self.radius.unwrap_or(v.bar_radius(size)));
         bar = match pad {
