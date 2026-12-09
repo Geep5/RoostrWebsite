@@ -374,6 +374,8 @@ pub struct TabBar<S> {
     on_click: Option<Rc<dyn Fn(&mut S, usize)>>,
     fill: Option<Color>,
     border: Option<(f32, Color)>,
+    /// The hairline along the bar's bottom (Underline and Tab variants).
+    baseline: bool,
     radius: Option<f32>,
     padding: Option<f32>,
     px: Option<f32>,
@@ -401,6 +403,7 @@ impl<S: 'static> TabBar<S> {
             on_click: None,
             fill: None,
             border: None,
+            baseline: true,
             radius: None,
             padding: None,
             px: None,
@@ -476,6 +479,11 @@ impl<S: 'static> TabBar<S> {
     }
     pub fn border(mut self, w: f32, c: Color) -> Self {
         self.border = Some((w, c));
+        self
+    }
+    /// Without the hairline along the bottom: a bar that runs on from the surface beside it.
+    pub fn no_baseline(mut self) -> Self {
+        self.baseline = false;
         self
     }
     pub fn radius(mut self, r: f32) -> Self {
@@ -639,7 +647,7 @@ impl<S: 'static> TabBar<S> {
         if let Some((w, c)) = self.border {
             bar = bar.border(w, c).border_layout();
         }
-        if matches!(v, TabVariant::Underline | TabVariant::Tab) {
+        if self.baseline && matches!(v, TabVariant::Underline | TabVariant::Tab) {
             bar = bar.child(
                 el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .border_sides([0.0, 0.0, 1.0, 0.0], t.kit.border),

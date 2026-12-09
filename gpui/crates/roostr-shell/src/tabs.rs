@@ -233,7 +233,9 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
         .sliding(lifted.is_none())
         .indicator_place(indicator_place(s, active))
         .px(8.)
-        .fill(t.panel)
+        // The nav's own colour, so the strip runs on from the sidebar beside it without a seam.
+        .fill(t.gutter)
+        .no_baseline()
         .on_click(|s: &mut State, ix: usize| s.nav.activate(ix, &mut s.ui));
     for (i, (uid, route)) in tabs.into_iter().enumerate() {
         let info = tab_info(s, &route);
