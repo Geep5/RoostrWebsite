@@ -1,0 +1,5 @@
+# The toolchain every gpui build uses - the Dockerfile's (roostr.space), the Mac bundle and the
+# iOS archive alike. Rune upstream needs newer than the June nightly (Option::map_or_default).
+[toolchain]
+channel = "nightly-2026-10-24"
+targets = ["wasm32-unknown-unknown", "aarch64-apple-ios", "aarch64-apple-darwin"]
