@@ -299,6 +299,17 @@ downloads; "open" shows a file in a new tab.
 Keymaps use Rune's `mod` chord (`rune::Chord::parse("mod+k")`): Command on
 macOS, Control elsewhere.
 
+Find in page: the app draws its own text, so the browser's find sees none of
+it. ⌘F (Ctrl+F elsewhere) on a desktop object page opens the app's find bar
+over the page column (`roostr-app` `find.rs`, matching in
+`roostr_core::page_find`): it finds, ignoring case, in the title, every block
+of the body (a closed toggle's content and table cells included, the toggle
+opening when a match in it comes up), a query's, collection's or type's table
+(row names and text cells) and the Properties pane (names and values). The
+chat is not searched. Enter / Shift+Enter step through the matches, wrapping;
+Escape closes it. While an object page shows, the browser build keeps the key
+from the browser's own find bar; elsewhere it stays the browser's.
+
 ### Lite loading in the UI
 
 A replica decides on its first start whether it is lite or full (device key

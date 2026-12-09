@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use roostr_core::objects::{object_icon, relation_emoji};
 use roostr_core::options::status_icon;
+use roostr_core::page_find;
 use roostr_core::relations::{current_space_id, is_reserved_key, object_space_id, space_relations};
 use roostr_core::serving::{
     MachineRow, machine_name, resolve_serving, served_by_machine_id, serving_copy,
@@ -22,7 +23,7 @@ use roostr_core::{
 use roostr_rt::Task;
 use roostr_ui::ty::Weights as _;
 use roostr_ui::{Glyph, Theme, checkbox, checkbox_display, glyph, motion, radius, ty};
-use rune::{Color, Cursor, Cx, El, Span, col, el, rich, row, text};
+use rune::{Color, Cursor, Cx, El, Span, TextHighlight, col, el, rich, row, text};
 use serde_json::json;
 
 use crate::capability::{
@@ -1018,8 +1019,16 @@ fn ghost_hover(t: &Theme) -> Color {
 /// A neutral chip (kit `Tag` look): plain text on a quiet outline, radius 10,
 /// 0 8px, 12px on a 20px line; colour only for problems (`tone`). With
 /// `tint`, the outline turns muted while the chip is hovered (chips that open
-/// something).
-fn chip(t: &Theme, key: String, tone: Color, tint: bool, lead: El, name: String) -> El {
+/// something). `marks` washes find in page's matches in the name.
+fn chip(
+    t: &Theme,
+    key: String,
+    tone: Color,
+    tint: bool,
+    lead: El,
+    name: String,
+    marks: Vec<TextHighlight>,
+) -> El {
     let mut c = row()
         .key(key)
         .items_center()
@@ -1032,6 +1041,7 @@ fn chip(t: &Theme, key: String, tone: Color, tint: bool, lead: El, name: String)
         .child(lead)
         .child(
             text(name)
+                .text_highlights(marks)
                 .font(ty::ui(12.0).lh(20.0))
                 .color(tone)
                 .truncate()
@@ -1052,18 +1062,23 @@ fn chip_icon(g: Glyph, color: Color) -> El {
 }
 
 /// A status value: borderless, its option colour, 13px on a 22px line.
-fn status_val(t: &Theme, label: String, color: &str, g: Glyph) -> El {
+fn status_val(t: &Theme, label: String, color: &str, g: Glyph, marks: Vec<TextHighlight>) -> El {
     let c = roostr_ui::tags::badge_colors(t, color);
     row()
         .items_center()
         .gap(5.0)
         .child(glyph(g, 14.0).color(c.icon))
-        .child(text(label).font(ty::ui(13.0).lh(22.0)).color(c.fg))
+        .child(
+            text(label)
+                .text_highlights(marks)
+                .font(ty::ui(13.0).lh(22.0))
+                .color(c.fg),
+        )
 }
 
 /// The pane's tag pill (`.pill`) in the option's kit colours: 0 8px,
 /// radius 10, 12px, 18px line, 1px border.
-fn pane_pill(t: &Theme, label: String, color: &str) -> El {
+fn pane_pill(t: &Theme, label: String, color: &str, marks: Vec<TextHighlight>) -> El {
     let paint = roostr_ui::tags::tag_colors(t, color)
         .unwrap_or_else(|| roostr_ui::tags::unknown_tag_paint(t.fg));
     row()
@@ -1071,7 +1086,12 @@ fn pane_pill(t: &Theme, label: String, color: &str) -> El {
         .radius(radius::MENU)
         .fill(paint.bg)
         .border(1.0, paint.border)
-        .child(text(label).font(ty::ui(12.0).lh(18.0)).color(paint.fg))
+        .child(
+            text(label)
+                .text_highlights(marks)
+                .font(ty::ui(12.0).lh(18.0))
+                .color(paint.fg),
+        )
 }
 
 /// The skill help's inline markdown (`**bold**`, `` `code` ``) as rich text.
@@ -1175,64 +1195,13 @@ pub fn properties_pane(
         .cloned()
         .collect();
     let type_key = type_key_of(&object, s);
-    let own = own_rows(&object, &type_key, &relations);
-    let own_keys: HashSet<String> = own.iter().map(|r| r.key.clone()).collect();
-    let shown = shown(pane, &object, &type_key, &relations, &own_keys);
     let locked = is_locked_tool(&object.fields);
-    let can_repeat = !NO_REPEAT.contains(&object.type_key.as_str());
     let tag_seeds: Fields = relations
         .iter()
         .filter(|r| r.format == "tag")
         .filter_map(|r| object.field(&r.key).map(|v| (r.key.clone(), v.clone())))
         .collect();
-
-    // A row being edited or just added stays while it is still empty.
-    let open = |k: &str| pane.editing.as_deref() == Some(k) || pane.entering.as_deref() == Some(k);
-    let mut sections = sections(&own, &shown, &type_key, |k| {
-        is_set(&object.fields, k) || open(k)
-    });
-    let anywhere = |k: &str| {
-        sections
-            .iter()
-            .any(|(_, rows)| rows.iter().any(|r| r.key == k))
-    };
-    // Repeat instructions show the moment Repeat is being set (its editor
-    // open), not only once a rule is saved; a space missing the bundled
-    // property (not synced yet) still gets the row.
-    let editing_repeat = repeat_is_open(s, object_id);
-    let fallback_instructions = (!anywhere("repeat_instructions")
-        && can_repeat
-        && (editing_repeat || repeat_of(&object.fields).is_some()))
-    .then(|| {
-        relations
-            .iter()
-            .find(|r| r.key == "repeat_instructions")
-            .cloned()
-            .unwrap_or_else(|| RelationDef {
-                key: "repeat_instructions".into(),
-                name: "Repeat instructions".into(),
-                format: "longtext".into(),
-                ..Default::default()
-            })
-    });
-    // When: Repeat, what each run should do right under it, Check first, then the rest.
-    let when = &mut sections[1].1;
-    let take = |rows: &mut Vec<RelationDef>, k: &str| {
-        rows.iter().position(|r| r.key == k).map(|i| rows.remove(i))
-    };
-    let instructions = take(when, "repeat_instructions").or(fallback_instructions);
-    let check_first = take(when, "check_first");
-    let rest = std::mem::take(when);
-    if can_repeat {
-        when.push(RelationDef {
-            key: REPEAT_KEY.into(),
-            name: "Repeat".into(),
-            ..Default::default()
-        });
-    }
-    when.extend(instructions);
-    when.extend(check_first);
-    when.extend(rest);
+    let sections = pane_sections(s, pane, &object, &type_key, &relations);
     // Add property offers whatever no row shows (unset State and Details included).
     let exclude: Vec<String> = sections
         .iter()
@@ -1312,6 +1281,256 @@ pub fn properties_pane(
     root
 }
 
+/// The pane's rows, by section, in the order they show.
+fn pane_sections(
+    s: &State,
+    pane: &PaneState,
+    object: &Object,
+    type_key: &str,
+    relations: &[RelationDef],
+) -> Vec<(Role, Vec<RelationDef>)> {
+    let own = own_rows(object, type_key, relations);
+    let own_keys: HashSet<String> = own.iter().map(|r| r.key.clone()).collect();
+    let shown = shown(pane, object, type_key, relations, &own_keys);
+    let can_repeat = !NO_REPEAT.contains(&object.type_key.as_str());
+
+    // A row being edited or just added stays while it is still empty.
+    let open = |k: &str| pane.editing.as_deref() == Some(k) || pane.entering.as_deref() == Some(k);
+    let mut sections = sections(&own, &shown, type_key, |k| {
+        is_set(&object.fields, k) || open(k)
+    });
+    let anywhere = |k: &str| {
+        sections
+            .iter()
+            .any(|(_, rows)| rows.iter().any(|r| r.key == k))
+    };
+    // Repeat instructions show the moment Repeat is being set (its editor
+    // open), not only once a rule is saved; a space missing the bundled
+    // property (not synced yet) still gets the row.
+    let editing_repeat = repeat_is_open(s, &object.id);
+    let fallback_instructions = (!anywhere("repeat_instructions")
+        && can_repeat
+        && (editing_repeat || repeat_of(&object.fields).is_some()))
+    .then(|| {
+        relations
+            .iter()
+            .find(|r| r.key == "repeat_instructions")
+            .cloned()
+            .unwrap_or_else(|| RelationDef {
+                key: "repeat_instructions".into(),
+                name: "Repeat instructions".into(),
+                format: "longtext".into(),
+                ..Default::default()
+            })
+    });
+    // When: Repeat, what each run should do right under it, Check first, then the rest.
+    let when = &mut sections[1].1;
+    let take = |rows: &mut Vec<RelationDef>, k: &str| {
+        rows.iter().position(|r| r.key == k).map(|i| rows.remove(i))
+    };
+    let instructions = take(when, "repeat_instructions").or(fallback_instructions);
+    let check_first = take(when, "check_first");
+    let rest = std::mem::take(when);
+    if can_repeat {
+        when.push(RelationDef {
+            key: REPEAT_KEY.into(),
+            name: "Repeat".into(),
+            ..Default::default()
+        });
+    }
+    when.extend(instructions);
+    when.extend(check_first);
+    when.extend(rest);
+    sections
+}
+
+/// Find in page over `object_id`'s Properties pane: `(spot, text)` of every
+/// property name and the values it shows, in the pane's order (secrets and
+/// the empty rows' hints left out).
+pub fn find_texts(s: &State, object_id: &str) -> Vec<(String, String)> {
+    let Some(object) = s.store.object(object_id) else {
+        return Vec::new();
+    };
+    let fallback = PaneState::default();
+    let pane = s
+        .get::<Panes>()
+        .and_then(|p| p.0.get(object_id))
+        .unwrap_or(&fallback);
+    let space = object_space_id(&s.store, &object.fields);
+    let relations: Vec<RelationDef> = space_relations(&s.store.relations, &space)
+        .into_iter()
+        .cloned()
+        .collect();
+    let type_key = type_key_of(&object, s);
+    let tag_seeds = Fields::new();
+    let c = RowCx {
+        object: &object,
+        pane,
+        type_key: &type_key,
+        is_credential: type_key == "credential",
+        is_capability: type_key == "capability",
+        locked: is_locked_tool(&object.fields),
+        space: &space,
+        tag_seeds: &tag_seeds,
+    };
+    let mut out = Vec::new();
+    for (_, rows) in pane_sections(s, pane, &object, &type_key, &relations) {
+        for rel in rows.iter().filter(|r| r.key != REPEAT_KEY) {
+            out.push((page_find::prop_name(&rel.key), row_label(rel)));
+            for (i, value) in row_values(s, &c, rel).into_iter().enumerate() {
+                out.push((page_find::prop_value(&rel.key, i), value));
+            }
+        }
+    }
+    out
+}
+
+/// A row's name: the property's, else its key.
+fn row_label(rel: &RelationDef) -> String {
+    if rel.name.is_empty() {
+        rel.key.clone()
+    } else {
+        rel.name.clone()
+    }
+}
+
+/// The texts a row's value shows, in order (what [`render_row`] draws): a
+/// list's chips one each, else its one value; none for a checkbox, an
+/// empty row or a secret.
+fn row_values(s: &State, c: &RowCx, rel: &RelationDef) -> Vec<String> {
+    let object = c.object;
+    let key = rel.key.as_str();
+    let list = plain_list(object.field(key));
+    if c.is_capability && key == "status" {
+        return vec![capability_status_text(object.field_str("status"))];
+    }
+    if c.is_credential && key == "status" {
+        return vec![credential_status_text(object.field_str("status"))];
+    }
+    if rel.format == "checkbox" {
+        return Vec::new();
+    }
+    if rel.format == "tag" {
+        return list;
+    }
+    if key == "served_by" {
+        return c
+            .pane
+            .serving
+            .iter()
+            .map(|(line, _)| serving_text(line))
+            .collect();
+    }
+    if key == "credentials" {
+        return list
+            .iter()
+            .map(|id| credential_chip(s, c.pane, id).0)
+            .collect();
+    }
+    if key == "agent" {
+        return list
+            .iter()
+            .map(|id| agent_chip_name(s, c.pane, id))
+            .collect();
+    }
+    if key == "skills" || key == "tools" {
+        return list.iter().map(|id| listed_name(c.pane, key, id)).collect();
+    }
+    if rel.format == "object" {
+        return list.iter().map(|id| object_chip_name(s, id)).collect();
+    }
+    let shown = display(s, object, rel);
+    if shown.is_empty() || (c.is_credential && is_secret_field(key)) {
+        return Vec::new();
+    }
+    vec![shown]
+}
+
+/// The served-by row's line, without its lead-in.
+fn serving_text(line: &str) -> String {
+    line.strip_prefix("served by ").unwrap_or(line).to_string()
+}
+
+/// A credential chip's name, tone (`""`, `"ok"`, `"warn"`, `"pending"`) and tooltip.
+fn credential_chip(s: &State, pane: &PaneState, id: &str) -> (String, &'static str, String) {
+    match pane.credentials.get(id) {
+        None => (
+            s.store
+                .summary(id)
+                .map(|o| o.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| format!("{}…", prefix(id, 8))),
+            "",
+            "Credential".to_string(),
+        ),
+        Some(row) => {
+            let status = match field_str(&row.fields, "status") {
+                "" => "missing",
+                st => st,
+            };
+            let name = [
+                field_str(&row.fields, "name"),
+                field_str(&row.fields, "service"),
+            ]
+            .into_iter()
+            .find(|x| !x.is_empty())
+            .unwrap_or("Credential")
+            .to_string();
+            let who = [
+                field_str(&row.fields, "account"),
+                field_str(&row.fields, "service"),
+            ]
+            .into_iter()
+            .find(|x| !x.is_empty())
+            .unwrap_or("");
+            let tone = if status == "active" {
+                "ok"
+            } else if status == "broken" {
+                "warn"
+            } else {
+                "pending"
+            };
+            (name, tone, format!("{who} · {}", status.replace('_', " ")))
+        }
+    }
+}
+
+/// An agent chip's name: the agent's, its id's start once it is gone, else "Loading…".
+fn agent_chip_name(s: &State, pane: &PaneState, id: &str) -> String {
+    let a = s.store.agent(id);
+    let gone = a.is_none() && pane.gone_agents.contains(id);
+    match a {
+        Some(a) if !a.name.is_empty() => a.name.clone(),
+        _ if gone => format!("{}…", prefix(id, 8)),
+        _ => "Loading…".into(),
+    }
+}
+
+/// A skill's or tool's chip name (`key` is `skills` or `tools`).
+fn listed_name(pane: &PaneState, key: &str, id: &str) -> String {
+    let name = if key == "skills" {
+        pane.skills.get(id).map(|x| x.name.clone())
+    } else {
+        pane.tools.get(id).map(|x| x.name.clone())
+    };
+    name.unwrap_or_else(|| format!("{}…", prefix(id, 8)))
+}
+
+/// A linked object's chip name: its name, an agent's, else "Untitled".
+fn object_chip_name(s: &State, id: &str) -> String {
+    match s.store.summary(id) {
+        Some(o) => Some(o.name.clone()),
+        None => s.store.agent(id).map(|a| a.name.clone()),
+    }
+    .filter(|n| !n.is_empty())
+    .unwrap_or_else(|| "Untitled".into())
+}
+
+/// Find in page's washes over `text`, shown at `spot` of the pane's object.
+fn found(s: &State, t: &Theme, object_id: &str, spot: &str, text: &str) -> Vec<TextHighlight> {
+    roostr_ui::find_highlights(t, page_find::marks(s, object_id, spot, text))
+}
+
 /// What every row of one pane draws from.
 struct RowCx<'a> {
     object: &'a Object,
@@ -1384,11 +1603,9 @@ fn render_row(
     } else {
         roostr_ui::prop_line_icon(&key, &rel.format)
     };
-    let label = if rel.name.is_empty() {
-        key.clone()
-    } else {
-        rel.name.clone()
-    };
+    let label = row_label(rel);
+    // Find in page's washes over value `i` this row shows.
+    let wash = |i: usize, text: &str| found(s, t, &oid, &page_find::prop_value(&key, i), text);
     let empty_hint = match key.as_str() {
         "served_by" => "No machine yet",
         "repo_path" => "No project folder",
@@ -1446,11 +1663,15 @@ fn render_row(
     if c.is_capability && key == "status" {
         let status = object.field_str("status");
         let (g, color) = capability_status_badge(status);
-        value = value.child(status_val(t, capability_status_text(status), color, g));
+        let line = capability_status_text(status);
+        let marks = wash(0, &line);
+        value = value.child(status_val(t, line, color, g, marks));
     } else if c.is_credential && key == "status" {
         let status = object.field_str("status");
         let (g, color) = credential_status_badge(status);
-        value = value.child(status_val(t, credential_status_text(status), color, g));
+        let line = credential_status_text(status);
+        let marks = wash(0, &line);
+        value = value.child(status_val(t, line, color, g, marks));
     } else if rel.format == "checkbox" {
         let on = v.and_then(|v| v.bool_value) == Some(true);
         let (id, k) = (oid.clone(), key.clone());
@@ -1476,7 +1697,7 @@ fn render_row(
         if list.is_empty() {
             value = value.child(empty());
         }
-        for item in &list {
+        for (i, item) in list.iter().enumerate() {
             let color = rel
                 .options
                 .iter()
@@ -1487,6 +1708,7 @@ fn render_row(
                 t,
                 item.clone(),
                 &color,
+                wash(i, item),
             ));
             if editable {
                 wrap = wrap.child(chip_rm(
@@ -1513,14 +1735,17 @@ fn render_row(
                 shown_text.clone(),
                 &color,
                 ui_glyph(status_icon(&shown_text)),
+                wash(0, &shown_text),
             ));
         }
     } else if key == "served_by" {
         match &c.pane.serving {
             Some((line, warning)) => {
-                let line = line.strip_prefix("served by ").unwrap_or(line).to_string();
+                let line = serving_text(line);
+                let marks = wash(0, &line);
                 let serving = text(line)
                     .key("serving")
+                    .text_highlights(marks)
                     .font(ty::ui(13.0).lh(22.0))
                     .color(if *warning { t.red } else { t.fg })
                     .truncate()
@@ -1537,47 +1762,8 @@ fn render_row(
         if list.is_empty() {
             value = value.child(empty());
         }
-        for id in &list {
-            let (name, tone, title) = match c.pane.credentials.get(id) {
-                None => (
-                    s.store
-                        .summary(id)
-                        .map(|o| o.name.clone())
-                        .filter(|n| !n.is_empty())
-                        .unwrap_or_else(|| format!("{}…", prefix(id, 8))),
-                    "",
-                    "Credential".to_string(),
-                ),
-                Some(row) => {
-                    let status = match field_str(&row.fields, "status") {
-                        "" => "missing",
-                        st => st,
-                    };
-                    let name = [
-                        field_str(&row.fields, "name"),
-                        field_str(&row.fields, "service"),
-                    ]
-                    .into_iter()
-                    .find(|x| !x.is_empty())
-                    .unwrap_or("Credential")
-                    .to_string();
-                    let who = [
-                        field_str(&row.fields, "account"),
-                        field_str(&row.fields, "service"),
-                    ]
-                    .into_iter()
-                    .find(|x| !x.is_empty())
-                    .unwrap_or("");
-                    let tone = if status == "active" {
-                        "ok"
-                    } else if status == "broken" {
-                        "warn"
-                    } else {
-                        "pending"
-                    };
-                    (name, tone, format!("{who} · {}", status.replace('_', " ")))
-                }
-            };
+        for (i, id) in list.iter().enumerate() {
+            let (name, tone, title) = credential_chip(s, c.pane, id);
             let warn = tone == "warn";
             let chip_el = chip(
                 t,
@@ -1586,6 +1772,7 @@ fn render_row(
                 true,
                 chip_icon(Glyph::PropKey, if warn { t.red } else { t.muted }),
                 name.clone(),
+                wash(i, &name),
             )
             .cursor(Cursor::Pointer)
             .on_press(open_object(id));
@@ -1606,7 +1793,7 @@ fn render_row(
         if list.is_empty() {
             value = value.child(empty());
         }
-        for id in &list {
+        for (i, id) in list.iter().enumerate() {
             let a = s.store.agent(id);
             let gone = a.is_none() && c.pane.gone_agents.contains(id);
             let loading = a.is_none() && !gone;
@@ -1621,11 +1808,8 @@ fn render_row(
                 None if gone => "⚠️".into(),
                 None => "⏳".into(),
             };
-            let name = match a {
-                Some(a) if !a.name.is_empty() => a.name.clone(),
-                _ if gone => format!("{}…", prefix(id, 8)),
-                _ => "Loading…".into(),
-            };
+            let name = agent_chip_name(s, c.pane, id);
+            let marks = wash(i, &name);
             let rm_label = format!("Remove {}", a.map_or("agent", |a| a.name.as_str()));
             let tone = if gone {
                 t.red
@@ -1641,6 +1825,7 @@ fn render_row(
                 false,
                 roostr_ui::emoji_text(&icon, ty::ui(12.0)),
                 name,
+                marks,
             );
             // The chip opens the agent; the row around it edits the list.
             if a.is_some() {
@@ -1658,7 +1843,7 @@ fn render_row(
         if list.is_empty() {
             value = value.child(empty());
         }
-        for id in &list {
+        for (i, id) in list.iter().enumerate() {
             let (name, warn, title, g) = if key == "skills" {
                 let sk = c.pane.skills.get(id);
                 let ok = sk.is_some_and(|x| x.key.is_empty() || !x.machines.is_empty());
@@ -1671,12 +1856,7 @@ fn render_row(
                     }
                     Some(x) => format!("{} · not working on any computer yet", x.name),
                 };
-                (
-                    sk.map_or_else(|| format!("{}…", prefix(id, 8)), |x| x.name.clone()),
-                    warn,
-                    title,
-                    Glyph::PropSkill,
-                )
+                (listed_name(c.pane, &key, id), warn, title, Glyph::PropSkill)
             } else {
                 let tl = c.pane.tools.get(id);
                 let title = match tl {
@@ -1689,13 +1869,14 @@ fn render_row(
                     ),
                 };
                 (
-                    tl.map_or_else(|| format!("{}…", prefix(id, 8)), |x| x.name.clone()),
+                    listed_name(c.pane, &key, id),
                     tl.is_some_and(|x| !x.error.is_empty()),
                     title,
                     Glyph::PropTool,
                 )
             };
             let rm_label = format!("Remove {name}");
+            let marks = wash(i, &name);
             let chip_el = chip(
                 t,
                 format!("{key}chip-{id}"),
@@ -1703,6 +1884,7 @@ fn render_row(
                 false,
                 chip_icon(g, if warn { t.red } else { t.muted }),
                 name,
+                marks,
             )
             .cursor(Cursor::Pointer)
             .on_press(open_object(id));
@@ -1718,7 +1900,7 @@ fn render_row(
         if list.is_empty() {
             value = value.child(empty());
         }
-        for id in &list {
+        for (i, id) in list.iter().enumerate() {
             let o = s.store.summary(id);
             let a = if o.is_some() { None } else { s.store.agent(id) };
             let lead = match o {
@@ -1741,11 +1923,8 @@ fn render_row(
                     icon_text_el(s, &icon, 12.0, ty::ui(12.0))
                 }
             };
-            let name = o
-                .map(|o| o.name.clone())
-                .filter(|n| !n.is_empty())
-                .or_else(|| a.map(|a| a.name.clone()).filter(|n| !n.is_empty()))
-                .unwrap_or_else(|| "Untitled".into());
+            let name = object_chip_name(s, id);
+            let marks = wash(i, &name);
             let rm_label = format!(
                 "Remove {}",
                 if name == "Untitled" {
@@ -1755,7 +1934,7 @@ fn render_row(
                 }
             );
             let chip_el = motion::pressable(
-                chip(t, format!("objchip-{id}"), t.fg, true, lead, name)
+                chip(t, format!("objchip-{id}"), t.fg, true, lead, name, marks)
                     .cursor(Cursor::Pointer)
                     .on_press(open_object(id)),
             );
@@ -1784,14 +1963,15 @@ fn render_row(
             && v.and_then(Value::as_number)
                 .is_some_and(|ms| ms != 0. && (ms as i64) < now_ms())
             && object.field("done").and_then(|d| d.bool_value) != Some(true);
-        let line = if secret {
-            "••••••••".to_string()
+        let (line, marks) = if secret {
+            ("••••••••".to_string(), Vec::new())
         } else {
-            shown_text.clone()
+            (shown_text.clone(), wash(0, &shown_text))
         };
         // An Error reads whole and red: it is what to fix.
         let is_error = key == "error";
         let val = text(line)
+            .text_highlights(marks)
             .color(if overdue || is_error { t.red } else { t.fg })
             .min_w(0.0)
             .shrink()
@@ -1850,6 +2030,7 @@ fn render_row(
                 .child(name_icon)
                 .child(
                     text(label.clone())
+                        .text_highlights(found(s, t, &oid, &page_find::prop_name(&key), &label))
                         .font(ty::ui(13.0).lh(22.0))
                         .color(t.muted)
                         .truncate()

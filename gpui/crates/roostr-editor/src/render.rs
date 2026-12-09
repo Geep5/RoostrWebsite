@@ -32,6 +32,8 @@ struct Frame<'a> {
     all_roots: Vec<String>,
     space: String,
     narrow: bool,
+    /// Find in page's open search over this body, if any.
+    find: Option<&'a roostr_core::page_find::PageFind>,
 }
 
 impl Frame<'_> {
@@ -67,6 +69,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &Theme, layer: &mut Vec<El>, objec
         all_roots: crate::doc::root_order(&e.blocks),
         space: roostr_core::relations::object_space_id(&s.store, &e.object_fields()),
         narrow,
+        find: roostr_core::page_find::active(s, object_id),
     };
     let oid = f.oid();
     let key = editor_key(&oid);
@@ -223,6 +226,14 @@ fn windowed_blocks(
         .chain(e.block_menu.as_ref().map(|m| &m.block))
         .chain(e.property_suggest.as_ref().map(|p| &p.block))
         .chain(e.toolbar.as_ref().map(|tb| &tb.block))
+        // Find in page's current match: built, so it can be scrolled to.
+        .chain(
+            f.find
+                .and_then(|find| find.current_hit())
+                .and_then(|hit| roostr_core::page_find::block_of(&hit.spot))
+                .and_then(|id| e.texts.get_key_value(id))
+                .map(|(id, _)| id),
+        )
         .chain(
             e.texts
                 .iter()
@@ -540,6 +551,12 @@ fn rich_text(
         }
     }
     let paints = look::paints(t, live.text(), &live.spans, look, &squiggles);
+    let found = f.find.map_or_else(Vec::new, |find| {
+        roostr_ui::find_highlights(
+            t,
+            find.marks_in(&roostr_core::page_find::block(id), live.text()),
+        )
+    });
     let rich = RichStyle {
         code_fg: None,
         code_bg: t.panel,
@@ -559,6 +576,7 @@ fn rich_text(
             .spans(paints)
             .rich_style(rich)
             .wrap_anywhere()
+            .text_highlights(found)
             .selectable(true)
             .selection_color(t.mark)
             .on_link(|s: &mut State, url: &str, tx| keys::open_link(s, url, tx));
@@ -592,6 +610,7 @@ fn rich_text(
         .wrap_anywhere()
         .rich_style(rich)
         .spans(paints)
+        .text_highlights(found)
         .on_edit(move |s: &mut State| edit_of(s, &eo, &ei))
         .on_input_key(move |s: &mut State, ev, tx| keys::input_key(s, &ko, &ki, ev, tx))
         .on_input_change(move |s: &mut State, _| keys::input_changed(s, &co, &ci))

@@ -3,6 +3,7 @@
 //! the page for each route, and the object page that dispatches on an
 //! object's type, plugged into the shell ([`roostr_shell::Pages`]).
 
+mod find;
 mod finder;
 mod finder_answer;
 mod finder_voice;
@@ -11,7 +12,7 @@ mod object_page;
 use roostr_core::State;
 use roostr_core::nav::Route;
 use roostr_shell::{Pages, PanePart};
-use rune::{Cx, Drag, El, KeyEvent, Tx};
+use rune::{Chord, Cx, Drag, El, KeyEvent, Tx};
 
 pub use crate::object_page::Pages as ObjectPages;
 
@@ -27,6 +28,7 @@ pub fn register(s: &mut State) {
     roostr_site::register(s);
     object_page::register(s);
     finder::register(s);
+    find::register(s);
     roostr_shell::register(s, pages());
 }
 
@@ -41,7 +43,14 @@ pub fn pages() -> Pages {
         shown,
         closed,
         page_drag,
+        page_bar: find::bar,
     }
+}
+
+/// Whether ⌘F (Ctrl+F) finds in the shown page: a desktop object page is open.
+/// The browser build keeps the key from the browser's own find while it does.
+pub fn finds_in_page(s: &State) -> bool {
+    find::searchable(s).is_some()
 }
 
 /// A drag in the empty space around an object page: a query's, collection's
@@ -95,10 +104,14 @@ fn closed(s: &mut State, route: &Route) {
     }
 }
 
-/// The window's `on_key`: the shell's shortcuts, a website page's keyboard
-/// scrolling, a table's sideways arrows, and Escape nobody else took.
+/// The window's `on_key`: the shell's shortcuts, find in page (⌘F), a website
+/// page's keyboard scrolling, a table's sideways arrows, and Escape nobody
+/// else took.
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if roostr_shell::on_key(s, ev, tx) {
+        return true;
+    }
+    if Chord::parse("mod+f").is_ok_and(|c| c.matches_tx(ev, tx)) && find::open(s, tx) {
         return true;
     }
     if matches!(s.nav.route(), Route::Site(_)) && roostr_site::on_key(s, ev, tx) {
@@ -107,5 +120,5 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if roostr_sets::on_key(s, ev, tx) {
         return true;
     }
-    ev.key == rune::Key::Escape && object_page::on_escape(s)
+    ev.key == rune::Key::Escape && (find::close(s, tx) || object_page::on_escape(s))
 }

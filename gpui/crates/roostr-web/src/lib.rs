@@ -23,6 +23,7 @@ mod gamma_canvas;
 mod pair_gate;
 mod router;
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -103,6 +104,7 @@ fn start(base: String) -> State {
     let mut s = State::unopened();
     roostr_app::register(&mut s);
     s.on_nav(follow_site);
+    take_find_key(&mut s);
     router::start(&mut s, &base);
     let initial = router::initial_route(&base);
     s.put(Base(base));
@@ -117,6 +119,39 @@ fn start(base: String) -> State {
         }
     }
     s
+}
+
+thread_local! {
+    /// The app finds in the shown page ([`roostr_app::finds_in_page`]), as of the last poll.
+    static FINDS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// While the workspace finds in the shown page, ⌘F / Ctrl+F is the app's: the
+/// browser's own find bar, which can't see the text drawn into the canvas,
+/// stays shut. Anywhere else the key is the browser's.
+fn take_find_key(s: &mut State) {
+    s.on_poll(|s| {
+        FINDS.set(matches!(stage(s), Stage::App) && roostr_app::finds_in_page(s));
+        false
+    });
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let listener =
+        Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(|ev: web_sys::KeyboardEvent| {
+            let chord = (ev.meta_key() || ev.ctrl_key()) && !ev.alt_key();
+            if chord && ev.key().eq_ignore_ascii_case("f") && FINDS.get() {
+                ev.prevent_default();
+            }
+        });
+    // Capturing, so it runs before the canvas lets the browser have the key.
+    let _ = window.add_event_listener_with_callback_and_bool(
+        "keydown",
+        listener.as_ref().unchecked_ref(),
+        true,
+    );
+    // Lives as long as the page.
+    listener.forget();
 }
 
 /// A choice made here wins; otherwise a tab that paired before stays

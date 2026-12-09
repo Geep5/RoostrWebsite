@@ -32,7 +32,9 @@ js-sys.workspace = true
 web-sys = { workspace = true, features = [
     "Document",
     "Element",
+    "EventTarget",
     "History",
+    "KeyboardEvent",
     "Location",
     "Storage",
     "VisibilityState",

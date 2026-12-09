@@ -878,6 +878,7 @@ fn main_column(
 ) -> El {
     let pages = shell(s).map(|sh| sh.pages).unwrap_or_default();
     let page = (pages.page)(s, cx, route, layer);
+    let bar = (pages.page_bar)(s, cx, route);
     let body = col().w_full().pt(24.).pb(80.);
     let body = if wide {
         // Wide pages (queries, sets, collections): the header's inset, so
@@ -887,7 +888,7 @@ fn main_column(
         body.items_center()
             .child(col().w_full().max_w(920.).child(page))
     };
-    col()
+    let column = col()
         .key("main-col")
         .grow(1.)
         .min_w(0.)
@@ -924,7 +925,12 @@ fn main_column(
                 scroll
                     .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| drag(s, &route, d, tx))
             }
-        })
+        });
+    match bar {
+        // Over the scroll area's top-right corner, under the header.
+        Some(bar) => column.child(bar.pin(None, Some(roostr_ui::HEADER_H + 8.), Some(20.), None)),
+        None => column,
+    }
 }
 
 /// A page coming in (another tab, another page): it fades up from 8 pt below on a quick

@@ -78,6 +78,9 @@ pub struct Pages {
     /// margins and the space below the page included (a data view's rubber band).
     /// Interactive parts of the page take their own presses first.
     pub page_drag: fn(&mut State, &Route, &rune::Drag, &mut Tx),
+    /// What floats over the top-right of the desktop's main column while the route
+    /// shows (the find bar), if anything. It stays put while the page scrolls.
+    pub page_bar: fn(&State, &mut Cx<State>, &Route) -> Option<El>,
 }
 
 impl Default for Pages {
@@ -91,6 +94,7 @@ impl Default for Pages {
             shown: |_, _| {},
             closed: |_, _| {},
             page_drag: |_, _, _, _| {},
+            page_bar: |_, _, _| None,
         }
     }
 }

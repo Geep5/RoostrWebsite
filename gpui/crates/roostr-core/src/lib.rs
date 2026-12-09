@@ -33,6 +33,7 @@ pub mod mode;
 pub mod nav;
 pub mod objects;
 pub mod options;
+pub mod page_find;
 pub mod pane;
 pub mod pins;
 pub mod profile;

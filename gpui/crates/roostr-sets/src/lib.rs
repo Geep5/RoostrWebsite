@@ -211,6 +211,13 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     table::on_window_key(s, ev, tx)
 }
 
+/// Find in page over `object_id`'s data view: `(spot, text)` of its table's
+/// row names and text cells, row by row (`roostr_core::page_find::cell`).
+/// Empty unless the view shows a table.
+pub fn find_texts(s: &State, object_id: &str) -> Vec<(String, String)> {
+    table::find_texts(s, object_id)
+}
+
 /// GPUI's `page_mouse_down`: the object page forwards drags that start on
 /// the page around the data view (its margins, the space below the table),
 /// so the table's rubber band can start there, like the web's page-wide

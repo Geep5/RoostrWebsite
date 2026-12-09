@@ -790,6 +790,7 @@ pub struct Textarea {
     readonly: bool,
     look: Look,
     binds: Binds,
+    highlights: Vec<rune::TextHighlight>,
 }
 
 impl Textarea {
@@ -809,6 +810,7 @@ impl Textarea {
             readonly: false,
             look: Look::default(),
             binds: Binds::default(),
+            highlights: Vec::new(),
         }
     }
 
@@ -821,6 +823,12 @@ impl Textarea {
     ) -> Self {
         self.binds
             .access(Rc::new(rune::edit_access(move |s: &mut S| &mut f(s).edit)) as EditAccess<S>);
+        self
+    }
+
+    /// Paint-only washes over bytes of the text (find in page's matches).
+    pub fn text_highlights(mut self, highlights: Vec<rune::TextHighlight>) -> Self {
+        self.highlights = highlights;
         self
     }
 
@@ -843,7 +851,8 @@ impl Textarea {
             .caret(t.kit.caret, t.kit.selection)
             .no_focus_ring()
             .disabled(disabled)
-            .read_only(self.readonly);
+            .read_only(self.readonly)
+            .text_highlights(std::mem::take(&mut self.highlights));
         if !self.placeholder.is_empty() {
             field = field.label(self.placeholder.clone());
         }

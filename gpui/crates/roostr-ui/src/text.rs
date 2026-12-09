@@ -1,8 +1,10 @@
 //! Text helpers from `roostr_core::ui`: [`section_label`] and [`spaced_text`] (CSS
 //! `letter-spacing`, which GPUI text lacked and Roostr placed glyph by glyph; Rune tracks text
-//! itself).
+//! itself), and the find-in-page washes ([`find_highlights`]).
 
-use rune::{Color, El, Family, Span, TextStyle, row, text};
+use std::ops::Range;
+
+use rune::{Color, El, Family, Span, TextHighlight, TextStyle, row, text};
 
 use crate::theme::{Theme, ty};
 use crate::ty::Weights as _;
@@ -12,6 +14,25 @@ use crate::ty::Weights as _;
 /// truncated text still lays out every line it holds, so a multi-line value made its row tall.
 pub fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The key of find-in-page's current match: `Tx::scroll_center` brings it into view.
+pub const FIND_CURRENT: &str = "find-current";
+
+/// Find in page's washes over a text's matches (`(range, current)` byte ranges): a soft accent
+/// wash on every match, a stronger one keyed [`FIND_CURRENT`] on the current match. Paint
+/// only: the text keeps its layout.
+pub fn find_highlights(t: &Theme, marks: Vec<(Range<usize>, bool)>) -> Vec<TextHighlight> {
+    marks
+        .into_iter()
+        .map(|(range, current)| {
+            if current {
+                TextHighlight::new(range, t.accent.alpha(0.55)).key(FIND_CURRENT)
+            } else {
+                TextHighlight::new(range, t.accent.alpha(0.18))
+            }
+        })
+        .collect()
 }
 
 /// A section heading (`roostr_core::ui::section_label`): 11px, 600, uppercase, letter-spacing

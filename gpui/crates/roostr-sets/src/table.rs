@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use roostr_core::dates::show_date;
 use roostr_core::objects::{object_icon, relation_emoji, type_icon};
+use roostr_core::page_find;
 use roostr_core::protected::blockers_for;
 use roostr_core::relations::{current_space_id, object_space_id};
 use roostr_core::repeat::describe_repeat;
@@ -34,8 +35,8 @@ use roostr_ui::{
     danger_button, glyph, ty,
 };
 use rune::{
-    Color, Cursor, Cx, Drag, El, Key, KeyEvent, Phase, PointerButton, PointerPress, Shadow, Tx,
-    col, el, row, text,
+    Color, Cursor, Cx, Drag, El, Key, KeyEvent, Phase, PointerButton, PointerPress, Shadow,
+    TextHighlight, Tx, col, el, row, text,
 };
 use serde_json::{Value as Json, json};
 
@@ -322,6 +323,53 @@ fn cols_of(s: &State, id: &str, t: &Table) -> Vec<Col> {
 
 fn cols(s: &State, id: &str) -> Vec<Col> {
     table(s, id).map_or_else(Vec::new, |t| cols_of(s, id, t))
+}
+
+/// Find in page over the table `id` shows: each loaded row's name, then the
+/// cells of its columns that show text (pills and checkboxes left out), row
+/// by row.
+pub(crate) fn find_texts(s: &State, id: &str) -> Vec<(String, String)> {
+    let (Some(t), Some(object)) = (table(s, id), s.store.object(id)) else {
+        return Vec::new();
+    };
+    let relations = common::scoped_relations(s, &object);
+    let cols = cols_of(s, id, t);
+    let mut out = Vec::new();
+    for r in &t.rows {
+        out.push((page_find::cell(&r.id, "name"), common::row_name(r)));
+        for col in cols.iter().filter(|c| shows_text(r, &c.key, &relations)) {
+            let line = cell_text(s, t, r, &col.key, &relations);
+            if !line.is_empty() {
+                out.push((page_find::cell(&r.id, &col.key), line));
+            }
+        }
+    }
+    out
+}
+
+/// Whether row `r`'s cell `key` shows its value as text ([`body_cell`]), not
+/// as pills, a checkbox or a credential's badge.
+fn shows_text(r: &QueryRow, key: &str, relations: &[RelationDef]) -> bool {
+    if r.type_key == "credential" && key == "status" {
+        return false;
+    }
+    if key == "error" && reconnect_target(r, key).is_some() {
+        return false;
+    }
+    let editable = is_editable(relations, key) && !is_locked_tool(&r.fields);
+    !(editable
+        && matches!(
+            format_of(relations, key),
+            "tag" | "status" | "object" | "checkbox"
+        ))
+}
+
+/// Find in page's washes over `line`, shown in row `row`'s cell `key` of table `id`.
+fn found(s: &State, th: &Theme, id: &str, row: &str, key: &str, line: &str) -> Vec<TextHighlight> {
+    roostr_ui::find_highlights(
+        th,
+        page_find::marks(s, id, &page_find::cell(row, key), line),
+    )
 }
 
 pub(crate) fn set_input(s: &mut State, id: &str, input: ViewInput) {
@@ -1725,8 +1773,10 @@ fn body_cell(
             _ => {
                 let line = cell_text(s, t, r, key, c.relations);
                 let warn = key == "error" && !line.is_empty();
+                let marks = found(s, th, c.id, &r.id, key, &line);
                 cell = cell.child(
                     text(line)
+                        .text_highlights(marks)
                         .font(ty::ui(13.0))
                         .color(if warn { rgb(WARN) } else { th.fg })
                         .truncate()
@@ -1755,11 +1805,19 @@ fn body_cell(
         None
     };
     let line = cell_text(s, t, r, key, c.relations);
+    let marks = found(s, th, c.id, &r.id, key, &line);
     let mut cell = base().key(cell_key);
     if let Some(icon) = lead {
         cell = cell.child(el().mr(2.0).child(common::icon(s, &icon, ty::ui(13.0))));
     }
-    cell = cell.child(text(line).font(ty::ui(13.0)).color(ink).truncate().shrink());
+    cell = cell.child(
+        text(line)
+            .text_highlights(marks)
+            .font(ty::ui(13.0))
+            .color(ink)
+            .truncate()
+            .shrink(),
+    );
     if key == "serving" {
         if let Some(sv) = serving {
             cell = cell.help(sv.text.clone());
@@ -2096,6 +2154,15 @@ pub(crate) fn view(
             tx.live_only();
         }
     });
+    // Find in page's current match is in a row: built, so it can be scrolled to.
+    let (first, last) = match page_find::active(s, id)
+        .and_then(|f| f.current_hit())
+        .and_then(|h| page_find::cell_of(&h.spot))
+        .and_then(|(row, _)| t.rows.iter().position(|r| r.id == row))
+    {
+        Some(i) => (first.min(i), last.max(i + 1)),
+        None => (first, last),
+    };
     rows_el = rows_el.child(el().h(tops[first]));
     for r in &t.rows[first..last] {
         rows_el = rows_el.child(body_row(
@@ -2431,6 +2498,7 @@ fn body_row(
     };
     let (press_id, press_row) = (id.to_string(), r.id.clone());
     let (menu_id, menu_row) = (id.to_string(), r.id.clone());
+    let name = common::row_name(r);
     let name_cell = row()
         .key(format!("name-{}", r.id))
         .w(name_width)
@@ -2455,7 +2523,8 @@ fn body_row(
                 .clip_rounded(0.0)
                 .child(lead)
                 .child(
-                    text(common::row_name(r))
+                    text(name.clone())
+                        .text_highlights(found(s, th, id, &r.id, "name", &name))
                         .font(ty::ui(13.0).weight(550.))
                         .color(th.fg)
                         .truncate()

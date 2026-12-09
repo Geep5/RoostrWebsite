@@ -34,7 +34,7 @@ pub use emoji::EmojiPicker;
 pub use flow::{FlowEvent, FlowItem, PropertyFlow, PropertyFlowState};
 pub use key_picker::KeyPicker;
 pub use meta::{object_meta, open_meta};
-pub use pane::{open_pane, properties_pane};
+pub use pane::{find_texts, open_pane, properties_pane};
 pub use property_panel::{open_property_panel, property_panel};
 /// Property icon for a relation format (PropIcon).
 pub use roostr_ui::prop_icon;

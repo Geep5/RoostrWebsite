@@ -20,6 +20,7 @@ mod embed_view;
 mod file_block;
 mod file_view;
 mod files;
+mod find;
 mod keys;
 mod link_picker;
 mod look;
@@ -47,6 +48,7 @@ pub use files::{
     CAN_PICK_FILES, Pick, PickSource, PickedFile, Uploaded, pasted_image, pasted_png, pick_file,
     pick_files, upload_file,
 };
+pub use find::{find_texts, reveal_block};
 pub use render::view;
 
 /// Set the editor up for the app: re-read open bodies when the store says

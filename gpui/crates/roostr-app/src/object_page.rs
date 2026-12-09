@@ -108,6 +108,11 @@ pub(crate) fn page_mut<'a>(s: &'a mut State, id: &str) -> Option<&'a mut Page> {
     s.slot::<Pages>().0.get_mut(id)
 }
 
+/// The title as `id`'s page shows it (a draft included), while the page is shown.
+pub(crate) fn title_text<'a>(s: &'a State, id: &str) -> Option<&'a str> {
+    page(s, id).map(|p| p.title.value())
+}
+
 /// The listeners object pages follow. Call once.
 pub fn register(s: &mut State) {
     s.on_store(on_store);
@@ -601,6 +606,15 @@ pub(crate) fn view(
                 .weight(750.)
                 .line_height(size * 1.25)
                 .text_color(t.fg)
+                .text_highlights(roostr_ui::find_highlights(
+                    t,
+                    roostr_core::page_find::marks(
+                        s,
+                        id,
+                        roostr_core::page_find::TITLE,
+                        p.title.value(),
+                    ),
+                ))
                 .on_edit(move |s: &mut State| {
                     &mut page_mut(s, &edit).expect("a shown page's title").title
                 })
