@@ -718,8 +718,7 @@ fn desk(
         slide,
         NavSlide::Move { hiding: true } | NavSlide::Prep { hiding: false }
     );
-    // The nav runs the window's full height beside the sheet; the open tabs head the page's
-    // own column, so a tab always meets the page it shows (the panes beside it start at the top).
+    // The open tabs head the sheet: the nav runs the window's full height beside them.
     let sheet = col()
         .key("page-sheet")
         .pin(Some(sheet_left), Some(0.), None, Some(0.))
@@ -747,16 +746,7 @@ fn desk(
         .min_h(0.)
         .min_w(0.)
         .token_motion(RUNE_DEFAULT_MOTION)
-        .child(
-            col()
-                .key("page-col")
-                .grow(1.)
-                .min_w(0.)
-                .min_h(0.)
-                .h_full()
-                .children(tabs_shown.then(|| crate::tabs::view(s, cx, t)))
-                .child(main_column(s, cx, t, &route, wide, layer)),
-        )
+        .child(main_column(s, cx, t, &route, wide, layer))
         // The right pane's columns: Properties, then Chat.
         .child(
             row()
@@ -778,7 +768,9 @@ fn desk(
     if matches!(slide, NavSlide::Prep { .. } | NavSlide::Land) {
         body = body.instant_changes();
     }
-    let sheet = sheet.child(body);
+    let sheet = sheet
+        .children(tabs_shown.then(|| crate::tabs::view(s, cx, t)))
+        .child(body);
 
     let mut shell = row()
         .key("desk")
@@ -843,7 +835,7 @@ fn desk(
         (PaneTab::Chat, layout.chat, chat_col),
     ] {
         if column.is_open() {
-            shell = shell.child(pane_resize(tab, edge));
+            shell = shell.child(pane_resize(tab, edge, tabs_over_page(s)));
         }
     }
     // Drawer tabs.
@@ -881,17 +873,6 @@ fn tabs_over_page(s: &State) -> bool {
     s.nav.tabs().len() > 1
 }
 
-/// The page card's corners: square top-left under the first tab when it is the active one.
-fn page_corners(s: &State) -> [f32; 4] {
-    let r = radius::PAGE;
-    let top_left = if tabs_over_page(s) && s.nav.active_index() == 0 {
-        0.
-    } else {
-        r
-    };
-    [top_left, r, r, r]
-}
-
 /// The middle column: the page card, with the header over the scrolling
 /// page (wide pages run the header's inset; others a 920 pt column).
 fn main_column(
@@ -923,10 +904,9 @@ fn main_column(
         // Under the tab strip the page meets the active tab, which runs down into it.
         .mt(if tabs_over_page(s) { 0. } else { 6. })
         .mb(6.)
-        // Under the first tab, active, the corner is square: the tab runs straight down into it.
-        .corners(page_corners(s))
+        .radius(radius::PAGE)
         .fill(t.bg)
-        .clip_corners(page_corners(s))
+        .clip_rounded(radius::PAGE)
         .child(
             col()
                 .w_full()
@@ -1002,7 +982,7 @@ fn pane_column(
         .key(format!("pane-col-{}", tab.name()))
         .w(width)
         .h_full()
-        .pt(6.)
+        .pt(if tabs_over_page(s) { 0. } else { 6. })
         .pb(6.)
         .clip_rounded(0.)
         .motion(motion::COLUMNS.spring());
@@ -1064,11 +1044,12 @@ fn pane_strip(s: &State, t: &Theme, tab: PaneTab) -> El {
     roostr_ui::tooltip(strip, tip)
 }
 
-/// The resizer on an expanded column's left edge, `edge` pt from the window's right (beside the
-/// tab strip, which heads only the page's column).
-fn pane_resize(tab: PaneTab, edge: f32) -> El {
+/// The resizer on an expanded column's left edge, `edge` pt from the window's right; below the
+/// tab strip when it heads the sheet, so a press on a tab is the tab's.
+fn pane_resize(tab: PaneTab, edge: f32, under_tabs: bool) -> El {
+    let top = if under_tabs { TAB_STRIP_H } else { 6. };
     el().key(format!("pane-resize-{}", tab.name()))
-        .pin(None, Some(6.), Some(edge - 6.), Some(6.))
+        .pin(None, Some(top), Some(edge - 6.), Some(6.))
         .w(12.)
         .cursor(Cursor::ResizeColumn)
         .on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| {

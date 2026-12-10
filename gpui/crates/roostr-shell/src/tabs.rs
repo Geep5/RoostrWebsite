@@ -237,8 +237,8 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
         // The nav's own colour, so the strip runs on from the sidebar beside it without a seam.
         .fill(t.gutter)
         .no_baseline()
-        // The active tab in the page's colour, running down into the page below it.
-        .joined(t.bg)
+        // The active tab: a pill in the page's colour, standing on its own above the cards.
+        .flat_selected(t.bg)
         .on_click(|s: &mut State, ix: usize| s.nav.activate(ix, &mut s.ui));
     for (i, (uid, route)) in tabs.into_iter().enumerate() {
         let info = tab_info(s, &route);
