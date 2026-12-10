@@ -227,7 +227,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
     let mut bar = TabBar::new("tab-strip")
         .selected_index(active)
         .max_width(220.)
-        .h(40.)
+        .h(crate::workspace::TAB_STRIP_H)
         .scrollable()
         // The active tab's look slides to the picked tab; a dragged tab carries its own.
         .sliding(lifted.is_none())

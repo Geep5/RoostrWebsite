@@ -22,6 +22,8 @@ use crate::shell::{
 use crate::{Pages, PanePart, list_motion, pin_collapse, pinned};
 
 /// Resting on a drawer tab this long toggles it.
+/// The tab strip's height, over the page sheet.
+pub(crate) const TAB_STRIP_H: f32 = 40.;
 const DWELL: Duration = Duration::from_millis(700);
 /// A drawer tab's hit area: its width with a mouse, and on a touch screen.
 const DRAWER_TAB_W: f32 = 16.;
@@ -833,7 +835,7 @@ fn desk(
         (PaneTab::Chat, layout.chat, chat_col),
     ] {
         if column.is_open() {
-            shell = shell.child(pane_resize(tab, edge));
+            shell = shell.child(pane_resize(tab, edge, tabs_over_page(s)));
         }
     }
     // Drawer tabs.
@@ -1054,10 +1056,12 @@ fn pane_strip(s: &State, t: &Theme, tab: PaneTab) -> El {
     roostr_ui::tooltip(strip, tip)
 }
 
-/// The resizer on an expanded column's left edge, `edge` pt from the window's right.
-fn pane_resize(tab: PaneTab, edge: f32) -> El {
+/// The resizer on an expanded column's left edge, `edge` pt from the window's right; below the
+/// tab strip when it heads the sheet, so a press on a tab is the tab's.
+fn pane_resize(tab: PaneTab, edge: f32, under_tabs: bool) -> El {
+    let top = if under_tabs { TAB_STRIP_H } else { 6. };
     el().key(format!("pane-resize-{}", tab.name()))
-        .pin(None, Some(6.), Some(edge - 6.), Some(6.))
+        .pin(None, Some(top), Some(edge - 6.), Some(6.))
         .w(12.)
         .cursor(Cursor::ResizeColumn)
         .on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| {
