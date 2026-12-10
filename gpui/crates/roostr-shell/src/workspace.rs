@@ -718,7 +718,8 @@ fn desk(
         slide,
         NavSlide::Move { hiding: true } | NavSlide::Prep { hiding: false }
     );
-    // The open tabs head the sheet: the nav runs the window's full height beside them.
+    // The nav runs the window's full height beside the sheet; the open tabs head the page's
+    // own column, so a tab always meets the page it shows (the panes beside it start at the top).
     let sheet = col()
         .key("page-sheet")
         .pin(Some(sheet_left), Some(0.), None, Some(0.))
@@ -746,7 +747,16 @@ fn desk(
         .min_h(0.)
         .min_w(0.)
         .token_motion(RUNE_DEFAULT_MOTION)
-        .child(main_column(s, cx, t, &route, wide, layer))
+        .child(
+            col()
+                .key("page-col")
+                .grow(1.)
+                .min_w(0.)
+                .min_h(0.)
+                .h_full()
+                .children(tabs_shown.then(|| crate::tabs::view(s, cx, t)))
+                .child(main_column(s, cx, t, &route, wide, layer)),
+        )
         // The right pane's columns: Properties, then Chat.
         .child(
             row()
@@ -768,9 +778,7 @@ fn desk(
     if matches!(slide, NavSlide::Prep { .. } | NavSlide::Land) {
         body = body.instant_changes();
     }
-    let sheet = sheet
-        .children(tabs_shown.then(|| crate::tabs::view(s, cx, t)))
-        .child(body);
+    let sheet = sheet.child(body);
 
     let mut shell = row()
         .key("desk")
@@ -835,7 +843,7 @@ fn desk(
         (PaneTab::Chat, layout.chat, chat_col),
     ] {
         if column.is_open() {
-            shell = shell.child(pane_resize(tab, edge, tabs_over_page(s)));
+            shell = shell.child(pane_resize(tab, edge));
         }
     }
     // Drawer tabs.
@@ -994,7 +1002,7 @@ fn pane_column(
         .key(format!("pane-col-{}", tab.name()))
         .w(width)
         .h_full()
-        .pt(if tabs_over_page(s) { 0. } else { 6. })
+        .pt(6.)
         .pb(6.)
         .clip_rounded(0.)
         .motion(motion::COLUMNS.spring());
@@ -1056,12 +1064,11 @@ fn pane_strip(s: &State, t: &Theme, tab: PaneTab) -> El {
     roostr_ui::tooltip(strip, tip)
 }
 
-/// The resizer on an expanded column's left edge, `edge` pt from the window's right; below the
-/// tab strip when it heads the sheet, so a press on a tab is the tab's.
-fn pane_resize(tab: PaneTab, edge: f32, under_tabs: bool) -> El {
-    let top = if under_tabs { TAB_STRIP_H } else { 6. };
+/// The resizer on an expanded column's left edge, `edge` pt from the window's right (beside the
+/// tab strip, which heads only the page's column).
+fn pane_resize(tab: PaneTab, edge: f32) -> El {
     el().key(format!("pane-resize-{}", tab.name()))
-        .pin(None, Some(top), Some(edge - 6.), Some(6.))
+        .pin(None, Some(6.), Some(edge - 6.), Some(6.))
         .w(12.)
         .cursor(Cursor::ResizeColumn)
         .on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| {
