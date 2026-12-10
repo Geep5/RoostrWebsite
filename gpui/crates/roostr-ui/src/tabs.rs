@@ -12,8 +12,8 @@ use crate::icons::{Glyph, glyph};
 use crate::theme::{Theme, radius, rems, shadow, ty};
 
 /// A flat bar's selected pill: its inset from the bar's top and bottom, and its corners.
-const FLAT_INSET: f32 = 5.0;
-const FLAT_RADIUS: f32 = 8.0;
+const FLAT_INSET: f32 = 4.0;
+const FLAT_RADIUS: f32 = 10.0;
 
 /// A joined bar's selected tab: its top corners and the flares at its foot.
 pub const JOIN_RADIUS: f32 = 10.0;

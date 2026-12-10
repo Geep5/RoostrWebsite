@@ -247,7 +247,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
             Some(done) => checkbox_display(format!("tab-check:{uid}"), done)
                 .small()
                 .build(t),
-            None => text(info.icon.clone()).font(ty::ui(13.5)),
+            None => text(info.icon.clone()).font(ty::ui(14.5)),
         };
         // A long title truncates; the checkbox or icon keeps its full size.
         let lead = row().min_w(16.).h(16.).center().child(lead);
@@ -261,7 +261,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
             .child(lead)
             .child(
                 text(info.name.clone())
-                    .font(ty::ui(13.))
+                    .font(ty::ui(14.))
                     .color(if is_active {
                         t.kit.tab_active_foreground
                     } else {

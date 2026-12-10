@@ -23,7 +23,7 @@ use crate::{Pages, PanePart, list_motion, pin_collapse, pinned};
 
 /// Resting on a drawer tab this long toggles it.
 /// The tab strip's height, over the page sheet.
-pub(crate) const TAB_STRIP_H: f32 = 40.;
+pub(crate) const TAB_STRIP_H: f32 = 46.;
 const DWELL: Duration = Duration::from_millis(700);
 /// A drawer tab's hit area: its width with a mouse, and on a touch screen.
 const DRAWER_TAB_W: f32 = 16.;
