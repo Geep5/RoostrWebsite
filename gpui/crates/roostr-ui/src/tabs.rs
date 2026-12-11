@@ -11,6 +11,13 @@ use crate::KitSize;
 use crate::icons::{Glyph, glyph};
 use crate::theme::{Theme, radius, rems, shadow, ty};
 
+/// A flat bar's selected pill: its inset from the bar's top and bottom, and its corners.
+const FLAT_INSET: f32 = 4.0;
+const FLAT_RADIUS: f32 = 10.0;
+
+/// A joined bar's selected tab: its top corners and the flares at its foot.
+pub const JOIN_RADIUS: f32 = 10.0;
+
 /// gpui-kit's `spring_move` (280 ms, damping 0.85): the indicator's slide.
 const SPRING_MOVE: Spring = Spring::new(0.28, 0.15);
 
@@ -385,6 +392,8 @@ pub struct TabBar<S> {
     slide: bool,
     /// The selected tab's fill when it joins the surface under the bar (`joined`).
     joined: Option<Color>,
+    /// The selected tab's fill as a rounded pill inside the bar (`flat_selected`).
+    flat: Option<Color>,
     /// Where the indicator goes (left in the tab row, width), when the caller knows: it then
     /// moves in the same commit as the selection, not a layout read later.
     place: Option<(f32, f32)>,
@@ -413,6 +422,7 @@ impl<S: 'static> TabBar<S> {
             scroll: false,
             slide: false,
             joined: None,
+            flat: None,
             place: None,
         }
     }
@@ -514,6 +524,12 @@ impl<S: 'static> TabBar<S> {
     /// The selected tab as the top of the surface under the bar: `fill` (that surface's colour),
     /// rounded only on top, without borders, and the tabs seated on the bar's bottom edge, so
     /// the selected one runs into what is below - as a browser's active tab does.
+    /// The selected tab as a rounded pill of `fill`, inset in the bar: it joins nothing below.
+    pub fn flat_selected(mut self, fill: Color) -> Self {
+        self.flat = Some(fill);
+        self
+    }
+
     pub fn joined(mut self, fill: Color) -> Self {
         self.joined = Some(fill);
         self
@@ -611,12 +627,39 @@ impl<S: 'static> TabBar<S> {
                     ind.center_y().child(inner)
                 }
                 TabVariant::Pill => ind.fill(t.kit.primary).radius(9999.0),
+                TabVariant::Tab if self.flat.is_some() => ind.center_y().child(
+                    el().w_full()
+                        .h((h - 2.0 * FLAT_INSET).max(0.0))
+                        .fill(self.flat.unwrap_or(t.bg))
+                        .radius(FLAT_RADIUS),
+                ),
                 TabVariant::Tab => match self.joined {
                     // The bar seats its tabs on its bottom edge (below), so the selected one
                     // meets the surface under the bar.
+                    // A browser tab: rounded on top, flaring into the surface at its foot (a
+                    // quarter of the bar's colour cut from a square of the surface's), so tab and
+                    // page read as one shape. No left flare on the first tab, which sits on the
+                    // surface's own edge.
                     Some(fill) => {
-                        let r = v.radius(size);
-                        ind.fill(fill).corners([r, r, 0.0, 0.0])
+                        let bar_fill = self.fill.unwrap_or(t.kit.tab_bar);
+                        let flare = |x: f32, corners: [f32; 4]| {
+                            el().absolute(x, h - JOIN_RADIUS)
+                                .w(JOIN_RADIUS)
+                                .h(JOIN_RADIUS)
+                                .fill(fill)
+                                .inert()
+                                .child(el().w_full().h_full().fill(bar_fill).corners(corners))
+                        };
+                        let r = JOIN_RADIUS;
+                        let ind = ind
+                            .fill(fill)
+                            .corners([r, r, 0.0, 0.0])
+                            .child(flare(width, [0.0, 0.0, 0.0, r]));
+                        if left > 0.5 {
+                            ind.child(flare(-r, [0.0, 0.0, r, 0.0]))
+                        } else {
+                            ind
+                        }
                     }
                     None => {
                         let look = v.selected(t);

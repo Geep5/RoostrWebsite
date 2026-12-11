@@ -227,17 +227,18 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
     let mut bar = TabBar::new("tab-strip")
         .selected_index(active)
         .max_width(220.)
-        .h(40.)
+        .h(crate::workspace::TAB_STRIP_H)
         .scrollable()
         // The active tab's look slides to the picked tab; a dragged tab carries its own.
         .sliding(lifted.is_none())
         .indicator_place(indicator_place(s, active))
-        .px(8.)
+        // The first tab starts on the page card's left edge (its 6 pt inset), so the two line up.
+        .px(6.)
         // The nav's own colour, so the strip runs on from the sidebar beside it without a seam.
         .fill(t.gutter)
         .no_baseline()
-        // The active tab in the page's colour, running down into the page below it.
-        .joined(t.bg)
+        // The active tab: a pill in the page's colour, standing on its own above the cards.
+        .flat_selected(t.bg)
         .on_click(|s: &mut State, ix: usize| s.nav.activate(ix, &mut s.ui));
     for (i, (uid, route)) in tabs.into_iter().enumerate() {
         let info = tab_info(s, &route);
@@ -246,7 +247,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
             Some(done) => checkbox_display(format!("tab-check:{uid}"), done)
                 .small()
                 .build(t),
-            None => text(info.icon.clone()).font(ty::ui(13.5)),
+            None => text(info.icon.clone()).font(ty::ui(14.5)),
         };
         // A long title truncates; the checkbox or icon keeps its full size.
         let lead = row().min_w(16.).h(16.).center().child(lead);
@@ -260,7 +261,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
             .child(lead)
             .child(
                 text(info.name.clone())
-                    .font(ty::ui(13.))
+                    .font(ty::ui(14.))
                     .color(if is_active {
                         t.kit.tab_active_foreground
                     } else {
