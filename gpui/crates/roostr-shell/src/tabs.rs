@@ -224,6 +224,13 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
     let count = tabs.len();
     let drag = s.get::<TabDrag>();
     let lifted = drag.and_then(|d| d.from);
+    // The active tab in the person's own colour (Settings → Chat color, else Roostr's yellow),
+    // its title and × in whichever of ink or white reads on it.
+    let mine = roostr_ui::color::bubble(if s.store.chat_color.is_empty() {
+        roostr_ui::color::DEFAULT_CHAT_COLOR
+    } else {
+        &s.store.chat_color
+    });
     let mut bar = TabBar::new("tab-strip")
         .selected_index(active)
         .max_width(220.)
@@ -237,8 +244,8 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
         // The nav's own colour, so the strip runs on from the sidebar beside it without a seam.
         .fill(t.gutter)
         .no_baseline()
-        // The active tab: a pill in the page's colour, standing on its own above the cards.
-        .flat_selected(t.bg)
+        // The active tab: a pill in the person's colour, standing on its own above the cards.
+        .flat_selected(mine.bg)
         .on_click(|s: &mut State, ix: usize| s.nav.activate(ix, &mut s.ui));
     for (i, (uid, route)) in tabs.into_iter().enumerate() {
         let info = tab_info(s, &route);
@@ -263,7 +270,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
                 text(info.name.clone())
                     .font(ty::ui(14.))
                     .color(if is_active {
-                        t.kit.tab_active_foreground
+                        mine.ink
                     } else {
                         t.kit.tab_foreground
                     })
@@ -302,7 +309,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
                 .hover(t.kit.secondary_hover)
                 .group_opacity(if is_active { 1. } else { 0. }, 1.)
                 .label("Close tab")
-                .child(text("×").font(ty::ui(15.).lh(15.)).color(t.muted))
+                .child(text("×").font(ty::ui(15.).lh(15.)).color(if is_active { mine.ink } else { t.muted }))
                 .on_press(move |s: &mut State| s.nav.close(i, &mut s.ui)),
         );
         if i + 1 < count {
