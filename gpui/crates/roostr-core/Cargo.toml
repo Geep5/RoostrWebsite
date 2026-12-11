@@ -78,6 +78,7 @@ web-sys = { workspace = true, features = [
     "HtmlAnchorElement",
     "HtmlElement",
     "Location",
+    "MessageEvent",
     "ReadableStream",
     "ReadableStreamDefaultReader",
     "ReadableStreamReadResult",

@@ -8,7 +8,10 @@
 //! identity in `localStorage`. The alternative is the daemon and harness on
 //! the visitor's own computer (`http://127.0.0.1:7333`, `:7334`), like the
 //! hosted Svelte app in paired mode; the choice is kept per browser
-//! ([`roostr_core::mode`]).
+//! ([`roostr_core::mode`]). Framed by Roostr Ext's side panel with
+//! `#roostr-bridge=1`, the tab is neither: bridge mode
+//! ([`roostr_core::bridge`]) asks the extension, which asks the person's
+//! serving computer.
 //!
 //! `www/main.js` loads the module and calls [`run`] with the page's base path
 //! (`""` at the site root). Rune draws into one canvas (WebGPU, else WebGL2):
@@ -30,6 +33,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use roostr_core::State;
+use roostr_core::daemon_api::DaemonApi;
 use roostr_core::harness::Harness;
 use roostr_core::mode::{self, Mode};
 use roostr_core::nav::{NavEvent, Route, SitePage};
@@ -99,8 +103,10 @@ pub fn run(base: String) -> Result<(), JsValue> {
 /// router following the address bar, then the first route's stage.
 fn start(base: String) -> State {
     // A session handed over in the address (Roostr Ext's side panel) is kept before the router
-    // reads the address, so the tab opens paired and the token never becomes a route.
+    // reads the address, so the tab opens paired and the token never becomes a route; so is the
+    // side panel's ask for bridge mode.
     transport::take_fragment_pairing();
+    transport::take_fragment_bridge();
     let mut s = State::unopened();
     roostr_app::register(&mut s);
     s.on_nav(follow_site);
@@ -182,6 +188,7 @@ fn page_mode() -> Option<Mode> {
 /// show "Set up your key in the app first".
 fn shows_without_vault(page: &SitePage) -> bool {
     match page {
+        SitePage::Join(_) if transport::bridge_mode() => false,
         SitePage::Join(_) => match chosen_mode() {
             Mode::Replica => transport::saved_key().is_none(),
             Mode::Daemon => transport::paired_session().is_none(),
@@ -209,9 +216,14 @@ fn follow_site(s: &mut State, event: &NavEvent) {
 }
 
 /// Start the vault in the chosen mode: the browser's replica, or the
-/// paired daemon (the pairing gate until this tab holds a session).
+/// paired daemon (the pairing gate until this tab holds a session); in
+/// bridge mode, the serving computer through Roostr Ext.
 fn boot(s: &mut State) {
     *s.slot::<Stage>() = Stage::Starting;
+    if transport::bridge_mode() {
+        start_bridge(s);
+        return;
+    }
     if chosen_mode() == Mode::Replica {
         open_replica(s);
         return;
@@ -273,6 +285,16 @@ fn start_app(s: &mut State) {
         Some(Arc::new(Harness::web())),
     );
     expire_with_session(s);
+    *s.slot::<Stage>() = Stage::App;
+}
+
+/// Bridge mode: the daemon's API over Roostr Ext, with no pairing or key on
+/// this computer - the store connects once the extension says it is ready.
+/// No harness answers here, so the computer features (and files not on
+/// Blossom) show their "Roostr isn't running on this computer" states.
+#[allow(clippy::arc_with_non_send_sync)]
+fn start_bridge(s: &mut State) {
+    s.open(Arc::new(DaemonApi::over(transport::open_bridge())), None);
     *s.slot::<Stage>() = Stage::App;
 }
 

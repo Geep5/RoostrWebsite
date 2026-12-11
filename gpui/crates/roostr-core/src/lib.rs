@@ -7,12 +7,14 @@ pub mod account;
 pub mod api;
 pub mod backend;
 pub mod blossom;
+pub mod bridge;
 pub mod collection;
 pub mod color;
 pub mod cover;
 pub mod create;
 #[cfg(not(target_family = "wasm"))]
 pub mod daemon;
+pub mod daemon_api;
 pub mod dates;
 pub mod devices;
 pub mod direct;

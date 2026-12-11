@@ -7,6 +7,9 @@
 //! browser adds the page's `Origin`, which the session is bound to. Any 401
 //! drops the session. The commit stream is a streamed `fetch` (EventSource
 //! cannot send the header).
+//!
+//! In bridge mode ([`crate::bridge`]) the requests go to the parent window,
+//! Roostr Ext's side panel, instead.
 
 use std::cell::RefCell;
 use std::pin::Pin;
@@ -16,17 +19,16 @@ use anyhow::{Result, anyhow, bail};
 use futures::Stream;
 use futures::channel::mpsc;
 use js_sys::{Reflect, Uint8Array};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortController, AbortSignal, RequestCredentials, RequestInit, RequestRedirect};
 
-use crate::backend::{
-    Backend, BackendEvent, JsonMap, SseParser, encode_path_segment, mutate_result,
-};
-use crate::types::{Object, ObjectSummary, QueryResult, RelationDef, Settings, Space};
+use crate::backend::{BackendEvent, SseParser};
+use crate::bridge::{Bridge, Parent};
+use crate::daemon_api::{Answer, DaemonApi, Transport};
 use roostr_rt::{BoxFuture, BoxStream};
 
 /// The daemon on the visitor's computer.
@@ -220,14 +222,20 @@ pub fn take_fragment_pairing() -> bool {
     let Some(window) = web_sys::window() else {
         return false;
     };
-    let location = window.location();
-    let hash = location.hash().unwrap_or_default();
+    let hash = window.location().hash().unwrap_or_default();
     if !hash.starts_with(crate::launch::PAIR_FRAGMENT) {
         return false;
     }
     let kept = crate::launch::pairing_in_fragment(&hash)
         .and_then(|value| store_session(&value).ok())
         .is_some();
+    clear_fragment(&window);
+    kept
+}
+
+/// Take the fragment out of the address and its history entry.
+fn clear_fragment(window: &web_sys::Window) {
+    let location = window.location();
     let path = format!(
         "{}{}",
         location.pathname().unwrap_or_default(),
@@ -236,7 +244,6 @@ pub fn take_fragment_pairing() -> bool {
     if let Ok(history) = window.history() {
         let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&path));
     }
-    kept
 }
 
 /// Pair with the daemon's one-use code (`pairLocal`). Errors are the
@@ -435,17 +442,20 @@ pub async fn paired_fetch(
 
 // ----------------------------------------------------------------- backend
 
-/// [`Backend`] over fetch to the paired daemon.
-pub struct WebDaemonBackend {
-    base_url: String,
-}
+/// The daemon's API over fetch to the paired daemon.
+pub type WebDaemonBackend = DaemonApi<PairedFetch>;
 
 impl Default for WebDaemonBackend {
     fn default() -> Self {
-        Self {
+        Self::over(PairedFetch {
             base_url: LOCAL_API.to_string(),
-        }
+        })
     }
+}
+
+/// Fetch with this tab's pairing.
+pub struct PairedFetch {
+    base_url: String,
 }
 
 /// A rejected fetch to the daemon, as the desktop words it.
@@ -458,118 +468,36 @@ fn unreachable(base: &str, error: anyhow::Error) -> anyhow::Error {
     }
 }
 
-impl WebDaemonBackend {
-    fn request<T: DeserializeOwned + 'static>(
-        &self,
-        method: &'static str,
-        path: String,
-        body: Option<Json>,
-    ) -> BoxFuture<Result<T>> {
-        let base = self.base_url.clone();
-        Box::pin(async move {
-            let bytes = match &body {
-                Some(body) => Some(serde_json::to_vec(body)?),
-                None => None,
-            };
-            let headers: &[(&str, &str)] = if bytes.is_some() {
-                &[("Content-Type", "application/json")]
-            } else {
-                &[]
-            };
-            let response = paired_fetch(&base, method, &path, headers, bytes.as_deref(), None)
-                .await
-                .map_err(|e| unreachable(&base, e))?;
-            let status = response.status();
-            let text = String::from_utf8_lossy(&response_bytes(&response).await?).into_owned();
-            if status == 403 {
-                bail!("The daemon refused this tab's pairing ({status}).");
-            }
-            if !(200..300).contains(&status) {
-                let detail = serde_json::from_str::<Json>(&text)
-                    .ok()
-                    .and_then(|j| j.get("error").and_then(Json::as_str).map(str::to_string))
-                    .unwrap_or(text);
-                bail!("{path}: {status} {detail}");
-            }
-            serde_json::from_str(&text).map_err(|_| anyhow!("{path}: unexpected response"))
-        })
-    }
-
-    fn get<T: DeserializeOwned + 'static>(&self, path: impl Into<String>) -> BoxFuture<Result<T>> {
-        self.request("GET", path.into(), None)
-    }
-
-    fn post<T: DeserializeOwned + 'static>(
-        &self,
-        path: impl Into<String>,
-        body: Json,
-    ) -> BoxFuture<Result<T>> {
-        self.request("POST", path.into(), Some(body))
-    }
-}
-
-impl Backend for WebDaemonBackend {
+impl Transport for PairedFetch {
     fn describe(&self) -> String {
         format!("glon-odin at {}", self.base_url)
     }
 
-    fn settings(&self) -> BoxFuture<Result<Settings>> {
-        self.get("/api/settings")
-    }
-
-    fn objects(&self) -> BoxFuture<Result<Vec<ObjectSummary>>> {
-        self.get("/api/objects")
-    }
-
-    fn object(&self, id: &str) -> BoxFuture<Result<Object>> {
-        self.get(format!("/api/objects/{}", encode_path_segment(id)))
-    }
-
-    fn channels(&self) -> BoxFuture<Result<Vec<Space>>> {
-        self.get("/api/channels")
-    }
-
-    fn relations(&self) -> BoxFuture<Result<Vec<RelationDef>>> {
-        self.get("/api/relations")
-    }
-
-    fn query(&self, body: &Json) -> BoxFuture<Result<QueryResult>> {
-        self.post("/api/query", body.clone())
-    }
-
-    fn mutate(&self, action: &str, mut params: JsonMap) -> BoxFuture<Result<JsonMap>> {
-        let action = action.to_string();
-        params.insert("action".into(), Json::String(action.clone()));
-        let request = self.post::<JsonMap>("/api/mutate", Json::Object(params));
-        Box::pin(async move { mutate_result(&action, request.await?) })
-    }
-
-    fn serving(&self, object_ids: &[String]) -> BoxFuture<Result<JsonMap>> {
-        self.post(
-            "/api/serving",
-            serde_json::json!({ "objectIds": object_ids }),
-        )
-    }
-
-    fn sync_digest(&self) -> BoxFuture<Result<JsonMap>> {
-        self.get("/api/sync/digest")
-    }
-
-    fn engine_status(&self) -> Option<BoxFuture<Result<JsonMap>>> {
-        Some(self.get("/api/records/status"))
-    }
-
-    fn direct_lines(&self) -> bool {
-        true
-    }
-
-    /// `signal_publish`: the store seals it for `space` and sends it out.
-    fn publish_signal(&self, signal: Json, space: Option<String>) -> BoxFuture<Result<()>> {
-        let request = self.mutate(
-            "signal_publish",
-            crate::direct::publish_params(signal, space),
-        );
-        Box::pin(async move { request.await.map(drop) })
+    fn send(
+        &self,
+        method: &'static str,
+        path: &str,
+        body: Option<String>,
+    ) -> BoxFuture<Result<Answer>> {
+        let base = self.base_url.clone();
+        let path = path.to_string();
+        Box::pin(async move {
+            let headers: &[(&str, &str)] = if body.is_some() {
+                &[("Content-Type", "application/json")]
+            } else {
+                &[]
+            };
+            let bytes = body.as_deref().map(str::as_bytes);
+            let response = paired_fetch(&base, method, &path, headers, bytes, None)
+                .await
+                .map_err(|e| unreachable(&base, e))?;
+            let status = response.status();
+            let body = String::from_utf8_lossy(&response_bytes(&response).await?).into_owned();
+            if status == 403 {
+                bail!("The daemon refused this tab's pairing ({status}).");
+            }
+            Ok(Answer { status, body })
+        })
     }
 
     /// A task on the page's event loop reads the streamed body into a
@@ -662,6 +590,107 @@ impl Drop for AbortOnDrop {
             controller.abort();
         }
     }
+}
+
+// ------------------------------------------------------------------ bridge
+
+/// `sessionStorage` flag: this framed tab was opened in bridge mode, so a
+/// reload (whose address no longer carries the fragment) stays in it.
+const BRIDGE_FLAG: &str = "roostr-gpui.bridge";
+
+/// Take `#roostr-bridge=1` ([`crate::launch`]) out of the address, keeping
+/// it for this tab's session. True when the address asked for bridge mode.
+pub fn take_fragment_bridge() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    if !crate::launch::bridge_in_fragment(&window.location().hash().unwrap_or_default()) {
+        return false;
+    }
+    if let Ok(Some(storage)) = window.session_storage() {
+        let _ = storage.set_item(BRIDGE_FLAG, "1");
+    }
+    clear_fragment(&window);
+    true
+}
+
+/// Whether this page runs in bridge mode: framed by another page, and opened
+/// with the bridge fragment in this tab's session.
+pub fn bridge_mode() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let framed = window
+        .parent()
+        .ok()
+        .flatten()
+        .is_some_and(|parent| !js_sys::Object::is(&parent, &window));
+    framed
+        && window
+            .session_storage()
+            .ok()
+            .flatten()
+            .and_then(|s| s.get_item(BRIDGE_FLAG).ok().flatten())
+            .is_some()
+}
+
+/// The page this one is framed in (Roostr Ext's side panel).
+pub struct WindowParent;
+
+impl Parent for WindowParent {
+    fn post(&self, message: &Json, target_origin: &str) {
+        let Some(parent) = web_sys::window().and_then(|w| w.parent().ok().flatten()) else {
+            return;
+        };
+        match js_sys::JSON::parse(&message.to_string()) {
+            Ok(value) => {
+                if let Err(error) = parent.post_message(&value, target_origin) {
+                    log::warn!(
+                        "bridge: could not post to Roostr Ext: {}",
+                        js_message(&error)
+                    );
+                }
+            }
+            Err(error) => log::warn!("bridge: unpostable message: {}", js_message(&error)),
+        }
+    }
+}
+
+/// Open the bridge to the parent window: read the messages it posts (from
+/// itself only, at an extension's origin), and say hello.
+pub fn open_bridge() -> Bridge<WindowParent> {
+    let bridge = Bridge::new(WindowParent);
+    let Some(window) = web_sys::window() else {
+        return bridge;
+    };
+    let listening = bridge.clone();
+    let listener =
+        Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |ev: web_sys::MessageEvent| {
+            let Some(window) = web_sys::window() else {
+                return;
+            };
+            let from_parent = match (ev.source(), window.parent().ok().flatten()) {
+                (Some(source), Some(parent)) => js_sys::Object::is(&source, &parent),
+                _ => false,
+            };
+            if !from_parent {
+                return;
+            }
+            let data = ev.data();
+            let text = data.as_string().or_else(|| {
+                js_sys::JSON::stringify(&data)
+                    .ok()
+                    .and_then(|s| s.as_string())
+            });
+            if let Some(message) = text.and_then(|t| serde_json::from_str::<Json>(&t).ok()) {
+                listening.receive(&ev.origin(), &message);
+            }
+        });
+    let _ = window.add_event_listener_with_callback("message", listener.as_ref().unchecked_ref());
+    // Lives as long as the page.
+    listener.forget();
+    bridge.hello();
+    bridge
 }
 
 // ------------------------------------------------------------ the browser

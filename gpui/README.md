@@ -244,6 +244,24 @@ paired before keeps pairing until a mode is chosen. A page served with
 `<meta name="roostr-mode" content="daemon">` defaults a tab that has neither
 chosen nor paired to this mode, as the Svelte app's `dev:local` build did.
 
+Bridge mode is the third: Roostr Ext's side panel, on a computer without
+Roostr, frames `https://roostr.space/app#roostr-bridge=1`, and the app sends
+each request its daemon mode would send (same paths and bodies,
+`roostr_core::daemon_api`) to the parent window as a `postMessage`
+(`bridge-req`, answered by `bridge-res`; the commit stream is
+`bridge-events-open`, then one `bridge-event` per payload). The extension
+carries them over the relays to the person's serving computer, whose store
+answers. There is no pairing or key in the tab: it says `bridge-hello` and
+the store connects once the extension answers `bridge-ready`. Only messages
+from the parent at a `chrome-extension://` origin are read, and after
+`bridge-ready` only from that origin, which is also the only one the
+requests are posted to. A request that has no answer within 30 s (the
+extension not connecting included) fails with a sentence saying so. Files
+and blobs do not travel this way yet: those paths fail at once, and with no
+harness the computer features show "Roostr isn't running on this computer".
+The mode holds for the frame's session (`sessionStorage`
+`roostr-gpui.bridge`) once the fragment is read and taken out of the address.
+
 ```sh
 rustup target add wasm32-unknown-unknown
 scripts/build-web.sh          # → web-dist/, the whole site

@@ -1,11 +1,13 @@
 //! The data surface the UI needs (`LocalBackend` in `src/lib/local-backend.ts`).
 //!
 //! Every call returns a future. The [`crate::Store`] runs them through
-//! [`roostr_rt::Executor::background`]: the desktop's [`crate::daemon::DaemonBackend`]
-//! blocks while polled, on roostr-rt's worker threads; the browser's
-//! [`crate::web::WebDaemonBackend`] fetches on the page's event loop. The
-//! daemon-less replica (`roostr-replica`, the engine linked in) implements
-//! the same trait and adds an on-device [`crate::account::Account`].
+//! [`roostr_rt::Executor::background`]. The daemon's API is one implementation,
+//! [`crate::daemon_api::DaemonApi`], over a transport: the desktop's
+//! [`crate::daemon::DaemonBackend`] blocks while polled, on roostr-rt's worker
+//! threads; the browser's `web::WebDaemonBackend` fetches on the page's event
+//! loop; bridge mode ([`crate::bridge`]) asks Roostr Ext. The daemon-less
+//! replica (`roostr-replica`, the engine linked in) implements the same trait
+//! and adds an on-device [`crate::account::Account`].
 
 use anyhow::Result;
 use serde_json::{Map, Value as Json};
@@ -116,27 +118,32 @@ impl SseParser {
         if !line.is_empty() || self.data.is_empty() {
             return None;
         }
-        let payload = std::mem::take(&mut self.data);
-        let event = serde_json::from_str::<Json>(&payload).ok()?;
-        if event.get("hello").and_then(Json::as_bool) == Some(true) {
-            return Some(BackendEvent::Hello);
-        }
-        match event.get("type").and_then(Json::as_str) {
-            Some("live") => return LiveEvent::parse(event.get("live")?).map(BackendEvent::Live),
-            Some("signal") => {
-                let space = event.get("space").and_then(Json::as_str);
-                return Some(BackendEvent::Signal {
-                    signal: event.get("signal")?.clone(),
-                    space: space.filter(|s| !s.is_empty()).map(str::to_string),
-                });
-            }
-            _ => {}
-        }
-        event
-            .get("objectId")
-            .and_then(Json::as_str)
-            .map(|id| BackendEvent::Committed(id.to_string()))
+        parse_event(&std::mem::take(&mut self.data))
     }
+}
+
+/// One commit-stream event's payload (an SSE event's `data`), as the event
+/// it announces; `None` for a payload the app has no use for.
+pub fn parse_event(payload: &str) -> Option<BackendEvent> {
+    let event = serde_json::from_str::<Json>(payload).ok()?;
+    if event.get("hello").and_then(Json::as_bool) == Some(true) {
+        return Some(BackendEvent::Hello);
+    }
+    match event.get("type").and_then(Json::as_str) {
+        Some("live") => return LiveEvent::parse(event.get("live")?).map(BackendEvent::Live),
+        Some("signal") => {
+            let space = event.get("space").and_then(Json::as_str);
+            return Some(BackendEvent::Signal {
+                signal: event.get("signal")?.clone(),
+                space: space.filter(|s| !s.is_empty()).map(str::to_string),
+            });
+        }
+        _ => {}
+    }
+    event
+        .get("objectId")
+        .and_then(Json::as_str)
+        .map(|id| BackendEvent::Committed(id.to_string()))
 }
 
 /// Percent-encode one URL path segment (`encodeURIComponent`).

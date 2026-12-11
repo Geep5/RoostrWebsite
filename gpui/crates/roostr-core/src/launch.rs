@@ -1,15 +1,22 @@
-//! A session handed to the web app in its address: Roostr Ext's side panel
-//! opens this computer's local app (`http://127.0.0.1:5190/app`) with
-//! `#roostr-pair=<session JSON, URI-encoded>`, a UI session the harness had
-//! the daemon mint for that origin. The app keeps it as its pairing and takes
-//! it out of the address before anything reads the route (`web.rs`
-//! `take_fragment_pairing`).
+//! What Roostr Ext's side panel hands the web app in its address.
+//!
+//! On a computer running Roostr it opens the local app
+//! (`http://127.0.0.1:5190/app`) with `#roostr-pair=<session JSON,
+//! URI-encoded>`, a UI session the harness had the daemon mint for that
+//! origin. The app keeps it as its pairing and takes it out of the address
+//! before anything reads the route (`web.rs` `take_fragment_pairing`).
+//!
+//! On a computer without Roostr it frames `https://roostr.space/app` with
+//! `#roostr-bridge=1`: bridge mode ([`crate::bridge`]), the requests going to
+//! the extension, which carries them to the serving computer.
 
 use percent_encoding::percent_decode_str;
 use serde_json::Value as Json;
 
 /// What the fragment starts with when it carries a session.
 pub const PAIR_FRAGMENT: &str = "#roostr-pair=";
+/// The fragment that starts bridge mode.
+pub const BRIDGE_FRAGMENT: &str = "#roostr-bridge=1";
 
 /// The session a page's fragment (`location.hash`) carries, as JSON; `None` for any other fragment.
 pub fn pairing_in_fragment(hash: &str) -> Option<Json> {
@@ -18,6 +25,12 @@ pub fn pairing_in_fragment(hash: &str) -> Option<Json> {
     serde_json::from_str::<Json>(&raw)
         .ok()
         .filter(Json::is_object)
+}
+
+/// Whether a page's fragment (`location.hash`) asks for bridge mode.
+pub fn bridge_in_fragment(hash: &str) -> bool {
+    hash.strip_prefix(BRIDGE_FRAGMENT)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('&'))
 }
 
 #[cfg(test)]
@@ -38,5 +51,18 @@ mod tests {
         assert!(pairing_in_fragment("").is_none());
         assert!(pairing_in_fragment("#roostr-pair=not%20json").is_none());
         assert!(pairing_in_fragment("#roostr-pair=%5B1%5D").is_none());
+    }
+
+    #[test]
+    fn bridge_mode_is_asked_for_by_its_fragment_alone() {
+        assert!(bridge_in_fragment("#roostr-bridge=1"));
+        assert!(bridge_in_fragment("#roostr-bridge=1&v=2"));
+        assert!(!bridge_in_fragment("#roostr-bridge=0"));
+        assert!(!bridge_in_fragment("#roostr-bridge=10"));
+        assert!(!bridge_in_fragment("#roostr-bridge="));
+        assert!(!bridge_in_fragment("roostr-bridge=1"));
+        assert!(!bridge_in_fragment("#roostr-pair=%7B%7D"));
+        assert!(!bridge_in_fragment(""));
+        assert!(pairing_in_fragment("#roostr-bridge=1").is_none());
     }
 }

@@ -2,25 +2,22 @@
 //!
 //! A native app running as the vault's user reads the service token from
 //! `$GLON_DATA/api-token` (mode 0600) - the same credential the operator
-//! tools use. Browser tabs pair instead ([`crate::web`]).
+//! tools use. Browser tabs pair instead (`web.rs`).
 //!
-//! The requests block; [`Backend`] futures run them when polled, which
-//! [`roostr_rt::Executor::background`] does on its worker threads.
+//! The requests block; [`Backend`](crate::Backend) futures run them when
+//! polled, which [`roostr_rt::Executor::background`] does on its worker
+//! threads. The API itself is [`DaemonApi`]; this is its transport.
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, anyhow, bail};
-use serde::de::DeserializeOwned;
-use serde_json::Value as Json;
+use anyhow::{Context as _, Result, bail};
 use ureq::Agent;
 
-use crate::backend::{
-    Backend, BackendEvent, JsonMap, SseParser, encode_path_segment, mutate_result,
-};
-use crate::types::{Object, ObjectSummary, QueryResult, RelationDef, Settings, Space};
+use crate::backend::{BackendEvent, SseParser};
+use crate::daemon_api::{Answer, DaemonApi, Transport};
 use roostr_rt::{BoxFuture, BoxStream, boxed, boxed_stream};
 
 pub const DEFAULT_API: &str = "http://127.0.0.1:7333";
@@ -70,11 +67,15 @@ pub fn token_path() -> PathBuf {
     data.join("api-token")
 }
 
-pub struct DaemonBackend {
+/// The daemon's API with the service token.
+pub type DaemonBackend = DaemonApi<DaemonHttp>;
+
+/// Blocking HTTP to the daemon with the service token.
+pub struct DaemonHttp {
     client: Arc<Client>,
 }
 
-/// The blocking client a [`DaemonBackend`] future owns while it runs.
+/// The blocking client a [`DaemonHttp`] future owns while it runs.
 struct Client {
     config: DaemonConfig,
     agent: Agent,
@@ -82,7 +83,7 @@ struct Client {
     stream_agent: Agent,
 }
 
-impl DaemonBackend {
+impl DaemonApi<DaemonHttp> {
     pub fn new(config: DaemonConfig) -> Self {
         let agent = Agent::new_with_config(
             Agent::config_builder()
@@ -97,26 +98,17 @@ impl DaemonBackend {
                 .timeout_connect(Some(Duration::from_secs(3)))
                 .build(),
         );
-        Self {
+        Self::over(DaemonHttp {
             client: Arc::new(Client {
                 config,
                 agent,
                 stream_agent,
             }),
-        }
+        })
     }
 
     pub fn config(&self) -> &DaemonConfig {
-        &self.client.config
-    }
-
-    /// Run `call` on the client when the future is polled.
-    fn run<T: Send + 'static>(
-        &self,
-        call: impl FnOnce(&Client) -> Result<T> + Send + 'static,
-    ) -> BoxFuture<Result<T>> {
-        let client = self.client.clone();
-        boxed(async move { call(&client) })
+        &self.transport().client.config
     }
 }
 
@@ -129,130 +121,59 @@ impl Client {
         format!("Bearer {}", self.config.token)
     }
 
-    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        let response = self
-            .agent
-            .get(self.url(path))
-            .header("Authorization", self.auth())
-            .call()
-            .map_err(|e| self.unreachable(e))?;
-        self.decode(path, response)
-    }
-
-    fn post<T: DeserializeOwned>(&self, path: &str, body: &Json) -> Result<T> {
-        let response = self
-            .agent
-            .post(self.url(path))
-            .header("Authorization", self.auth())
-            .send_json(body)
-            .map_err(|e| self.unreachable(e))?;
-        self.decode(path, response)
-    }
-
-    fn unreachable(&self, error: ureq::Error) -> anyhow::Error {
-        anyhow!(
-            "Cannot reach the Roostr daemon at {}: {error}. Is `glon-odin serve` running?",
-            self.config.base_url
-        )
-    }
-
-    fn decode<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        mut response: http_response::Response,
-    ) -> Result<T> {
-        let status = response.status();
+    fn send(&self, method: &str, path: &str, body: Option<&str>) -> Result<Answer> {
+        let url = self.url(path);
+        let response = match method {
+            "GET" => self
+                .agent
+                .get(url)
+                .header("Authorization", self.auth())
+                .call(),
+            _ => self
+                .agent
+                .post(url)
+                .header("Authorization", self.auth())
+                .header("Content-Type", "application/json")
+                .send(body.unwrap_or_default()),
+        };
+        let mut response = response.map_err(|e| self.unreachable(e))?;
+        let status = response.status().as_u16();
         let body = response
             .body_mut()
             .with_config()
             .limit(BODY_LIMIT)
             .read_to_string()?;
-        if status.as_u16() == 401 || status.as_u16() == 403 {
+        if status == 401 || status == 403 {
             bail!(
                 "The daemon refused the service token from {} ({status}).",
                 self.config.token_source
             );
         }
-        if !status.is_success() {
-            let detail = serde_json::from_str::<Json>(&body)
-                .ok()
-                .and_then(|j| j.get("error").and_then(Json::as_str).map(str::to_string))
-                .unwrap_or(body);
-            bail!("{path}: {status} {detail}");
-        }
-        serde_json::from_str(&body).with_context(|| format!("{path}: unexpected response"))
+        Ok(Answer { status, body })
+    }
+
+    fn unreachable(&self, error: ureq::Error) -> anyhow::Error {
+        anyhow::anyhow!(
+            "Cannot reach the Roostr daemon at {}: {error}. Is `glon-odin serve` running?",
+            self.config.base_url
+        )
     }
 }
 
-/// ureq's response type, named once.
-mod http_response {
-    pub type Response = ureq::http::Response<ureq::Body>;
-}
-
-impl Backend for DaemonBackend {
+impl Transport for DaemonHttp {
     fn describe(&self) -> String {
         format!("glon-odin at {}", self.client.config.base_url)
     }
 
-    fn settings(&self) -> BoxFuture<Result<Settings>> {
-        self.run(|c| c.get("/api/settings"))
-    }
-
-    fn objects(&self) -> BoxFuture<Result<Vec<ObjectSummary>>> {
-        self.run(|c| c.get("/api/objects"))
-    }
-
-    fn object(&self, id: &str) -> BoxFuture<Result<Object>> {
-        let path = format!("/api/objects/{}", encode_path_segment(id));
-        self.run(move |c| c.get(&path))
-    }
-
-    fn channels(&self) -> BoxFuture<Result<Vec<Space>>> {
-        self.run(|c| c.get("/api/channels"))
-    }
-
-    fn relations(&self) -> BoxFuture<Result<Vec<RelationDef>>> {
-        self.run(|c| c.get("/api/relations"))
-    }
-
-    fn query(&self, body: &Json) -> BoxFuture<Result<QueryResult>> {
-        let body = body.clone();
-        self.run(move |c| c.post("/api/query", &body))
-    }
-
-    fn mutate(&self, action: &str, mut params: JsonMap) -> BoxFuture<Result<JsonMap>> {
-        let action = action.to_string();
-        params.insert("action".into(), Json::String(action.clone()));
-        self.run(move |c| {
-            let result: JsonMap = c.post("/api/mutate", &Json::Object(params))?;
-            mutate_result(&action, result)
-        })
-    }
-
-    fn serving(&self, object_ids: &[String]) -> BoxFuture<Result<JsonMap>> {
-        let body = serde_json::json!({ "objectIds": object_ids });
-        self.run(move |c| c.post("/api/serving", &body))
-    }
-
-    fn sync_digest(&self) -> BoxFuture<Result<JsonMap>> {
-        self.run(|c| c.get("/api/sync/digest"))
-    }
-
-    fn engine_status(&self) -> Option<BoxFuture<Result<JsonMap>>> {
-        Some(self.run(|c| c.get("/api/records/status")))
-    }
-
-    fn direct_lines(&self) -> bool {
-        true
-    }
-
-    /// `signal_publish`: the store seals it for `space` and sends it out.
-    fn publish_signal(&self, signal: Json, space: Option<String>) -> BoxFuture<Result<()>> {
-        let request = self.mutate(
-            "signal_publish",
-            crate::direct::publish_params(signal, space),
-        );
-        Box::pin(async move { request.await.map(drop) })
+    fn send(
+        &self,
+        method: &'static str,
+        path: &str,
+        body: Option<String>,
+    ) -> BoxFuture<Result<Answer>> {
+        let client = self.client.clone();
+        let path = path.to_string();
+        boxed(async move { client.send(method, &path, body.as_deref()) })
     }
 
     /// Blocks while polled, for the life of the connection: the store reads
@@ -325,6 +246,9 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value as Json;
+
+    use crate::backend::Backend as _;
     use std::io::{Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
     use std::sync::mpsc;
