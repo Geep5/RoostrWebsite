@@ -539,6 +539,8 @@ fn tab_strip(s: &State, t: &Theme, screen: &Screen) -> El {
     };
     let showing = !tabs.is_empty();
     let shown = s.nav.route().clone();
+    // The active pill in the person's own colour, as on the desktop strip.
+    let mine = shell::my_colour(s);
     let pills = tabs.into_iter().map(|(index, tab)| {
         let info = crate::tabs::tab_info(s, &tab.route);
         let active = tab.route == shown;
@@ -560,15 +562,15 @@ fn tab_strip(s: &State, t: &Theme, screen: &Screen) -> El {
             .pr(if active { 4. } else { 12. })
             .max_w(200.)
             .radius(8.)
-            .fill(if active { t.hover } else { t.panel })
-            .border(1., if active { t.fg.alpha(0.25) } else { t.border })
+            .fill(if active { mine.bg } else { t.panel })
+            .border(1., if active { mine.bg } else { t.border })
             .border_layout()
             .cursor(Cursor::Pointer)
             .child(lead)
             .child(
                 text(info.name)
                     .font(ty::ui(13.))
-                    .color(if active { t.fg } else { t.muted })
+                    .color(if active { mine.ink } else { t.muted })
                     .truncate()
                     .shrink()
                     .min_w(0.),
@@ -585,7 +587,7 @@ fn tab_strip(s: &State, t: &Theme, screen: &Screen) -> El {
                 .size(26., 26.)
                 .radius(13.)
                 .center()
-                .child(text("×").font(ty::ui(16.).lh(16.)).color(t.muted))
+                .child(text("×").font(ty::ui(16.).lh(16.)).color(mine.ink))
                 .on_press(move |s: &mut State| s.nav.close(index, &mut s.ui)),
             );
         }
