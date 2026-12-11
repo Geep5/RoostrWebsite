@@ -196,6 +196,16 @@ pub(crate) fn open_object_id(s: &State) -> Option<String> {
     }
 }
 
+/// The person's own colour (Settings → Chat color, else Roostr's yellow) with the ink or white
+/// that reads on it: what marks where they are - the active tab, the current row in the nav.
+pub(crate) fn my_colour(s: &State) -> roostr_ui::color::Bubble {
+    roostr_ui::color::bubble(if s.store.chat_color.is_empty() {
+        roostr_ui::color::DEFAULT_CHAT_COLOR
+    } else {
+        &s.store.chat_color
+    })
+}
+
 /// `name`, or "Untitled" when empty.
 pub(crate) fn or_untitled(name: &str) -> String {
     if name.is_empty() {

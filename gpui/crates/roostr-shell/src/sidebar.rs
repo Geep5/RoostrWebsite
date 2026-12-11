@@ -238,7 +238,7 @@ fn pinned_card(
         .child(
             text(name.clone())
                 .font(ty::ui(14.).semibold().lh(22.))
-                .color(t.fg)
+                .color(if is_current { crate::shell::my_colour(s).ink } else { t.fg })
                 .truncate()
                 .shrink()
                 .min_w(0.),
@@ -252,8 +252,9 @@ fn pinned_card(
                 }
             }
         });
+    // The open object's pin: its name in the person's own colour, as the active tab is.
     if is_current {
-        head = head.fill(t.hl_med);
+        head = head.fill(crate::shell::my_colour(s).bg);
     }
     // The head (the pin's name) drags the pin too, not just the card's border.
     let head = drag::handle(
@@ -439,18 +440,18 @@ fn section_add(t: &Theme, key: &'static str, tip: &'static str) -> El {
 /// A sidebar row (`.item`, gpui-kit's SidebarMenuItem held to Roostr's h26,
 /// padding 0 8, radius 6, 13 pt; hover and current are the kit's sidebar
 /// accent): its lead over the label's 26 pt inset, an optional suffix.
+/// `current`: the person's colour when this row is the open one (`shell::my_colour`).
 fn item_row(
     t: &Theme,
     key: String,
     label: String,
-    current: bool,
+    current: Option<roostr_ui::color::Bubble>,
     lead: El,
     suffix: Option<El>,
 ) -> El {
-    let fg = if current {
-        t.kit.sidebar_accent_foreground
-    } else {
-        t.kit.sidebar_foreground
+    let fg = match current {
+        Some(mine) => mine.ink,
+        None => t.kit.sidebar_foreground,
     };
     let mut r = row()
         .key(key)
@@ -474,8 +475,8 @@ fn item_row(
                 .min_w(0.),
         )
         .children(suffix);
-    if current {
-        r = r.fill(t.kit.sidebar_accent);
+    if let Some(mine) = current {
+        r = r.fill(mine.bg);
     }
     motion::pressable_row(r)
 }
@@ -514,7 +515,7 @@ fn recent(s: &State, t: &Theme, sh: &Shell, current: &Space, open_id: Option<&st
                 t,
                 format!("recent:{}", r.id),
                 or_untitled(&r.name),
-                open_id == Some(r.id.as_str()),
+                (open_id == Some(r.id.as_str())).then(|| crate::shell::my_colour(s)),
                 lead,
                 None,
             )
@@ -556,12 +557,12 @@ fn types(s: &State, t: &Theme, sh: &Shell, open_id: Option<&str>) -> El {
                 t,
                 format!("type:{}", ty.id),
                 name,
-                false,
+                current.then(|| crate::shell::my_colour(s)),
                 obj_icon(s, t, &icon),
                 suffix,
             )
             .on_press(open(ty.id.clone()));
-            if current { r.fill(t.hover) } else { r }
+            r
         })
         .collect();
     let add = section_add(t, "new-type", "New type").on_press(new_type);
@@ -604,7 +605,7 @@ fn props(s: &State, t: &Theme, sh: &Shell, open_id: Option<&str>) -> El {
                 t,
                 format!("prop:{}", r.id),
                 name,
-                open_id == Some(r.id.as_str()),
+                (open_id == Some(r.id.as_str())).then(|| crate::shell::my_colour(s)),
                 obj_icon(s, t, &icon),
                 suffix,
             )

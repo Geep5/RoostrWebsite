@@ -711,7 +711,7 @@ pub(crate) fn widget(
         .key(list_key)
         .child(el().h(ROW_PITCH * drawn.start as f32));
     for r in &w.rows[drawn.clone()] {
-        let current = r.id == current_id;
+        let current = (r.id == current_id).then(|| crate::shell::my_colour(s));
         let row_line = line(t, format!("w-row-{}", r.id), current)
             .child(list_text(
                 t,
@@ -855,10 +855,10 @@ fn reorder(s: &mut State, pin: &str, dragged: &str, target: &str, after: bool) {
     api::note::set_field(pin, "collectionIds", value, s).detach_and_log_err(&s.rt);
 }
 
-/// `.w-line`: a kit list row, 24px, 12px muted (fg under the pointer and
-/// while current, the current one on `hl-med`). Its content goes in as
-/// children (gap 6).
-fn line(t: &Theme, key: String, current: bool) -> El {
+/// `.w-line`: a kit list row, 24px, 12px muted (fg under the pointer). The open object's row
+/// is in the person's colour (`current`, from `shell::my_colour`) with the ink that reads on it.
+/// Its content goes in as children (gap 6).
+fn line(t: &Theme, key: String, current: Option<roostr_ui::color::Bubble>) -> El {
     let mut e = row()
         .key(key)
         .role("listitem")
@@ -872,18 +872,17 @@ fn line(t: &Theme, key: String, current: bool) -> El {
         .cursor(Cursor::Pointer)
         .hover(t.kit.list_hover)
         .hover_group();
-    if current {
-        e = e.fill(t.hl_med);
+    if let Some(mine) = current {
+        e = e.fill(mine.bg);
     }
     motion::pressable_row(e)
 }
 
-/// Text in a [`line`]: muted, fg while the line is hovered or current.
-fn list_text(t: &Theme, e: El, current: bool) -> El {
-    if current {
-        e.color(t.fg)
-    } else {
-        hover_fg(e, t)
+/// Text in a [`line`]: muted, fg while the line is hovered; on the current one the ink that reads on its colour.
+fn list_text(t: &Theme, e: El, current: Option<roostr_ui::color::Bubble>) -> El {
+    match current {
+        Some(mine) => e.color(mine.ink),
+        None => hover_fg(e, t),
     }
 }
 
@@ -963,7 +962,7 @@ fn kanban(
             continue;
         }
         body = body.child(
-            line(t, format!("w-group-{i}"), false)
+            line(t, format!("w-group-{i}"), None)
                 .child(
                     hover_fg(text(name).font(ty::ui(12.)), t)
                         .truncate()

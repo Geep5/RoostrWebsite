@@ -224,13 +224,8 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
     let count = tabs.len();
     let drag = s.get::<TabDrag>();
     let lifted = drag.and_then(|d| d.from);
-    // The active tab in the person's own colour (Settings → Chat color, else Roostr's yellow),
-    // its title and × in whichever of ink or white reads on it.
-    let mine = roostr_ui::color::bubble(if s.store.chat_color.is_empty() {
-        roostr_ui::color::DEFAULT_CHAT_COLOR
-    } else {
-        &s.store.chat_color
-    });
+    // The active tab in the person's own colour, its title and × in ink or white.
+    let mine = crate::shell::my_colour(s);
     let mut bar = TabBar::new("tab-strip")
         .selected_index(active)
         .max_width(220.)
