@@ -20,6 +20,29 @@ pub(crate) struct TabInfo {
     pub(crate) task: Option<bool>,
 }
 
+/// A space's own page (its settings): the space's icon - its picture, else its emoji, else
+/// its first letter - as the rail shows it.
+fn space_tab(c: &roostr_core::types::Space) -> TabInfo {
+    let name = if c.name.is_empty() {
+        "Space".to_string()
+    } else {
+        c.name.clone()
+    };
+    let icon = if c.icon.is_empty() {
+        name.chars()
+            .next()
+            .map(|ch| ch.to_uppercase().to_string())
+            .unwrap_or_default()
+    } else {
+        c.icon.clone()
+    };
+    TabInfo {
+        icon,
+        name,
+        task: None,
+    }
+}
+
 pub(crate) fn tab_info(s: &State, route: &Route) -> TabInfo {
     let store = &s.store;
     let active = s.nav.space();
@@ -34,6 +57,9 @@ pub(crate) fn tab_info(s: &State, route: &Route) -> TabInfo {
             task: None,
         };
     };
+    if let Some(c) = store.space(id) {
+        return space_tab(c);
+    }
     if let Some(o) = store.summary(id) {
         if store.layout_of(&o.type_key) == "task" {
             return TabInfo {
@@ -59,17 +85,6 @@ pub(crate) fn tab_info(s: &State, route: &Route) -> TabInfo {
                 ty.key.clone()
             } else {
                 ty.name.clone()
-            },
-            task: None,
-        };
-    }
-    if let Some(c) = store.space(id) {
-        return TabInfo {
-            icon: "🏰".into(),
-            name: if c.name.is_empty() {
-                "Space".to_string()
-            } else {
-                c.name.clone()
             },
             task: None,
         };
@@ -249,7 +264,8 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
             Some(done) => checkbox_display(format!("tab-check:{uid}"), done)
                 .small()
                 .build(t),
-            None => text(info.icon.clone()).font(ty::ui(14.5)),
+            // A picture icon (a space's) draws as the picture.
+            None => crate::shell::icon_text(s, &info.icon, 16., ty::ui(14.5)),
         };
         // A long title truncates; the checkbox or icon keeps its full size.
         let lead = row().min_w(16.).h(16.).center().child(lead);
@@ -304,7 +320,11 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, t: &Theme) -> El {
                 .hover(t.kit.secondary_hover)
                 .group_opacity(if is_active { 1. } else { 0. }, 1.)
                 .label("Close tab")
-                .child(text("×").font(ty::ui(15.).lh(15.)).color(if is_active { mine.ink } else { t.muted }))
+                .child(text("×").font(ty::ui(15.).lh(15.)).color(if is_active {
+                    mine.ink
+                } else {
+                    t.muted
+                }))
                 .on_press(move |s: &mut State| s.nav.close(i, &mut s.ui)),
         );
         if i + 1 < count {
