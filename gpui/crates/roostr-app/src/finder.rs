@@ -27,6 +27,8 @@ pub(crate) struct Finder {
     pub session: Option<(String, String)>,
     /// Asked the store for a new session and waiting.
     making: bool,
+    /// Why the last new session wasn't made: shown with Try again instead of "Starting…".
+    start_error: Option<String>,
     /// The last hand-off (its JSON) this window opened.
     opened: String,
     /// Whether the panel was open when last drawn: a fresh opening makes a fresh session.
@@ -51,6 +53,9 @@ const PANEL_W: f32 = 380.;
 const PANEL_H: f32 = 540.;
 
 /// A new session for `space`; this app answers it.
+/// How long a new session may take before Finder says it couldn't start.
+const START_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 fn start(s: &mut State, space: String) {
     let f = s.slot::<Finder>();
     if f.making {
@@ -58,14 +63,23 @@ fn start(s: &mut State, space: String) {
     }
     f.making = true;
     f.session = None;
+    f.start_error = None;
     if !std::mem::replace(&mut f.swept, true) {
         sweep(s);
     }
     let fields: Fields = [("finder_space".to_string(), Value::string(&space))].into();
+    let wait = s.rt.timer(START_WAIT);
     s.rt.spawn(async move |cx| {
-        let made = cx
-            .update(|s| api::note::create("Finder", Some(SESSION_TYPE), Some(fields), s))
-            .await;
+        let create = cx.update(|s| api::note::create("Finder", Some(SESSION_TYPE), Some(fields), s));
+        // A store still loading answers no write: say so after a while rather than "Starting…"
+        // for ever (it may still land; Try again makes another).
+        let made = match futures::future::select(create, wait).await {
+            futures::future::Either::Left((made, _)) => made,
+            futures::future::Either::Right(_) => Err(anyhow::anyhow!(
+                "Roostr on this device hasn't answered in {} s - it may still be loading your vault.",
+                START_WAIT.as_secs()
+            )),
+        };
         cx.update(move |s| {
             let f = s.slot::<Finder>();
             f.making = false;
@@ -74,7 +88,10 @@ fn start(s: &mut State, space: String) {
                     f.session = Some((id.clone(), space));
                     s.store.ensure_object(&id);
                 }
-                Err(error) => log::warn!("[finder] new session failed: {error:#}"),
+                Err(error) => {
+                    log::warn!("[finder] new session failed: {error:#}");
+                    f.start_error = Some(format!("{error:#}"));
+                }
             }
         });
     })
@@ -456,15 +473,47 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, t: &Theme, layer: &mut Vec<El>
                     )),
             );
         }
-        None => {
-            body = body.child(
-                text("Starting…")
-                    .font(ty::ui(13.))
-                    .color(t.muted)
-                    .px(14.)
-                    .py(12.),
-            )
-        }
+        None => match s.get::<Finder>().and_then(|f| f.start_error.clone()) {
+            // The session couldn't be made: say why, and offer another go.
+            Some(error) => {
+                body = body.child(
+                    col()
+                        .key("finder-start-error")
+                        .gap(10.)
+                        .px(14.)
+                        .py(12.)
+                        .child(
+                            text(format!("Finder couldn't start: {error}"))
+                                .font(ty::ui(13.))
+                                .color(t.orange)
+                                .wrap(),
+                        )
+                        .child(
+                            motion::pressable(row())
+                                .key("finder-retry")
+                                .role("button")
+                                .label("Try again")
+                                .px(10.)
+                                .py(6.)
+                                .radius(6.)
+                                .border(1., t.border)
+                                .hover(t.hover)
+                                .cursor(Cursor::Pointer)
+                                .child(text("Try again").font(ty::ui(13.)).color(t.fg))
+                                .on_press(|s: &mut State| start(s, current_space_id(s))),
+                        ),
+                )
+            }
+            None => {
+                body = body.child(
+                    text("Starting…")
+                        .font(ty::ui(13.))
+                        .color(t.muted)
+                        .px(14.)
+                        .py(12.),
+                )
+            }
+        },
     }
     layer.push(
         col()
