@@ -195,23 +195,22 @@ pub(crate) fn header_path(s: &State, route: &Route) -> (String, String, bool) {
     let store = &s.store;
     let active = s.nav.space();
     let current = current_space(s);
-    let space_icon = |icon: &str| {
-        if icon.is_empty() {
-            "◍".to_string()
-        } else {
-            icon.to_string()
-        }
+    // A space shows its own icon (picture, emoji or first letter), as its tab and the rail do.
+    let space = |c: &roostr_core::types::Space| {
+        let info = crate::tabs::space_tab(c);
+        (info.icon, info.name, false)
     };
     match route {
         Route::Object(id) => {
-            if let Some(o) = store.summary(id) {
+            // A space first: a space also has an object summary, whose icon is the type's glyph.
+            if let Some(c) = store.space(id) {
+                space(c)
+            } else if let Some(o) = store.summary(id) {
                 (
                     object_icon(store, &o.icon, &o.type_key, active),
                     crate::shell::or_untitled(&o.name),
                     false,
                 )
-            } else if let Some(c) = store.space(id) {
-                (space_icon(&c.icon), c.name.clone(), false)
             } else {
                 ("▨".into(), "…".into(), false)
             }
@@ -225,7 +224,7 @@ pub(crate) fn header_path(s: &State, route: &Route) -> (String, String, bool) {
             true,
         ),
         _ => match current {
-            Some(c) => (space_icon(&c.icon), c.name.clone(), false),
+            Some(c) => space(c),
             None => ("◍".into(), "glon".into(), false),
         },
     }

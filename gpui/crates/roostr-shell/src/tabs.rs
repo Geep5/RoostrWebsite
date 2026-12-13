@@ -22,7 +22,7 @@ pub(crate) struct TabInfo {
 
 /// A space's own page (its settings): the space's icon - its picture, else its emoji, else
 /// its first letter - as the rail shows it.
-fn space_tab(c: &roostr_core::types::Space) -> TabInfo {
+pub(crate) fn space_tab(c: &roostr_core::types::Space) -> TabInfo {
     let name = if c.name.is_empty() {
         "Space".to_string()
     } else {
