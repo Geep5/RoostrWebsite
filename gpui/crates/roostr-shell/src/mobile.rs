@@ -1140,15 +1140,6 @@ fn spaces(s: &State, t: &Theme) -> El {
             over.as_ref(),
         ));
     }
-    cards.push(
-        panel_button(t, "m-new-space")
-            .w_full()
-            .padding(12.)
-            .radius(10.)
-            .label("New space")
-            .child(text("＋ New space").font(ty::ui(16.)).color(t.muted))
-            .on_press(crate::rail::new_space),
-    );
     let cards = scroll_view(
         s,
         "m-cards",
@@ -1169,6 +1160,16 @@ fn spaces(s: &State, t: &Theme) -> El {
                 .border(1., t.border),
         )
         .on_press(crate::open_settings);
+    // New space beside Settings, at the top: a round + the avatar's size.
+    let new_space = motion::pressable(fill("m-new-space", t.hover))
+        .role("button")
+        .label("New space")
+        .size(36., 36.)
+        .radius(18.)
+        .border(1., t.border)
+        .center()
+        .child(text("+").font(ty::ui(20.).lh(20.)).color(t.fg))
+        .on_press(crate::rail::new_space);
     col()
         .key("m-spaces")
         .grow(1.)
@@ -1181,7 +1182,10 @@ fn spaces(s: &State, t: &Theme) -> El {
                 .child(
                     row()
                         .justify_end()
+                        .items_center()
+                        .gap(8.)
                         .pb(10.)
+                        .child(roostr_ui::tooltip(new_space, "New space"))
                         .child(roostr_ui::tooltip(avatar, "Settings")),
                 )
                 .child(
