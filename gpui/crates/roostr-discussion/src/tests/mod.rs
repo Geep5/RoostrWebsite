@@ -13,6 +13,7 @@ mod chat_rows;
 mod chat_window;
 mod mention_typed;
 mod reactions;
+mod website_chat;
 
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, LazyLock};
