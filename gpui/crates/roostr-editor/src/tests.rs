@@ -991,3 +991,56 @@ fn on_a_phone_photos_from_the_slash_menu_show_while_they_upload() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// On a touch screen the "Paste as" choices never take focus: the field pasted into keeps it
+/// (the keyboard stays up), and a finger on Bookmark makes the bookmark. Field report: on an
+/// iPhone the modal menu took focus, the keyboard went away and its rows took no tap.
+#[test]
+fn on_a_touch_screen_paste_as_keeps_the_field_focused_and_a_tap_picks() {
+    crate::touch::TOUCH.with(|t| t.set(true));
+    let vault = Vault::new(vec![
+        text_block("p0", "Line", Vec::new()),
+        text_block("p1", "", Vec::new()),
+    ]);
+    let mut rt = open(&vault);
+    click(&mut rt, "text-p1");
+    rt.paste_content(rune::ClipboardContent::new("https://www.twingate.com/"));
+    settle(&mut rt);
+    rt.frame(1. / 60.);
+    let focused = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key)
+    };
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("text-p1"),
+        "the field keeps focus while the choices show"
+    );
+    let block = rt.presented("block-p1").map(|p| p.0).expect("the line");
+    let item = rt
+        .presented("paste-bookmark")
+        .map(|p| p.0)
+        .expect("the choices show");
+    assert!(item[1] > block[1], "under the line: {item:?} vs {block:?}");
+    let (x, y) = rt.find("paste-bookmark").unwrap();
+    rt.touch(7, rune::TouchPhase::Started, x, y, 10.0);
+    rt.frame(1. / 60.);
+    rt.touch(7, rune::TouchPhase::Ended, x, y, 10.1);
+    settle(&mut rt);
+    assert!(
+        rt.find("paste-bookmark").is_none(),
+        "picked: the choices go"
+    );
+    assert!(
+        vault
+            .page
+            .lock()
+            .blocks
+            .iter()
+            .any(|b| b.content.custom.is_some()),
+        "the bookmark block was made"
+    );
+    crate::touch::TOUCH.with(|t| t.set(false));
+}

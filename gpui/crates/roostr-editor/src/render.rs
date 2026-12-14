@@ -1473,7 +1473,65 @@ fn overlays(f: &Frame, s: &State, cx: &mut Cx<State>, layer: &mut Vec<El>) {
                 .max_h(h),
         );
     }
-    if let Some(menu) = &e.paste_menu {
+    if let Some(menu) = &e.paste_menu
+        && crate::touch::on()
+    {
+        // A touch screen: a plain panel under the line that never takes focus, so the pasted
+        // into field keeps it and the keyboard stays up. (The modal menu took focus, the
+        // keyboard went away, and the page moved under it: on an iPhone its rows took no tap.)
+        let at = e.anchor_under(&menu.block);
+        let mut panel = col()
+            .key(format!("ed-{oid}-paste"))
+            .absolute(at.0.max(8.).min(win_w - 188.), at.1)
+            .w(180.)
+            .fill(t.panel)
+            .border(1., t.border)
+            .radius(10.)
+            .padding(4.)
+            .shadow(8., 32., Color::BLACK.alpha(0.35))
+            .preserve_focus_on_press(true)
+            .child(
+                text("PASTE AS")
+                    .font(ty::ui(10.))
+                    .color(t.muted)
+                    .px(10.)
+                    .pt(6.)
+                    .pb(2.),
+            );
+        let choices: [(&'static str, &'static str, bool, bool); 4] = [
+            ("paste-embed", "Embed", true, true),
+            ("paste-bookmark", "Bookmark", true, false),
+            ("paste-link", "Link", false, true),
+            ("paste-text", "Text", false, false),
+        ];
+        for (key, label, block, flag) in choices {
+            if key == "paste-embed" && menu.processor.is_none() {
+                continue;
+            }
+            let o = oid.clone();
+            panel = panel.child(
+                row()
+                    .key(key)
+                    .role("button")
+                    .label(label)
+                    .px(10.)
+                    .py(10.)
+                    .radius(6.)
+                    .hover(t.hover)
+                    .child(text(label).font(ty::ui(15.)).color(t.fg))
+                    .on_press(move |s: &mut State| {
+                        with_editor(s, &o, |e, s| {
+                            if block {
+                                e.paste_as_block(flag, s)
+                            } else {
+                                e.paste_as_text(flag, s)
+                            }
+                        });
+                    }),
+            );
+        }
+        layer.push(panel);
+    } else if let Some(menu) = &e.paste_menu {
         let at = caret(cx, &menu.block)
             .map(|c| (c[0], c[1] + c[3] + 6.))
             .unwrap_or_else(|| e.anchor_under(&menu.block));
