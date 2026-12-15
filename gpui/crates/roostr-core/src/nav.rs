@@ -888,9 +888,28 @@ fn write_tabs(s: &mut State) {
     .detach();
 }
 
-/// Navigate the active tab from anywhere (`goto`).
+/// Navigate the active tab from anywhere (`goto`). An object of another space (a link
+/// across spaces, Roostr Ext opening a site's Website object) opens in its own space: that
+/// space and its tabs first, so one space's pages never land among another's tabs.
 pub fn navigate(route: Route, s: &mut State) {
+    if let Some(space) = object_space(&route, s)
+        && space != s.nav.space()
+    {
+        s.nav.use_space(&space, &mut s.ui);
+    }
     s.nav.navigate(route, &mut s.ui);
+}
+
+/// The space an object route's object is in (a space's own page: that space), when known.
+fn object_space(route: &Route, s: &State) -> Option<String> {
+    let Route::Object(id) = route else {
+        return None;
+    };
+    if s.store.space(id).is_some() {
+        return Some(id.clone());
+    }
+    let space = &s.store.summary(id)?.channel_id;
+    (!space.is_empty() && s.store.space(space).is_some()).then(|| space.clone())
 }
 
 /// Open `route` in a new tab (`tabs.open`).

@@ -469,3 +469,40 @@ fn a_binned_objects_tabs_close_everywhere() {
     want.extend(tabs_of("sp-bin2", &["other"]));
     assert_eq!(vault.stored(), want);
 }
+
+#[test]
+fn an_object_of_another_space_opens_in_its_own_space_and_tabs() {
+    let objects = [
+        ("m1", "sp-matcherino"),
+        ("m2", "sp-matcherino"),
+        ("site", "sp-farwell"),
+    ];
+    let vault = Vault::new(&["sp-matcherino", "sp-farwell"], &objects);
+    let mut app = App::new(vault.clone(), serde_json::json!({}), "sp-matcherino");
+    app.s.nav.navigate(object("m1"), &mut app.s.ui);
+    nav::open_tab(object("m2"), true, &mut app.s);
+    app.s.poll();
+    // Roostr Ext opens Farwell Castle's Website object while Matcherino is shown.
+    nav::navigate(object("site"), &mut app.s);
+    app.s.poll();
+    assert_eq!(app.s.nav.space(), "sp-farwell");
+    let farwell: Vec<String> = app.s.nav.tabs().iter().map(|t| t.route.path()).collect();
+    assert!(
+        farwell.contains(&path("site")),
+        "the object opens among its space's tabs: {farwell:?}"
+    );
+    assert!(
+        !farwell.contains(&path("m1")) && !farwell.contains(&path("m2")),
+        "no Matcherino tab in Farwell Castle: {farwell:?}"
+    );
+    // Matcherino keeps its own tabs, without the other space's object.
+    nav::navigate(object("m1"), &mut app.s);
+    app.s.poll();
+    assert_eq!(app.s.nav.space(), "sp-matcherino");
+    let matcherino: Vec<String> = app.s.nav.tabs().iter().map(|t| t.route.path()).collect();
+    assert!(
+        matcherino.contains(&path("m1")) && matcherino.contains(&path("m2")),
+        "{matcherino:?}"
+    );
+    assert!(!matcherino.contains(&path("site")), "{matcherino:?}");
+}
