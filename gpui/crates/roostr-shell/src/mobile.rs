@@ -609,13 +609,41 @@ fn tab_strip(s: &State, t: &Theme, screen: &Screen) -> El {
                 .h(1.)
                 .fill(t.border),
         )
-        .child(
-            row()
+        .child({
+            let strip = row()
                 .key("m-tab-strip-row")
                 .w_full()
                 .scroll_x()
-                .child(row().gap(6.).px(10.).py(6.).children(pills)),
-        )
+                .on_scroll_offset(|at: rune::ScrollPos| STRIP_SCROLL.set([at.offset[0], at.max[0]]))
+                .child(row().gap(6.).px(10.).py(6.).children(pills));
+            // A mouse or trackpad (Roostr Ext's side panel): a vertical wheel turns the strip
+            // sideways. A touch screen swipes it.
+            if roostr_core::layout::is_touch() {
+                strip
+            } else {
+                strip.on_wheel(strip_wheel)
+            }
+        })
+}
+
+thread_local! {
+    /// The tab strip's scroll: [offset x, max x], as it last scrolled.
+    static STRIP_SCROLL: std::cell::Cell<[f32; 2]> = const { std::cell::Cell::new([0., 0.]) };
+}
+
+/// A plain (vertical) wheel over the tab strip scrolls it sideways; a mostly sideways one
+/// scrolls it natively.
+fn strip_wheel(_s: &mut State, e: rune::WheelEvent, tx: &mut Tx) -> bool {
+    let [offset, max] = STRIP_SCROLL.get();
+    if e.dy.abs() <= e.dx.abs() || max <= 0. {
+        return false;
+    }
+    let x = (offset - e.dy).clamp(0., max);
+    if x != offset {
+        STRIP_SCROLL.set([x, max]);
+        tx.scroll_to_x("m-tab-strip-row", x);
+    }
+    true
 }
 
 /// The left edge's drag (iOS's interactive pop): a pan from it that heads
