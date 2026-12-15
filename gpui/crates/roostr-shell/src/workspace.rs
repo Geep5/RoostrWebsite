@@ -91,6 +91,8 @@ fn on_poll(s: &mut State) -> bool {
         roostr_core::nav::navigate(route, s);
         changed = true;
     }
+    // A tab of another space's object (left from before opening one switched spaces) closes.
+    changed |= roostr_core::nav::close_foreign_tabs(s);
     changed
 }
 

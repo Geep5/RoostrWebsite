@@ -506,3 +506,31 @@ fn an_object_of_another_space_opens_in_its_own_space_and_tabs() {
     );
     assert!(!matcherino.contains(&path("site")), "{matcherino:?}");
 }
+
+#[test]
+fn a_websites_chat_page_opens_in_its_own_space_and_other_spaces_tabs_close() {
+    let objects = [
+        ("m1", "sp-matcherino"),
+        ("site", "sp-farwell"),
+        ("f1", "sp-farwell"),
+    ];
+    let vault = Vault::new(&["sp-matcherino", "sp-farwell"], &objects);
+    let mut app = App::new(vault.clone(), serde_json::json!({}), "sp-matcherino");
+    app.s.nav.navigate(object("m1"), &mut app.s.ui);
+    app.s.poll();
+    // Roostr Ext opens a Farwell Castle site's chat page while Matcherino is shown.
+    nav::navigate(Route::Chat("site".into()), &mut app.s);
+    app.s.poll();
+    assert_eq!(app.s.nav.space(), "sp-farwell");
+    // Matcherino's tab left in Farwell Castle's strip from before (an older build): it closes.
+    nav::open_tab(object("f1"), true, &mut app.s);
+    nav::open_tab(object("m1"), true, &mut app.s);
+    assert!(nav::close_foreign_tabs(&mut app.s));
+    let farwell: Vec<String> = app.s.nav.tabs().iter().map(|t| t.route.path()).collect();
+    assert!(farwell.contains(&path("f1")), "{farwell:?}");
+    assert!(!farwell.contains(&path("m1")), "{farwell:?}");
+    assert!(
+        !nav::close_foreign_tabs(&mut app.s),
+        "nothing more to close"
+    );
+}

@@ -900,9 +900,9 @@ pub fn navigate(route: Route, s: &mut State) {
     s.nav.navigate(route, &mut s.ui);
 }
 
-/// The space an object route's object is in (a space's own page: that space), when known.
+/// The space an object's page or chat page is in (a space's own page: that space), when known.
 fn object_space(route: &Route, s: &State) -> Option<String> {
-    let Route::Object(id) = route else {
+    let (Route::Object(id) | Route::Chat(id)) = route else {
         return None;
     };
     if s.store.space(id).is_some() {
@@ -910,6 +910,22 @@ fn object_space(route: &Route, s: &State) -> Option<String> {
     }
     let space = &s.store.summary(id)?.channel_id;
     (!space.is_empty() && s.store.space(space).is_some()).then(|| space.clone())
+}
+
+/// Close the shown space's tabs of objects that belong to another space (left there before
+/// opening one switched spaces). True when it closed any. Objects not known yet stay.
+pub fn close_foreign_tabs(s: &mut State) -> bool {
+    let here = s.nav.space().to_string();
+    if here.is_empty() {
+        return false;
+    }
+    let foreign: Vec<usize> = (0..s.nav.tabs().len())
+        .filter(|&i| object_space(&s.nav.tabs()[i].route, s).is_some_and(|space| space != here))
+        .collect();
+    for &i in foreign.iter().rev() {
+        s.nav.close(i, &mut s.ui);
+    }
+    !foreign.is_empty()
 }
 
 /// Open `route` in a new tab (`tabs.open`).
