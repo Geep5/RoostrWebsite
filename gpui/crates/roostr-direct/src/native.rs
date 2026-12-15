@@ -185,6 +185,16 @@ enum Wake {
     Resolved(Option<SocketAddr>),
 }
 
+/// When the line's loop wakes next: str0m's own deadline, sooner for the connect deadline -
+/// only while it hasn't connected (once connected it is in the past, and the loop would
+/// spin on a timer that has always just fired) - or a STUN retry.
+fn next_wake(timeout: Instant, connect_by: Option<Instant>, stun: Option<Instant>) -> Instant {
+    [connect_by, stun]
+        .into_iter()
+        .flatten()
+        .fold(timeout, Instant::min)
+}
+
 /// The peer's state on its thread.
 struct Line {
     rtc: Rtc,
@@ -233,10 +243,11 @@ impl Line {
                 self.events.send(PeerEvent::Closed);
                 return;
             }
-            let mut wake_at = timeout.min(self.started + CONNECT_TIMEOUT);
-            if let Some(next) = stun.as_ref().and_then(Stun::next) {
-                wake_at = wake_at.min(next);
-            }
+            let wake_at = next_wake(
+                timeout,
+                (!self.connected).then_some(self.started + CONNECT_TIMEOUT),
+                stun.as_ref().and_then(Stun::next),
+            );
             let wake = {
                 let recv = socket.recv_from(&mut buf).fuse();
                 let command = commands.next().fuse();
@@ -529,6 +540,24 @@ fn random_u64() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connected_line_waits_for_its_own_deadline_not_the_long_past_connect_deadline() {
+        let started = Instant::now();
+        let now = started + Duration::from_secs(3600);
+        let timeout = now + Duration::from_secs(5);
+        // Connected an hour ago: the connect deadline is gone, so the loop sleeps until str0m's.
+        assert_eq!(next_wake(timeout, None, None), timeout);
+        // Still connecting: the connect deadline comes first when it is sooner.
+        let connect_by = started + CONNECT_TIMEOUT;
+        assert_eq!(
+            next_wake(started + Duration::from_secs(40), Some(connect_by), None),
+            connect_by
+        );
+        // A STUN retry due sooner wakes it then.
+        let retry = now + Duration::from_millis(700);
+        assert_eq!(next_wake(timeout, None, Some(retry)), retry);
+    }
 
     #[test]
     fn a_binding_response_yields_the_xor_mapped_address() {
