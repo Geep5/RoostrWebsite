@@ -1927,7 +1927,9 @@ fn space_home(
                                 .px(16.)
                                 .py(12.)
                                 .label("Search")
-                                .child(text("⌕ Search").font(ty::ui(15.)).color(t.muted))
+                                .gap(8.)
+                                .child(glyph(Glyph::KitSearch, 16.).color(t.muted))
+                                .child(text("Search").font(ty::ui(15.)).color(t.muted))
                                 .on_press(crate::search::open),
                         )
                         .child(roostr_ui::tooltip(

@@ -933,7 +933,7 @@ fn field_row(t: &Theme, m: &Search, mobile: bool, space_name: String) -> El {
     if mobile {
         r = r
             .py(8.0)
-            .child(text("⌕").font(ty::ui(16.0)).color(t.muted))
+            .child(roostr_ui::glyph(roostr_ui::Glyph::KitSearch, 16.0).color(t.muted))
             .child(
                 row()
                     .grow(1.0)
@@ -1093,9 +1093,10 @@ fn chip_row(s: &State, m: &Search, t: &Theme, mobile: bool, q: &str, active: &st
         .border_sides([0.0, 0.0, 1.0, 0.0], t.border)
         .on_scroll_offset(move |at: ScrollPos| scroll.set([at.offset[0], at.max[0]]))
         .child(content);
-    // Desktop: a vertical wheel turns the row sideways. Phone: sideways swipes pan it,
-    // a downward pull drags the sheet.
-    Some(if mobile {
+    // A mouse or trackpad (the desktop, and a narrow window like Roostr Ext's side panel): a
+    // vertical wheel turns the row sideways. A touch screen: sideways swipes pan it, a downward
+    // pull drags the sheet.
+    Some(if mobile && roostr_core::layout::is_touch() {
         viewport.on_wheel(sheet_wheel)
     } else {
         viewport.on_wheel(chips_wheel)
