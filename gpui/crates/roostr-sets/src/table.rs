@@ -1908,6 +1908,9 @@ fn cell_pop(
         .radius(10.0)
         .padding(8.0)
         .box_shadow(roostr_ui::shadow::menu())
+        // A text or number box has no width of its own: without one the editor showed as an
+        // empty sliver over the cell.
+        .min_w(260.)
         .child(editor);
     if wide {
         // `.cell-pop.wide`: 440px, `max-width: calc(100vw - 24px)` (content box).

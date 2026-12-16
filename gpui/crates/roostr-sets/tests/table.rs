@@ -670,8 +670,59 @@ fn a_served_by_column_fills_in_after_its_rows_show() {
         );
     }
     let serving: JsonMap = (0..AGENTS)
-        .map(|i| (format!("a{i}"), json!({"machineId": "m1", "reason": "pinned"})))
+        .map(|i| {
+            (
+                format!("a{i}"),
+                json!({"machineId": "m1", "reason": "pinned"}),
+            )
+        })
         .collect();
     answer.send(serving).expect("the serving request waits");
     app.until_text("cell-a0-serving", "Studio Mac");
+}
+
+/// A number cell's editor is a usable box: wide enough to read and type in. Field report: a
+/// click on a Spam meter cell opened an empty sliver of a popover.
+#[test]
+fn a_number_cells_editor_is_wide_enough_to_type_in() {
+    let mut objects = vec![
+        object(
+            "type-email",
+            "type",
+            &[
+                ("name", Value::string("Email")),
+                ("key", Value::string("email")),
+            ],
+        ),
+        object(
+            "q1",
+            "query",
+            &[
+                ("name", Value::string("Grant Email")),
+                ("setOf", Value::values(vec![Value::string("email")])),
+                ("viewRelations", columns(&["spam_meter".to_string()], 160)),
+            ],
+        ),
+    ];
+    objects.push(object(
+        "e0",
+        "email",
+        &[
+            ("name", Value::string("Hello")),
+            ("spam_meter", Value::float(7.2)),
+        ],
+    ));
+    let vault = Vault::new(
+        objects,
+        vec![relation("rel-spam", "spam_meter", "number", "Spam meter")],
+        query_rows("email"),
+    );
+    let mut app = App::new(vault, "q1", DataViewKind::Query, (1200., 700.));
+    app.until_shown("cell-e0-spam_meter");
+    app.click("cell-e0-spam_meter");
+    for _ in 0..6 {
+        app.step();
+    }
+    let pop = app.rect("q1/cell-pop-e0-spam_meter").expect("the cell editor opened");
+    assert!(pop[2] >= 260., "the editor is a usable width: {pop:?}");
 }
