@@ -262,6 +262,14 @@ harness the computer features show "Roostr isn't running on this computer".
 The mode holds for the frame's session (`sessionStorage`
 `roostr-gpui.bridge`) once the fragment is read and taken out of the address.
 
+Either hand-over (`#roostr-pair=…` or `#roostr-bridge=1`) may add
+`&roostr-embed=1`: the side panel frames a site's chat page
+(`/app/chat/<id>`) under its own header, so that page shows its messages and
+composer alone - no tab strip, back button or title
+(`roostr_core::launch::chat_alone`). It holds for the framed tab's session
+(`sessionStorage` `roostr-gpui.embed`) and only while framed; the same page in
+a browser tab, and every other route, are unchanged.
+
 ```sh
 rustup target add wasm32-unknown-unknown
 scripts/build-web.sh          # → web-dist/, the whole site

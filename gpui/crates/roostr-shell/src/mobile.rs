@@ -532,7 +532,8 @@ const STRIP_H: f32 = 45.;
 /// Spaces list, nor while the space has no tab open: there it folds away (its height and
 /// opacity glide to nothing) rather than vanishing, so the screen under it slides up.
 fn tab_strip(s: &State, t: &Theme, screen: &Screen) -> El {
-    let tabs = if matches!(screen, Screen::Spaces) {
+    // Roostr Ext's side panel framing the chat page under its own header: no strip either.
+    let tabs = if matches!(screen, Screen::Spaces) || roostr_core::launch::chat_alone(s) {
         Vec::new()
     } else {
         listed_tabs(s)

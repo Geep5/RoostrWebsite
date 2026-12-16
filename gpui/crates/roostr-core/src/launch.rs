@@ -9,18 +9,30 @@
 //! On a computer without Roostr it frames `https://roostr.space/app` with
 //! `#roostr-bridge=1`: bridge mode ([`crate::bridge`]), the requests going to
 //! the extension, which carries them to the serving computer.
+//!
+//! Either hand-over may add `&roostr-embed=1`: the panel frames a site's chat
+//! page (`/app/chat/<id>`) under its own header, so the page shows its
+//! messages and composer alone - no tab strip, back button or title
+//! ([`Embedded`]).
 
 use percent_encoding::percent_decode_str;
 use serde_json::Value as Json;
+
+use crate::State;
+use crate::nav::Route;
 
 /// What the fragment starts with when it carries a session.
 pub const PAIR_FRAGMENT: &str = "#roostr-pair=";
 /// The fragment that starts bridge mode.
 pub const BRIDGE_FRAGMENT: &str = "#roostr-bridge=1";
+/// The fragment parameter asking for the chat page alone.
+pub const EMBED_PARAM: &str = "roostr-embed=1";
 
 /// The session a page's fragment (`location.hash`) carries, as JSON; `None` for any other fragment.
 pub fn pairing_in_fragment(hash: &str) -> Option<Json> {
     let encoded = hash.strip_prefix(PAIR_FRAGMENT)?;
+    // The session is URI-encoded, so a raw `&` starts the next parameter.
+    let encoded = encoded.split('&').next().unwrap_or_default();
     let raw = percent_decode_str(encoded).decode_utf8().ok()?;
     serde_json::from_str::<Json>(&raw)
         .ok()
@@ -31,6 +43,30 @@ pub fn pairing_in_fragment(hash: &str) -> Option<Json> {
 pub fn bridge_in_fragment(hash: &str) -> bool {
     hash.strip_prefix(BRIDGE_FRAGMENT)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('&'))
+}
+
+/// Whether a page's fragment is Roostr Ext's hand-over (a session or bridge mode), and if so
+/// whether it asks for the chat page alone; `None` for any other fragment (a reload's, none).
+pub fn embed_in_fragment(hash: &str) -> Option<bool> {
+    if !hash.starts_with(PAIR_FRAGMENT) && !hash.starts_with(BRIDGE_FRAGMENT) {
+        return None;
+    }
+    Some(
+        hash[1..]
+            .split('&')
+            .skip(1)
+            .any(|param| param == EMBED_PARAM),
+    )
+}
+
+/// Present (`s.put(Embedded)`) while Roostr Ext's side panel frames the app under its own
+/// header: the chat page (`/app/chat/<id>`) shows its messages and composer alone.
+pub struct Embedded;
+
+/// Whether the shown route is the chat page framed by Roostr Ext's side panel, whose header
+/// stands in for the app's tab strip, back button and title.
+pub fn chat_alone(s: &State) -> bool {
+    s.get::<Embedded>().is_some() && matches!(s.nav.route(), Route::Chat(_))
 }
 
 #[cfg(test)]
@@ -51,6 +87,32 @@ mod tests {
         assert!(pairing_in_fragment("").is_none());
         assert!(pairing_in_fragment("#roostr-pair=not%20json").is_none());
         assert!(pairing_in_fragment("#roostr-pair=%5B1%5D").is_none());
+        let embedded = format!("{hash}&roostr-embed=1");
+        assert_eq!(
+            pairing_in_fragment(&embedded).expect("a session")["token"],
+            token
+        );
+    }
+
+    #[test]
+    fn the_chat_alone_is_asked_for_beside_a_hand_over() {
+        assert_eq!(
+            embed_in_fragment("#roostr-bridge=1&roostr-embed=1"),
+            Some(true)
+        );
+        assert_eq!(
+            embed_in_fragment("#roostr-pair=%7B%7D&roostr-embed=1"),
+            Some(true)
+        );
+        assert_eq!(embed_in_fragment("#roostr-bridge=1"), Some(false));
+        assert_eq!(embed_in_fragment("#roostr-pair=%7B%7D"), Some(false));
+        assert_eq!(
+            embed_in_fragment("#roostr-bridge=1&roostr-embed=0"),
+            Some(false)
+        );
+        // Not a hand-over: a reload keeps what the tab was told.
+        assert_eq!(embed_in_fragment("#roostr-embed=1"), None);
+        assert_eq!(embed_in_fragment(""), None);
     }
 
     #[test]

@@ -438,3 +438,32 @@ fn the_spaces_open_tabs_run_along_the_top_of_a_phone() {
     );
     assert_eq!(*heights.last().unwrap(), 0., "and ends folded");
 }
+
+#[test]
+fn framed_by_the_side_panel_the_chat_page_has_no_strip() {
+    let vault = Arc::new(Vault::default());
+    let mut h = Harness::with_pages(Arc::new(Shared(vault)), (390., 844.), pane_pages());
+    h.update(|s| navigate(Route::Home, s));
+    h.click("m-card-sp-1");
+    h.update(|s| {
+        open_tab(Route::Object("page-1".into()), true, s);
+        navigate(Route::Chat("chat-1".into()), s);
+    });
+    let strip_h = |h: &mut Harness| {
+        for _ in 0..40 {
+            h.frame();
+        }
+        h.rect("m-tab-strip").map_or(0., |r| r[3])
+    };
+    assert!(
+        strip_h(&mut h) > 40.,
+        "a browser tab's chat page keeps the strip"
+    );
+
+    h.update(|s| s.put(roostr_core::launch::Embedded));
+    assert_eq!(strip_h(&mut h), 0., "the panel's header stands in for it");
+
+    // The whole app (the panel's Open in Roostr) has it again.
+    h.update(|s| navigate(Route::Object("page-1".into()), s));
+    assert!(strip_h(&mut h) > 40.);
+}

@@ -104,10 +104,14 @@ pub fn run(base: String) -> Result<(), JsValue> {
 fn start(base: String) -> State {
     // A session handed over in the address (Roostr Ext's side panel) is kept before the router
     // reads the address, so the tab opens paired and the token never becomes a route; so is the
-    // side panel's ask for bridge mode.
+    // side panel's ask for bridge mode, and for the chat page alone under its own header.
+    let embedded = transport::embedded();
     transport::take_fragment_pairing();
     transport::take_fragment_bridge();
     let mut s = State::unopened();
+    if embedded {
+        s.put(roostr_core::launch::Embedded);
+    }
     roostr_app::register(&mut s);
     s.on_nav(follow_site);
     take_find_key(&mut s);

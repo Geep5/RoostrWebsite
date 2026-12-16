@@ -1,6 +1,7 @@
 //! `/app/chat/:id` (`routes/app/chat/[id]/+page.svelte`): the full-screen discussion -
 //! header with back, object icon + name and comment count, messages filling the window,
-//! composer pinned to the bottom.
+//! composer pinned to the bottom. Framed by Roostr Ext's side panel under its own header
+//! ([`roostr_core::launch::chat_alone`]), the messages and composer alone.
 
 use roostr_core::nav::{self, Route};
 use roostr_core::objects::object_icon;
@@ -37,6 +38,14 @@ pub fn chat_page(
     let Some(object) = s.store.object(object_id) else {
         return shell;
     };
+    let messages = match discussion {
+        Some(d) => view(d, s, cx, t, layer, window),
+        None => col(),
+    };
+    let body = col().grow(1.).min_h(0.).px(12.).pb(8.);
+    if roostr_core::launch::chat_alone(s) {
+        return shell.child(body.pt(8.).child(messages));
+    }
     let space = s.nav.space().to_string();
     let icon = object_icon(
         &s.store,
@@ -117,6 +126,7 @@ pub fn chat_page(
             .color(t.muted),
         );
     let header = row()
+        .key("chat-page-header")
         .center_y()
         .gap(4.)
         .pt(10.)
@@ -125,11 +135,5 @@ pub fn chat_page(
         .child(back)
         .child(title)
         .child(el().w(40.));
-    let messages = match discussion {
-        Some(d) => view(d, s, cx, t, layer, window),
-        None => col(),
-    };
-    shell
-        .child(header)
-        .child(col().grow(1.).min_h(0.).px(12.).pb(8.).child(messages))
+    shell.child(header).child(body.child(messages))
 }

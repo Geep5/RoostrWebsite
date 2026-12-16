@@ -620,18 +620,54 @@ pub fn bridge_mode() -> bool {
     let Some(window) = web_sys::window() else {
         return false;
     };
-    let framed = window
-        .parent()
-        .ok()
-        .flatten()
-        .is_some_and(|parent| !js_sys::Object::is(&parent, &window));
-    framed
+    framed(&window)
         && window
             .session_storage()
             .ok()
             .flatten()
             .and_then(|s| s.get_item(BRIDGE_FLAG).ok().flatten())
             .is_some()
+}
+
+/// Whether this page is framed by another (Roostr Ext's side panel).
+fn framed(window: &web_sys::Window) -> bool {
+    window
+        .parent()
+        .ok()
+        .flatten()
+        .is_some_and(|parent| !js_sys::Object::is(&parent, window))
+}
+
+/// `sessionStorage` flag: the side panel asked for the chat page alone
+/// (`&roostr-embed=1`), so a reload of its frame keeps it.
+const EMBED_FLAG: &str = "roostr-gpui.embed";
+
+/// Whether Roostr Ext's side panel frames this page under its own header
+/// ([`crate::launch::Embedded`]): its hand-over asked for it, or - a reload,
+/// whose address carries no hand-over - the last one in this tab's session
+/// did. Read before the hand-over is taken out of the address.
+pub fn embedded() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let storage = window.session_storage().ok().flatten();
+    let hash = window.location().hash().unwrap_or_default();
+    let asked = match crate::launch::embed_in_fragment(&hash) {
+        Some(asked) => {
+            if let Some(storage) = &storage {
+                let _ = if asked {
+                    storage.set_item(EMBED_FLAG, "1")
+                } else {
+                    storage.remove_item(EMBED_FLAG)
+                };
+            }
+            asked
+        }
+        None => storage
+            .and_then(|s| s.get_item(EMBED_FLAG).ok().flatten())
+            .is_some(),
+    };
+    asked && framed(&window)
 }
 
 /// The page this one is framed in (Roostr Ext's side panel).
