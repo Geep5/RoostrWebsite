@@ -196,6 +196,17 @@ pub fn unpair() {
     notify();
 }
 
+/// Remote mode's "Log out": this browser forgets the account key (`roostr-key`, as the replica
+/// keeps it) and reloads to the sign-in. The serving computer is left as it is.
+pub fn sign_out_browser() {
+    if let Some(storage) = storage() {
+        let _ = storage.remove_item("roostr-key");
+    }
+    if let Some(window) = web_sys::window() {
+        let _ = window.location().reload();
+    }
+}
+
 /// Keep a session the daemon minted, after checking its shape (`storeSession`).
 fn store_session(value: &Json) -> Result<PairedSession> {
     let session = serde_json::from_value::<PairedSession>(value.clone())

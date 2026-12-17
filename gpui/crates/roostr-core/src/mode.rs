@@ -116,3 +116,15 @@ pub fn switch(mode: Mode) -> bool {
         }
     }
 }
+
+/// Remote mode: roostr.space on a computer without Roostr runs on the person's serving computer
+/// over the relay (`roostr_replica::remote`), so this browser keeps no copy of the account, only
+/// its key. `host` is that computer's name.
+pub struct Remote {
+    pub host: String,
+}
+
+/// The serving computer, while the app runs in remote mode.
+pub fn remote(s: &crate::State) -> Option<&Remote> {
+    s.get::<Remote>()
+}

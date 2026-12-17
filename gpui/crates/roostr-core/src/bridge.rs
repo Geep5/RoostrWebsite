@@ -35,7 +35,7 @@ use parking_lot::Mutex;
 use serde_json::{Value as Json, json};
 
 use crate::backend::{BackendEvent, parse_event};
-use crate::daemon_api::{Answer, Transport};
+use crate::daemon_api::{Answer, Transport, account_change};
 use roostr_rt::{BoxFuture, BoxStream, MaybeSend, MaybeSync, boxed, boxed_stream};
 
 /// How long a request may wait for the extension to connect and the serving
@@ -199,7 +199,9 @@ impl<P: Parent> Bridge<P> {
 
     /// One request, answered by the serving computer's store.
     async fn request(&self, method: &str, path: &str, body: Option<String>) -> Result<Answer> {
-        if let Some(refusal) = refusal(path) {
+        if let Some(refusal) =
+            refusal(path).or_else(|| account_change(method, path, body.as_deref()))
+        {
             return Err(anyhow!(refusal));
         }
         let (tx, rx) = oneshot::channel();
@@ -583,5 +585,20 @@ mod tests {
             futures::executor::block_on(rest.next()).unwrap().unwrap(),
             BackendEvent::Committed("d2".into())
         );
+    }
+
+    #[test]
+    fn changing_the_account_never_goes_to_the_serving_computer() {
+        let parent = Recorder::default();
+        let bridge = Bridge::new(parent.clone());
+        ready(&bridge);
+        for action in ["nostr_key_import", "nostr_relays_set", "logout"] {
+            let body = json!({ "action": action }).to_string();
+            let sent = futures::executor::block_on(bridge.send("POST", "/api/mutate", Some(body)));
+            assert!(sent.is_err(), "{action}");
+        }
+        assert!(parent.kinds().is_empty(), "nothing went to the extension");
+        let edit = json!({ "action": "set_field" }).to_string();
+        assert_eq!(account_change("POST", "/api/mutate", Some(&edit)), None);
     }
 }

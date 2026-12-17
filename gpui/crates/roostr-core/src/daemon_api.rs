@@ -79,6 +79,21 @@ impl<T: Transport> DaemonApi<T> {
     }
 }
 
+/// Why a request mustn't go to a serving computer over a remote connection (Roostr Ext's bridge, a
+/// roostr.space tab over the relay): it changes the account's key or relays, which there would be
+/// that computer's own identity, not this browser's.
+pub fn account_change(method: &str, path: &str, body: Option<&str>) -> Option<String> {
+    if method != "POST" || path.split(['?', '#']).next() != Some("/api/mutate") {
+        return None;
+    }
+    let body = serde_json::from_str::<Json>(body?).ok()?;
+    matches!(
+        body.get("action").and_then(Json::as_str)?,
+        "nostr_key_import" | "nostr_relays_set" | "logout"
+    )
+    .then(|| "That changes the serving computer's own account; change it on that computer.".into())
+}
+
 /// A 2xx answer's JSON; otherwise `<path>: <status> <the daemon's error sentence>`.
 fn decode<R: DeserializeOwned>(path: &str, answer: Answer) -> Result<R> {
     let Answer { status, body } = answer;

@@ -5166,6 +5166,7 @@ dependencies = [
  "js-sys",
  "libc",
  "log",
+ "miniz_oxide 0.8.9",
  "parking_lot",
  "roostr-core",
  "roostr-engine",

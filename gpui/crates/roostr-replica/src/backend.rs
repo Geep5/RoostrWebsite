@@ -40,6 +40,20 @@ use crate::sync::{self, LiteScopes, RelaySync, SharedSpaceInfo, SyncHost, VANISH
 
 /// Device-local key of the relay list (backend.ts `relays()`).
 pub const RELAYS: &str = "roostr-relays";
+
+/// The relays this device syncs through: never-configured devices get the default; a stored list
+/// (even empty) is the user's choice.
+pub fn stored_relays(kv: &dyn LocalKv) -> Vec<String> {
+    let default = || roostr_nostr::DEFAULT_RELAYS.iter().map(|s| s.to_string()).collect();
+    match kv.get(RELAYS) {
+        None => default(),
+        Some(text) => serde_json::from_str::<Option<Vec<String>>>(&text)
+            .ok()
+            .flatten()
+            .unwrap_or_else(default),
+    }
+}
+
 /// The kind-0 profile cache (profile.ts).
 pub const PROFILE: &str = "roostr-profile";
 /// Device-local: how much of the vault this replica holds, `"lite"` or
@@ -697,23 +711,7 @@ impl Inner {
     }
 
     fn relays(&self) -> Vec<String> {
-        match self.kv.get(RELAYS) {
-            // Never-configured devices get the default; a stored list (even
-            // empty) is the user's choice.
-            None => roostr_nostr::DEFAULT_RELAYS
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
-            Some(text) => serde_json::from_str::<Option<Vec<String>>>(&text)
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| {
-                    roostr_nostr::DEFAULT_RELAYS
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect()
-                }),
-        }
+        stored_relays(&*self.kv)
     }
 
     // ------------------------------------------------------------ lifecycle

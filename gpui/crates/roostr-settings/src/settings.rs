@@ -1432,8 +1432,15 @@ fn identity_section(s: &State, me: &Settings, t: &Theme) -> El {
             .child(key_row(t, "npub", &me.npub, me.copied == "npub", "npub"));
     }
     let replica = mode::current(s) == Mode::Replica;
+    // Remote mode: the account runs on the person's serving computer; this browser holds only the key.
+    let remote = mode::remote(s).map(|r| r.host.clone());
     if replica {
         identity = reveal(me, t, identity);
+    } else if let Some(host) = &remote {
+        identity = identity.child(p(
+            t,
+            &format!("Roostr runs on {host}, over your relay: this browser keeps only your key, no copy of the account."),
+        ));
     } else {
         identity = identity.child(note(
             t,
@@ -1450,24 +1457,28 @@ fn identity_section(s: &State, me: &Settings, t: &Theme) -> El {
         ));
     }
     if !me.importing {
-        identity = identity.child(btn_row(
-            Btn::action(t, "import-key", "Sign in with existing key…")
-                .subtle(t)
-                .on_press(|s: &mut State| {
-                    edit(s, |me| {
-                        me.importing = true;
-                        me.import_draft.focus();
+        if remote.is_none() {
+            identity = identity.child(btn_row(
+                Btn::action(t, "import-key", "Sign in with existing key…")
+                    .subtle(t)
+                    .on_press(|s: &mut State| {
+                        edit(s, |me| {
+                            me.importing = true;
+                            me.import_draft.focus();
+                        })
                     })
-                })
-                .build(t),
-        ));
-        if !replica {
+                    .build(t),
+            ));
+        }
+        if !replica && remote.is_none() {
             identity = identity.child(p(
                 t,
                 "Replaces this machine's daemon identity for every paired tab; the previous identity's shared-space authority is revoked.",
             ));
         }
         let label = match (me.confirm_logout, replica, io::WEB) {
+            (true, _, _) if remote.is_some() => "Log out of this browser?",
+            (false, _, _) if remote.is_some() => "Log out of this browser",
             (true, true, _) => "Erase local copy & sign out?",
             (false, true, _) => "Log out on this device",
             (true, false, false) => "Disconnect this app?",
@@ -1475,6 +1486,7 @@ fn identity_section(s: &State, me: &Settings, t: &Theme) -> El {
             (true, false, true) => "Disconnect this browser?",
             (false, false, true) => "Unpair this browser",
         };
+        let remote = remote.is_some();
         identity = identity.child(btn_row(
             Btn::action(t, "logout", label)
                 .subtle(t)
@@ -1489,6 +1501,13 @@ fn identity_section(s: &State, me: &Settings, t: &Theme) -> El {
                         log_out(s);
                         return;
                     }
+                    #[cfg(target_family = "wasm")]
+                    if remote {
+                        roostr_core::web::sign_out_browser();
+                        return;
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    let _ = remote;
                     // Disconnecting the only client of a native app is quitting it;
                     // a browser tab drops its pairing and returns to the pairing gate.
                     #[cfg(target_family = "wasm")]

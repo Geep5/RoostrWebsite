@@ -39,6 +39,8 @@ use roostr_core::mode::{self, Mode};
 use roostr_core::nav::{NavEvent, Route, SitePage};
 use roostr_core::web::{self as transport, WebDaemonBackend};
 use roostr_replica::ReplicaBackend;
+use roostr_replica::local::{BrowserLocalKv, LocalKv as _};
+use roostr_replica::remote::{self, Remote};
 use roostr_ui::ty;
 use roostr_ui::ty::Weights as _;
 use rune::{AppSpec, Cursor, Cx, El, KeyEvent, Tx, col, el, text};
@@ -220,9 +222,9 @@ fn follow_site(s: &mut State, event: &NavEvent) {
     }
 }
 
-/// Start the vault in the chosen mode: the browser's replica, or the
-/// paired daemon (the pairing gate until this tab holds a session); in
-/// bridge mode, the serving computer through Roostr Ext.
+/// Start the vault in the chosen mode: a signed-in tab on the account's serving computer over the
+/// relay (remote mode), else the browser's replica, or the paired daemon (the pairing gate until
+/// this tab holds a session); in bridge mode, the serving computer through Roostr Ext.
 fn boot(s: &mut State) {
     *s.slot::<Stage>() = Stage::Starting;
     if transport::bridge_mode() {
@@ -230,7 +232,10 @@ fn boot(s: &mut State) {
         return;
     }
     if chosen_mode() == Mode::Replica {
-        open_replica(s);
+        match roostr_replica::identity::load(&BrowserLocalKv) {
+            Some(keys) => start_remote(s, keys),
+            None => open_replica(s),
+        }
         return;
     }
     watch_pairing(s);
@@ -270,8 +275,56 @@ fn open_replica(s: &mut State) {
 #[allow(clippy::arc_with_non_send_sync)]
 fn start_replica(s: &mut State, backend: ReplicaBackend) {
     watch_visibility(backend.clone());
+    if backend.keys().is_none() {
+        remote_once_signed_in(backend.clone());
+    }
     s.open(Arc::new(backend), None);
     *s.slot::<Stage>() = Stage::App;
+}
+
+/// Remote mode ([`roostr_replica::remote`]): a signed-in tab runs on the account's serving computer
+/// over the relay, asking it for what it shows instead of keeping its own copy. The computer used
+/// last is asked first; when none answers, the tab keeps its own replica as before (sooner for an
+/// account that never had one).
+#[allow(clippy::arc_with_non_send_sync)]
+fn start_remote(s: &mut State, keys: roostr_nostr::Keys) {
+    let remote = match Remote::connect(keys, &roostr_replica::stored_relays(&BrowserLocalKv)) {
+        Ok(remote) => remote,
+        Err(error) => {
+            log::warn!("remote mode can't start: {error:#}");
+            open_replica(s);
+            return;
+        }
+    };
+    let last = BrowserLocalKv.get(remote::LAST_HOST);
+    let within = match last {
+        Some(_) => remote::FIND_TIMEOUT,
+        None => Duration::from_secs(3),
+    };
+    s.rt.spawn(async move |cx| {
+        let host = remote.find_host(last.as_deref(), within).await;
+        cx.update(|s| match host {
+            Some(host) => {
+                BrowserLocalKv.set(remote::LAST_HOST, Some(&host.machine));
+                s.put(mode::Remote { host: host.host });
+                s.open(Arc::new(DaemonApi::over(remote)), None);
+                *s.slot::<Stage>() = Stage::App;
+            }
+            None => open_replica(s),
+        });
+    })
+    .detach();
+}
+
+/// A replica opened without a key shows the sign-in; once a key is saved there, the tab starts
+/// over in remote mode rather than copying the whole account.
+fn remote_once_signed_in(backend: ReplicaBackend) {
+    roostr_replica::rt::spawn(async move {
+        while backend.keys().is_none() {
+            roostr_nostr::sleep(Duration::from_millis(500)).await;
+        }
+        reload();
+    });
 }
 
 /// This tab holds a session (the gate paired it).
