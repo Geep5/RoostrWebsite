@@ -111,6 +111,7 @@ fn start(base: String) -> State {
     let mut s = State::unopened();
     if embedded {
         s.put(roostr_core::launch::Embedded);
+        s.nav.set_alone();
     }
     roostr_app::register(&mut s);
     s.on_nav(follow_site);

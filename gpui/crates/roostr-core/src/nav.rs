@@ -274,6 +274,9 @@ pub struct Navigator {
     loose: Option<Route>,
     /// Emitted, not yet handed to the listeners ([`State::poll`]).
     pub(crate) events: Vec<NavEvent>,
+    /// Roostr Ext's side panel frames one page ([`Self::set_alone`]): no space's tabs are
+    /// restored over it and none are saved from it.
+    alone: bool,
 }
 
 impl Navigator {
@@ -300,7 +303,15 @@ impl Navigator {
             phone: false,
             loose: None,
             events: Vec::new(),
+            alone: false,
         }
+    }
+
+    /// The side panel's page stays put: switching space (the app does at start, once it knows
+    /// the spaces) and tabs arriving from another device leave it showing, and nothing this
+    /// frame does is written to the shared tab lists.
+    pub fn set_alone(&mut self) {
+        self.alone = true;
     }
 
     /// The space the app last had open (`glon.channel`).
@@ -540,6 +551,11 @@ impl Navigator {
         if self.space == space {
             return;
         }
+        if self.alone {
+            self.space = space.to_string();
+            self.events.push(NavEvent::SpaceChanged);
+            return;
+        }
         let opened = (self.space.is_empty() && self.route().is_workspace_page())
             .then(|| self.route().clone());
         self.save(ui);
@@ -731,7 +747,7 @@ impl Navigator {
     /// neighbour still open (right first), else the same place. On a phone
     /// the screen stays.
     fn restore_strip(&mut self) {
-        if self.space.is_empty() {
+        if self.space.is_empty() || self.alone {
             return;
         }
         let paths: Vec<String> = match self.saved.get(&self.space) {
@@ -806,7 +822,7 @@ impl Navigator {
     /// ([`Self::changed`]); changed before this launch read the shared
     /// lists, it merges into them at the first read.
     fn save(&mut self, ui: &mut UiState) {
-        if self.space.is_empty() {
+        if self.space.is_empty() || self.alone {
             return;
         }
         let paths: Vec<String> = self.tabs.iter().map(|t| t.route.path()).collect();
@@ -977,6 +993,39 @@ mod tests {
 
     fn routes(nav: &Navigator) -> Vec<String> {
         nav.tabs().iter().map(|t| t.route.path()).collect()
+    }
+
+    /// Roostr Ext's side panel opens a site's chat: the app picking its remembered space at
+    /// start, or another device's tab lists arriving, leave the chat showing, and the panel
+    /// writes nothing into the shared lists. Field report: the first open of a space showed the
+    /// space's home (its saved tabs) instead of the chat.
+    #[test]
+    fn the_side_panels_page_stays_when_spaces_and_tabs_arrive() {
+        let mut ui = crate::UiState::load_from(None);
+        // Saved tabs of the space the app will pick.
+        let mut before = Navigator::new(&ui);
+        before.use_space("sp", &mut ui);
+        before.navigate(Route::Object("saved".into()), &mut ui);
+        let mut nav = Navigator::new(&ui);
+        nav.set_alone();
+        let chat = Route::Chat("site".into());
+        nav.navigate(chat.clone(), &mut ui);
+        nav.use_space("sp", &mut ui);
+        assert_eq!(nav.route(), &chat, "picking the space keeps the chat");
+        nav.landed(
+            Some(OpenTabs::from([(
+                "sp".to_string(),
+                vec!["/app/object/other".to_string()],
+            )])),
+            &mut ui,
+        );
+        assert_eq!(nav.route(), &chat, "another device's tabs keep it too");
+        assert!(
+            nav.open_tabs()
+                .get("sp")
+                .is_none_or(|p| !p.iter().any(|p| p.contains("/chat/"))),
+            "the chat is not written into the shared lists"
+        );
     }
 
     #[test]
