@@ -234,6 +234,26 @@ impl Editor {
                 return true;
             }
         }
+        // ⌘A (Ctrl+A off a Mac) selects the line's text, as a field does; pressed again with
+        // the whole line selected (or on an empty one), every block of the page (Anytype).
+        if chord("mod+a").matches_tx(ev, tx) {
+            let whole = self.texts.get(id).is_none_or(|t| {
+                let sel = t.sel();
+                sel.start == 0 && sel.end >= t.edit.text.len()
+            });
+            if !whole {
+                if let Some(t) = self.texts.get_mut(id) {
+                    let len = t.edit.text.len();
+                    t.edit.set_selection(0, len);
+                }
+                return true;
+            }
+            self.blur_texts(s);
+            self.toolbar = None;
+            self.slash = None;
+            self.selected = self.root_ids();
+            return true;
+        }
         if self.composing() {
             return false;
         }

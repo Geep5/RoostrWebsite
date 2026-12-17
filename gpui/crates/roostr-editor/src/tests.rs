@@ -1044,3 +1044,36 @@ fn on_a_touch_screen_paste_as_keeps_the_field_focused_and_a_tap_picks() {
     );
     crate::touch::TOUCH.with(|t| t.set(false));
 }
+
+/// ⌘A selects the line's text; again, every block of the page. Field report: ⌘A in an object
+/// selected only the one line.
+#[test]
+fn select_all_twice_selects_every_block() {
+    let vault = Vault::new(
+        (0..3)
+            .map(|i| text_block(&format!("p{i}"), &format!("Line {i}"), Vec::new()))
+            .collect(),
+    );
+    let mut rt = open(&vault);
+    click(&mut rt, "text-p1");
+    let cmd = Mods {
+        cmd: cfg!(target_os = "macos"),
+        ctrl: !cfg!(target_os = "macos"),
+        ..Mods::default()
+    };
+    key(&mut rt, Key::Text("a".into()), cmd);
+    settle(&mut rt);
+    assert!(
+        selected(&rt).is_empty(),
+        "the first ⌘A selects the line's text"
+    );
+    let sel = crate::editor::editor(&rt.state, PAGE).unwrap().texts["p1"].sel();
+    assert_eq!(sel, 0..6, "the first ⌘A selects the whole line");
+    key(&mut rt, Key::Text("a".into()), cmd);
+    settle(&mut rt);
+    assert_eq!(
+        selected(&rt),
+        ["p0", "p1", "p2"],
+        "the second selects every block"
+    );
+}
