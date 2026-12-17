@@ -1558,7 +1558,19 @@ impl Disc {
             .filter(|m| s.store.agent(&m.author).is_none())
             .map(|m| m.text.as_str())
             .collect();
-        let tags = seed_tags(&options, &person_messages, &defaults, just_sent);
+        let last_speaker = self
+            .messages
+            .iter()
+            .rev()
+            .find(|m| s.store.agent(&m.author).is_some())
+            .map(|m| m.author.as_str());
+        let tags = seed_tags(
+            &options,
+            &person_messages,
+            last_speaker,
+            &defaults,
+            just_sent,
+        );
         if tags.is_empty() {
             return;
         }

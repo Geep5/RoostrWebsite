@@ -92,6 +92,7 @@ pub(crate) fn object_agent_options(
 }
 
 /// Who the composer starts tagged: the tags of the message just sent, else
+/// the agent who spoke last in the chat (`last_speaker`, an agent id), else
 /// every agent the newest person's message that tagged anyone tagged (in
 /// the order written), else the object's default agents (`defaults`, in
 /// property order). `person_messages` are chronological. Empty when none
@@ -99,11 +100,17 @@ pub(crate) fn object_agent_options(
 pub(crate) fn seed_tags(
     options: &[ObjectAgentOption],
     person_messages: &[&str],
+    last_speaker: Option<&str>,
     defaults: &[String],
     just_sent: Vec<ObjectAgentOption>,
 ) -> Vec<ObjectAgentOption> {
     if !just_sent.is_empty() {
         return just_sent;
+    }
+    if let Some(last) =
+        last_speaker.and_then(|id| options.iter().find(|o| o.endpoint.agent_id == id))
+    {
+        return vec![last.clone()];
     }
     for text in person_messages.iter().rev() {
         let mut tagged: Vec<(usize, &ObjectAgentOption)> = options
@@ -330,19 +337,35 @@ mod tests {
         let defaults = ["zed".to_string(), "ann".to_string()];
         // Nothing said yet: every default agent, in property order.
         assert_eq!(
-            ids(seed_tags(&opts, &[], &defaults, Vec::new())),
+            ids(seed_tags(&opts, &[], None, &defaults, Vec::new())),
             ["zed", "ann"]
         );
         // A person's tags win over the defaults, all of them, in the order written; "@Anne" is not "@Ann".
         let said = ["@Zed hi", "thanks", "@Anne and @Zed, look"];
         assert_eq!(
-            ids(seed_tags(&opts, &said, &defaults, Vec::new())),
+            ids(seed_tags(&opts, &said, None, &defaults, Vec::new())),
             ["anne", "zed"]
         );
         // The message just sent wins over both.
         let sent = vec![opts[0].clone()];
-        assert_eq!(ids(seed_tags(&opts, &said, &defaults, sent)), ["ann"]);
+        assert_eq!(ids(seed_tags(&opts, &said, None, &defaults, sent)), ["ann"]);
+        // The agent who spoke last wins over a person's tags and the defaults.
+        assert_eq!(
+            ids(seed_tags(&opts, &said, Some("ann"), &defaults, Vec::new())),
+            ["ann"]
+        );
+        // One that isn't an option here (another space's) is passed over.
+        assert_eq!(
+            ids(seed_tags(
+                &opts,
+                &said,
+                Some("elsewhere"),
+                &defaults,
+                Vec::new()
+            )),
+            ["anne", "zed"]
+        );
         // No default agent and no tags: an empty composer.
-        assert!(seed_tags(&opts, &["hello"], &[], Vec::new()).is_empty());
+        assert!(seed_tags(&opts, &["hello"], None, &[], Vec::new()).is_empty());
     }
 }
