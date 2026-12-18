@@ -37,14 +37,20 @@ pub struct BrowserSource {
     pub machine: String,
     pub host: String,
     pub url: String,
+    /// The exact Chrome tab the person was on, when the extension supplied it.
+    #[serde(default)]
+    pub tab: Option<u32>,
 }
 
 impl BrowserSource {
     /// The hidden chat context the harness reads (`browserOrigin` in conversation.ts).
     pub fn context(&self) -> String {
+        let tab = self
+            .tab
+            .map_or_else(String::new, |tab| format!("\nBrowser tab: {tab}"));
         format!(
-            "Browser machine: {}\nChrome: {}\nPage: {}",
-            self.machine, self.host, self.url
+            "Browser machine: {}\nChrome: {}\nPage: {}{}",
+            self.machine, self.host, self.url, tab
         )
     }
 }
@@ -171,6 +177,7 @@ mod tests {
             machine: "machine-laptop".into(),
             host: "Grant’s MacBook Pro".into(),
             url: "https://qbo.intuit.com/app?a=1&b=2".into(),
+            tab: Some(42),
         };
         let fragment = format!(
             "#roostr-bridge=1&roostr-embed=1&roostr-browser={}",
@@ -182,7 +189,7 @@ mod tests {
         assert_eq!(browser_in_fragment(&fragment), Some(source.clone()));
         assert_eq!(
             source.context(),
-            "Browser machine: machine-laptop\nChrome: Grant’s MacBook Pro\nPage: https://qbo.intuit.com/app?a=1&b=2"
+            "Browser machine: machine-laptop\nChrome: Grant’s MacBook Pro\nPage: https://qbo.intuit.com/app?a=1&b=2\nBrowser tab: 42"
         );
         assert_eq!(browser_in_fragment("#roostr-bridge=1"), None);
         assert_eq!(browser_in_fragment("#roostr-browser=not-json"), None);
