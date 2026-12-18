@@ -577,6 +577,10 @@ async fn publish(relays: &[Relay], pacer: &Pacer, event: &Event) {
 }
 
 impl Transport for Remote {
+    fn direct_lines(&self) -> bool {
+        false
+    }
+
     fn describe(&self) -> String {
         match self.host() {
             Some(host) => format!("{} over the relay", host.host),

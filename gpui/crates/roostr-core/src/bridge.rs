@@ -300,6 +300,10 @@ async fn sleep(duration: Duration) {
 }
 
 impl<P: Parent> Transport for Bridge<P> {
+    fn direct_lines(&self) -> bool {
+        false
+    }
+
     fn describe(&self) -> String {
         match self.host() {
             Some(host) => format!("{} through Roostr Ext", serving_name(&host)),
@@ -406,6 +410,7 @@ mod tests {
         let bridge = Bridge::new(parent.clone());
         bridge.hello();
         let api = DaemonApi::over(bridge.clone());
+        assert!(!api.direct_lines(), "relay chat must not open WebRTC lines");
         let settings = std::thread::spawn(move || futures::executor::block_on(api.settings()));
         while parent.0.lock().len() < 1 || bridge.shared.link.lock().unsent.is_empty() {
             std::thread::yield_now();

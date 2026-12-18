@@ -177,6 +177,10 @@ fn the_commit_stream_subscribes_with_the_computer_and_delivers_its_events() {
         let (remote, sent) = recorded();
         found(&remote).await;
         let mut events = remote.events();
+        assert!(
+            !remote.direct_lines(),
+            "relay chat must not open WebRTC lines"
+        );
         let (subscribe, machine) = sent.lock()[1].clone();
         assert_eq!(
             (

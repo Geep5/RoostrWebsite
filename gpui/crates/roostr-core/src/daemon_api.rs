@@ -35,6 +35,11 @@ pub trait Transport: MaybeSend + MaybeSync + 'static {
     ) -> BoxFuture<Result<Answer>>;
     /// One connection to the commit stream, as [`Backend::events`].
     fn events(&self) -> BoxStream<Result<BackendEvent>>;
+    /// Whether this transport carries WebRTC direct-line signals. Relay bridge/remote transports
+    /// refuse them: their chat and object changes must not queue behind direct-line traffic.
+    fn direct_lines(&self) -> bool {
+        true
+    }
 }
 
 /// [`Backend`] over the daemon's API.
@@ -159,7 +164,7 @@ impl<T: Transport> Backend for DaemonApi<T> {
     }
 
     fn direct_lines(&self) -> bool {
-        true
+        self.transport.direct_lines()
     }
 
     /// `signal_publish`: the store seals it for `space` and sends it out.
