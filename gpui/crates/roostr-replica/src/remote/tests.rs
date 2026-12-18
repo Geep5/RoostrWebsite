@@ -241,3 +241,24 @@ fn gzip_with_a_file_name_still_unpacks() {
         "hello"
     );
 }
+
+#[test]
+fn the_main_computer_wins_even_over_the_one_used_last() {
+    async_io::block_on(async {
+        let (remote, _sent) = recorded();
+        let computers = async {
+            wait().await;
+            remote.receive(json!({"type": "here", "machine": "m-mini", "host": "FIG's Mac mini"}));
+            wait().await;
+            remote.receive(
+                json!({"type": "here", "machine": "m-studio", "host": "Mac Studio", "main": true}),
+            );
+        };
+        let (host, ()) = futures::join!(
+            remote.find_host(Some("m-mini"), Duration::from_secs(2)),
+            computers
+        );
+        let host = host.unwrap();
+        assert_eq!((host.machine.as_str(), host.main), ("m-studio", true));
+    });
+}

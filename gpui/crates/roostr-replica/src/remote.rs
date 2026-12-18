@@ -71,6 +71,8 @@ pub struct Host {
     pub machine: String,
     /// Its name ("Mac Studio"), else its machine id.
     pub host: String,
+    /// The account's main computer: a browser runs on it whenever it answers.
+    pub main: bool,
 }
 
 /// The account's identity on the pipe.
@@ -341,29 +343,29 @@ impl Remote {
         Ok(remote)
     }
 
-    /// Ask the account's computers who serves it; the first to answer (or `prefer`, when it
-    /// answers within a second of the first) becomes this tab's host. `None` when none answers.
+    /// Ask the account's computers who serves it. The main computer (its Computer's "Main
+    /// computer") wins, then `prefer` (the one used last), then the first to answer; after the
+    /// first answer the others get a second to. `None` when none answers within `within`.
     pub async fn find_host(&self, prefer: Option<&str>, within: Duration) -> Option<Host> {
         let (tx, mut rx) = mpsc::unbounded::<Host>();
         self.shared.pipe.lock().finding = Some(tx);
         (self.shared.send)(json!({"type": "who"}), None);
         let first = roostr_nostr::timeout(within, rx.next()).await.flatten()?;
-        let chosen = if prefer.is_none_or(|p| p == first.machine) {
-            first
-        } else {
-            let wait = async {
+        let rank = |h: &Host| (h.main, prefer == Some(h.machine.as_str()));
+        let mut chosen = first;
+        if !chosen.main {
+            let others = async {
                 while let Some(host) = rx.next().await {
-                    if prefer == Some(host.machine.as_str()) {
-                        return Some(host);
+                    if rank(&host) > rank(&chosen) {
+                        chosen = host;
+                    }
+                    if chosen.main {
+                        return;
                     }
                 }
-                None
             };
-            roostr_nostr::timeout(Duration::from_secs(1), wait)
-                .await
-                .flatten()
-                .unwrap_or(first)
-        };
+            roostr_nostr::timeout(Duration::from_secs(1), others).await;
+        }
         let mut pipe = self.shared.pipe.lock();
         pipe.finding = None;
         pipe.host = Some(chosen.clone());
@@ -410,6 +412,7 @@ impl Remote {
                     let _ = finding.unbounded_send(Host {
                         machine: machine.into(),
                         host: host.into(),
+                        main: message.get("main").and_then(Json::as_bool) == Some(true),
                     });
                 }
             }
