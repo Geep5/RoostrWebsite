@@ -290,6 +290,22 @@ fn cmd() -> Mods {
     }
 }
 
+/// Touch-screen tests: TOUCH set for the test, reset on drop (a failure can't leak it).
+struct TouchTest;
+
+impl TouchTest {
+    fn new() -> Self {
+        crate::touch::TOUCH.with(|t| t.set(true));
+        TouchTest
+    }
+}
+
+impl Drop for TouchTest {
+    fn drop(&mut self) {
+        crate::touch::TOUCH.with(|t| t.set(false));
+    }
+}
+
 fn type_text(rt: &mut Runtime<State>, text: &str) {
     for c in text.chars() {
         key(rt, Key::Text(c.to_string()), Mods::default());
@@ -780,7 +796,7 @@ fn selected(rt: &Runtime<State>) -> Vec<String> {
 /// the page around the lines ends the selection.
 #[test]
 fn on_a_touch_screen_holding_a_line_selects_it_and_taps_toggle() {
-    crate::touch::TOUCH.with(|t| t.set(true));
+    let _touch = TouchTest::new();
     let vault = Vault::new(
         (0..4)
             .map(|i| text_block(&format!("p{i}"), &format!("Line {i}"), Vec::new()))
@@ -890,7 +906,7 @@ fn on_a_touch_screen_holding_a_line_selects_it_and_taps_toggle() {
         selected(&rt).is_empty(),
         "the typed-in line's hold selects nothing"
     );
-    crate::touch::TOUCH.with(|t| t.set(false));
+    drop(_touch);
 }
 
 /// On a phone the slash menu offers Image, Camera and File (Anytype's media entries). Image
@@ -992,57 +1008,44 @@ fn on_a_phone_photos_from_the_slash_menu_show_while_they_upload() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// On a touch screen the "Paste as" choices never take focus: the field pasted into keeps it
-/// (the keyboard stays up), and a finger on Bookmark makes the bookmark. Field report: on an
-/// iPhone the modal menu took focus, the keyboard went away and its rows took no tap.
+/// On a touch screen a pasted link makes its block straight away, no menu: an embeddable one
+/// embeds, any other becomes a bookmark (on an iPhone the menu took no tap).
 #[test]
-fn on_a_touch_screen_paste_as_keeps_the_field_focused_and_a_tap_picks() {
-    crate::touch::TOUCH.with(|t| t.set(true));
-    let vault = Vault::new(vec![
-        text_block("p0", "Line", Vec::new()),
-        text_block("p1", "", Vec::new()),
-    ]);
-    let mut rt = open(&vault);
-    click(&mut rt, "text-p1");
-    rt.paste_content(rune::ClipboardContent::new("https://www.twingate.com/"));
-    settle(&mut rt);
-    rt.frame(1. / 60.);
-    let focused = |rt: &Runtime<State>| {
-        rt.elements()
-            .into_iter()
-            .find(|e| e.focused)
-            .and_then(|e| e.key)
-    };
-    assert_eq!(
-        focused(&rt).as_deref(),
-        Some("text-p1"),
-        "the field keeps focus while the choices show"
-    );
-    let block = rt.presented("block-p1").map(|p| p.0).expect("the line");
-    let item = rt
-        .presented("paste-bookmark")
-        .map(|p| p.0)
-        .expect("the choices show");
-    assert!(item[1] > block[1], "under the line: {item:?} vs {block:?}");
-    let (x, y) = rt.find("paste-bookmark").unwrap();
-    rt.touch(7, rune::TouchPhase::Started, x, y, 10.0);
-    rt.frame(1. / 60.);
-    rt.touch(7, rune::TouchPhase::Ended, x, y, 10.1);
-    settle(&mut rt);
-    assert!(
-        rt.find("paste-bookmark").is_none(),
-        "picked: the choices go"
-    );
-    assert!(
-        vault
-            .page
-            .lock()
+fn on_a_touch_screen_a_pasted_link_makes_its_block_without_a_menu() {
+    for (url, want_embed) in [
+        ("https://www.twingate.com/", false),
+        ("https://www.youtube.com/watch?v=abc123", true),
+    ] {
+        let _touch = TouchTest::new();
+        let vault = Vault::new(vec![text_block("p1", "", Vec::new())]);
+        let mut rt = open(&vault);
+        click(&mut rt, "text-p1");
+        rt.paste_content(rune::ClipboardContent::new(url));
+        settle(&mut rt);
+        rt.frame(1. / 60.);
+        assert!(
+            crate::editor::editor(&rt.state, PAGE)
+                .unwrap()
+                .paste_menu
+                .is_none(),
+            "no menu on a touch screen"
+        );
+        assert!(rt.find("paste-bookmark").is_none(), "nothing to tap");
+        let page = vault.page.lock().clone();
+        let block = page
             .blocks
             .iter()
-            .any(|b| b.content.custom.is_some()),
-        "the bookmark block was made"
-    );
-    crate::touch::TOUCH.with(|t| t.set(false));
+            .find(|b| b.content.custom.is_some())
+            .expect("a block was made");
+        let custom = block.content.custom.as_ref().unwrap();
+        assert_eq!(
+            custom.content_type,
+            if want_embed { "embed" } else { "bookmark" },
+            "{url} becomes the right block"
+        );
+        assert_eq!(custom.meta.as_ref().unwrap()["url"], url);
+        drop(_touch);
+    }
 }
 
 /// ⌘A selects the line's text; again, every block of the page. Field report: ⌘A in an object

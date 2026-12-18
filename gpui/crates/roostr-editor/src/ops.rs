@@ -498,6 +498,15 @@ impl Editor {
                 url,
                 at: sel.start,
             });
+            // A touch screen: no "Paste as" menu - an embeddable link embeds, any other becomes
+            // a bookmark, straight away (on an iPhone the menu took no tap).
+            if crate::touch::on() {
+                let embed = self
+                    .paste_menu
+                    .as_ref()
+                    .is_some_and(|m| m.processor.is_some());
+                self.paste_as_block(embed, s);
+            }
             return true;
         }
         false
