@@ -1730,7 +1730,18 @@ impl Disc {
         } else {
             self.thread_id.clone()
         };
-        let task = roostr_core::api::chat::post(&self.object_id, &text, &reply, &thread, &files, s);
+        let context = s
+            .get::<roostr_core::launch::BrowserSource>()
+            .map(|source| source.context());
+        let task = roostr_core::api::chat::post_with_context(
+            &self.object_id,
+            &text,
+            &reply,
+            &thread,
+            &files,
+            context.as_deref(),
+            s,
+        );
         // Show it now: the write (and an agent's wake) can take a moment.
         self.outgoing = Some(ChatMessage {
             id: format!("sending-{}", uuid::Uuid::new_v4()),

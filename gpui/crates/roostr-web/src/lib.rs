@@ -108,9 +108,13 @@ fn start(base: String) -> State {
     // reads the address, so the tab opens paired and the token never becomes a route; so is the
     // side panel's ask for bridge mode, and for the chat page alone under its own header.
     let embedded = transport::embedded();
+    let browser = transport::browser_handover();
     transport::take_fragment_pairing();
     transport::take_fragment_bridge();
     let mut s = State::unopened();
+    if let Some(source) = browser {
+        s.put(source);
+    }
     if embedded {
         s.put(roostr_core::launch::Embedded);
         s.nav.set_alone();

@@ -430,11 +430,28 @@ pub mod chat {
         files: &[String],
         s: &mut State,
     ) -> Task<Result<JsonMap>> {
+        post_with_context(object_id, text, reply_to, thread_id, files, None, s)
+    }
+
+    /// Post with hidden context for the agents answering (which Chrome the person is chatting
+    /// from, and its page). It is message metadata, never part of the text shown.
+    pub fn post_with_context(
+        object_id: &str,
+        text: &str,
+        reply_to: &str,
+        thread_id: &str,
+        files: &[String],
+        context: Option<&str>,
+        s: &mut State,
+    ) -> Task<Result<JsonMap>> {
         let mut p = params(
             json!({ "object_id": object_id, "text": text, "reply_to": reply_to, "thread_id": thread_id }),
         );
         if !files.is_empty() {
             p.insert("files".into(), json!(files));
+        }
+        if let Some(context) = context.filter(|c| !c.is_empty()) {
+            p.insert("context".into(), json!(context));
         }
         mutate("chat_post", p, s)
     }

@@ -27,6 +27,43 @@ pub const PAIR_FRAGMENT: &str = "#roostr-pair=";
 pub const BRIDGE_FRAGMENT: &str = "#roostr-bridge=1";
 /// The fragment parameter asking for the chat page alone.
 pub const EMBED_PARAM: &str = "roostr-embed=1";
+/// The fragment parameter carrying which Chrome the side panel is on.
+pub const BROWSER_PARAM: &str = "roostr-browser=";
+
+/// Which Chrome the person is chatting from, handed over by Roostr Ext. `machine` routes browser
+/// tools; `host` and `url` tell the agent where and about what. Never shown as message text.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BrowserSource {
+    pub machine: String,
+    pub host: String,
+    pub url: String,
+}
+
+impl BrowserSource {
+    /// The hidden chat context the harness reads (`browserOrigin` in conversation.ts).
+    pub fn context(&self) -> String {
+        format!(
+            "Browser machine: {}\nChrome: {}\nPage: {}",
+            self.machine, self.host, self.url
+        )
+    }
+}
+
+/// The browser hand-over in a fragment, alongside a pairing or bridge hand-over.
+pub fn browser_in_fragment(hash: &str) -> Option<BrowserSource> {
+    let encoded = hash
+        .strip_prefix('#')
+        .unwrap_or(hash)
+        .split('&')
+        .find_map(|part| part.strip_prefix(BROWSER_PARAM))?;
+    let raw = percent_decode_str(encoded).decode_utf8().ok()?;
+    let source: BrowserSource = serde_json::from_str(&raw).ok()?;
+    (!source.machine.is_empty()
+        && source.machine.len() <= 128
+        && source.host.len() <= 200
+        && source.url.len() <= 1500)
+        .then_some(source)
+}
 
 /// The session a page's fragment (`location.hash`) carries, as JSON; `None` for any other fragment.
 pub fn pairing_in_fragment(hash: &str) -> Option<Json> {
@@ -126,5 +163,28 @@ mod tests {
         assert!(!bridge_in_fragment("#roostr-pair=%7B%7D"));
         assert!(!bridge_in_fragment(""));
         assert!(pairing_in_fragment("#roostr-bridge=1").is_none());
+    }
+
+    #[test]
+    fn the_side_panels_chrome_rides_beside_the_hand_over() {
+        let source = BrowserSource {
+            machine: "machine-laptop".into(),
+            host: "Grant’s MacBook Pro".into(),
+            url: "https://qbo.intuit.com/app?a=1&b=2".into(),
+        };
+        let fragment = format!(
+            "#roostr-bridge=1&roostr-embed=1&roostr-browser={}",
+            percent_encoding::utf8_percent_encode(
+                &serde_json::to_string(&source).unwrap(),
+                percent_encoding::NON_ALPHANUMERIC
+            )
+        );
+        assert_eq!(browser_in_fragment(&fragment), Some(source.clone()));
+        assert_eq!(
+            source.context(),
+            "Browser machine: machine-laptop\nChrome: Grant’s MacBook Pro\nPage: https://qbo.intuit.com/app?a=1&b=2"
+        );
+        assert_eq!(browser_in_fragment("#roostr-bridge=1"), None);
+        assert_eq!(browser_in_fragment("#roostr-browser=not-json"), None);
     }
 }

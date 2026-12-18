@@ -681,9 +681,31 @@ pub fn embedded() -> bool {
     asked && framed(&window)
 }
 
+/// `sessionStorage` key: which Chrome Roostr Ext framed this tab from, kept across reloads after
+/// the hand-over fragment has been taken out of the address.
+const BROWSER_FLAG: &str = "roostr-gpui.browser";
+
+/// Which Chrome this tab is chatting from ([`crate::launch::BrowserSource`]). Read before the
+/// pairing/bridge hand-over is taken out of the address; a reload uses the session's copy.
+pub fn browser_handover() -> Option<crate::launch::BrowserSource> {
+    let window = web_sys::window()?;
+    let storage = window.session_storage().ok().flatten();
+    let hash = window.location().hash().unwrap_or_default();
+    if let Some(source) = crate::launch::browser_in_fragment(&hash) {
+        if let Some(storage) = &storage
+            && let Ok(json) = serde_json::to_string(&source)
+        {
+            let _ = storage.set_item(BROWSER_FLAG, &json);
+        }
+        return Some(source);
+    }
+    storage
+        .and_then(|s| s.get_item(BROWSER_FLAG).ok().flatten())
+        .and_then(|json| serde_json::from_str(&json).ok())
+}
+
 /// The page this one is framed in (Roostr Ext's side panel).
 pub struct WindowParent;
-
 impl Parent for WindowParent {
     fn post(&self, message: &Json, target_origin: &str) {
         let Some(parent) = web_sys::window().and_then(|w| w.parent().ok().flatten()) else {
