@@ -273,6 +273,14 @@ pub(crate) fn space_changed(s: &mut State) {
     if !crate::is_mobile(s) {
         return;
     }
+    // A page opened in its own space (a link across spaces, Roostr Ext's site chat, the page
+    // asked for at launch) stays: the switch was for it.
+    let opened = s
+        .get::<roostr_core::nav::Opened>()
+        .and_then(|o| o.0.as_ref());
+    if opened == Some(s.nav.route()) {
+        return;
+    }
     // Its home is the pinned cards: nothing opens by itself here (the
     // desktop, with room for a page, opens the top pin instead).
     let target = match shell::shell(s).map(|sh| &sh.shown_route) {
@@ -1412,6 +1420,8 @@ fn space_card(
         if std::mem::take(&mut m.swallow_press) || m.lift.is_some() {
             return;
         }
+        // Picking a space shows its home, even when its last tab is the page opened last.
+        s.slot::<roostr_core::nav::Opened>().0 = None;
         s.nav.use_space(&id, &mut s.ui);
         s.slot::<Mobile>().space_open = true;
     })

@@ -302,6 +302,24 @@ fn entering_a_space_shows_its_home_with_sections_that_fold() {
 }
 
 #[test]
+fn opening_another_spaces_page_on_a_phone_shows_that_page_not_its_space_home() {
+    let vault = Arc::new(Vault::default());
+    let mut h = Harness::with_pages(Arc::new(Shared(vault)), (390., 844.), pane_pages());
+    h.update(|s| s.nav.use_space("sp-2", &mut s.ui));
+    h.settle();
+    // Roostr Ext's side panel (or a link) opens a Personal page's chat while Work is shown.
+    h.update(|s| navigate(Route::Chat("page-1".into()), s));
+    h.settle();
+    assert_eq!(h.state().nav.space(), "sp-1");
+    assert_eq!(route(&h), Route::Chat("page-1".into()));
+    // Picking a space still shows its home.
+    h.update(|s| navigate(Route::Home, s));
+    h.settle();
+    h.click("m-card-sp-2");
+    assert_eq!(route(&h), Route::Home);
+}
+
+#[test]
 fn the_search_sheet_pulls_away_by_touch() {
     let vault = Arc::new(Vault::default());
     let mut h = Harness::with_pages(Arc::new(Shared(vault)), (390., 844.), pane_pages());

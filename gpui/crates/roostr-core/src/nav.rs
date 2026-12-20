@@ -913,8 +913,15 @@ pub fn navigate(route: Route, s: &mut State) {
     {
         s.nav.use_space(&space, &mut s.ui);
     }
+    s.slot::<Opened>().0 = Some(route.clone());
     s.nav.navigate(route, &mut s.ui);
 }
+
+/// The route [`navigate`] opened last. The space switch it made (or the launch's first space
+/// pick, with a page asked for at launch) reports SpaceChanged only after it: a phone, which
+/// otherwise shows the new space's home then, keeps this page.
+#[derive(Default)]
+pub struct Opened(pub Option<Route>);
 
 /// The space an object's page or chat page is in (a space's own page: that space), when known.
 fn object_space(route: &Route, s: &State) -> Option<String> {
