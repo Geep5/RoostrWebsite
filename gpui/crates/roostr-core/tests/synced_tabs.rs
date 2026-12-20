@@ -86,6 +86,18 @@ impl Vault {
         self.tab_writes.lock().len()
     }
 
+    /// `id` arrives in `space` (made elsewhere, e.g. Roostr Ext's new Website object).
+    fn add(&self, id: &str, space: &str) {
+        self.summaries.lock().push(ObjectSummary {
+            id: id.into(),
+            type_key: "page".into(),
+            name: id.into(),
+            channel_id: space.into(),
+            ..ObjectSummary::default()
+        });
+        self.commit(id);
+    }
+
     /// Move `id` to the bin (another device did): it leaves the object list.
     fn bin(&self, id: &str) {
         self.binned.lock().insert(id.to_string());
@@ -532,5 +544,43 @@ fn a_websites_chat_page_opens_in_its_own_space_and_other_spaces_tabs_close() {
     assert!(
         !nav::close_foreign_tabs(&mut app.s),
         "nothing more to close"
+    );
+}
+
+#[test]
+fn a_chat_opened_before_its_website_arrives_moves_to_its_space_instead_of_closing() {
+    let vault = Vault::new(&["sp-matcherino", "sp-farwell"], &[("m1", "sp-matcherino")]);
+    let mut app = App::new(vault.clone(), serde_json::json!({}), "sp-matcherino");
+    app.s.nav.navigate(object("m1"), &mut app.s.ui);
+    app.s.poll();
+    // Roostr Ext just made the site's Website in Farwell Castle; the app doesn't know it yet.
+    nav::navigate(Route::Chat("site".into()), &mut app.s);
+    app.s.poll();
+    assert_eq!(
+        app.s.nav.space(),
+        "sp-matcherino",
+        "its space isn't known yet"
+    );
+    let commits = heard(&app.s).0;
+    vault.add("site", "sp-farwell");
+    app.until("the commit", |s, _| heard(s).0 > commits);
+    app.advance(THROTTLE);
+    app.until("the Website object", |s, _| {
+        s.store.summary("site").is_some()
+    });
+    assert!(nav::close_foreign_tabs(&mut app.s));
+    assert_eq!(app.s.nav.space(), "sp-farwell");
+    let shown = &app.s.nav.tabs()[app.s.nav.active_index()].route;
+    assert_eq!(
+        shown.path(),
+        Route::Chat("site".into()).path(),
+        "the chat stays shown"
+    );
+    nav::navigate(object("m1"), &mut app.s);
+    app.s.poll();
+    let matcherino: Vec<String> = app.s.nav.tabs().iter().map(|t| t.route.path()).collect();
+    assert!(
+        !matcherino.iter().any(|p| p.contains("site")),
+        "{matcherino:?}"
     );
 }

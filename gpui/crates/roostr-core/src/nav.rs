@@ -929,11 +929,20 @@ fn object_space(route: &Route, s: &State) -> Option<String> {
 }
 
 /// Close the shown space's tabs of objects that belong to another space (left there before
-/// opening one switched spaces). True when it closed any. Objects not known yet stay.
+/// opening one switched spaces). True when it closed or moved any. Objects not known yet stay.
+/// The tab being shown is moved, not closed: a page opened before its object arrived (Roostr
+/// Ext's just-made Website, over remote mode) goes on in its own space.
 pub fn close_foreign_tabs(s: &mut State) -> bool {
     let here = s.nav.space().to_string();
     if here.is_empty() {
         return false;
+    }
+    let shown = s.nav.tabs()[s.nav.active_index()].route.clone();
+    if object_space(&shown, s).is_some_and(|space| space != here) {
+        s.nav.close(s.nav.active_index(), &mut s.ui);
+        navigate(shown, s);
+        close_foreign_tabs(s);
+        return true;
     }
     let foreign: Vec<usize> = (0..s.nav.tabs().len())
         .filter(|&i| object_space(&s.nav.tabs()[i].route, s).is_some_and(|space| space != here))
