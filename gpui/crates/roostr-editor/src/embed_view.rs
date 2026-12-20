@@ -71,6 +71,21 @@ fn open(url: &str, tx: &mut Tx) {
 }
 
 /// A remote image (a still, a favicon) once the app has fetched it.
+/// On a touch screen, opens `url` when the finger lands, so a tap can't be swallowed by the
+/// iPhone's tap processing (keyboard.rs); elsewhere `on_press` as usual.
+fn on_open(card: El, url: String) -> El {
+    if crate::touch::on() {
+        let url = url.clone();
+        card.on_drag(move |_: &mut State, drag: &mut rune::Drag, tx: &mut Tx| {
+            if drag.phase == rune::Phase::Down {
+                open(&url, tx);
+            }
+        })
+    } else {
+        card.on_press(move |_: &mut State, tx: &mut Tx| open(&url, tx))
+    }
+}
+
 fn remote_image(s: &State, url: &str, size: f32) -> Option<rune::Image> {
     s.get::<Images>()?.image(url, size)
 }
@@ -111,8 +126,8 @@ pub(crate) fn embed_view(
         .my(4.)
         .radius(10.)
         .clip_rounded(10.)
-        .cursor(Cursor::Pointer)
-        .on_press(move |_: &mut State, tx: &mut Tx| open(&open_url, tx));
+        .cursor(Cursor::Pointer);
+    let card = on_open(card, open_url);
     let black = Color::BLACK;
     if processor == Some(Processor::Spotify) {
         // Spotify's compact player: cover art, title, provider, play.
@@ -222,7 +237,7 @@ pub(crate) fn bookmark_view(
         icon = icon.pixels_fit(image.pixels(), SurfaceFit::Fit);
     }
     let open_url = url.clone();
-    row()
+    let card = row()
         .key(format!("bookmark-{block_id}"))
         .role("link")
         .grow(1.)
@@ -237,19 +252,18 @@ pub(crate) fn bookmark_view(
         .py(10.)
         .my(4.)
         .cursor(Cursor::Pointer)
-        .hover(t.hover)
-        .on_press(move |_: &mut State, tx: &mut Tx| open(&open_url, tx))
-        .child(icon)
-        .child(
-            col()
-                .min_w(0.)
-                .shrink()
-                .child(
-                    text(title)
-                        .font(ty::ui(13.).weight(550.))
-                        .color(t.fg)
-                        .wrap(),
-                )
-                .child(text(url).font(ty::ui(11.)).color(t.muted).truncate()),
-        )
+        .hover(t.hover);
+    let card = on_open(card, open_url);
+    card.child(icon).child(
+        col()
+            .min_w(0.)
+            .shrink()
+            .child(
+                text(title)
+                    .font(ty::ui(13.).weight(550.))
+                    .color(t.fg)
+                    .wrap(),
+            )
+            .child(text(url).font(ty::ui(11.)).color(t.muted).truncate()),
+    )
 }

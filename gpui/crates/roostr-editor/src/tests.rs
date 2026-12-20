@@ -1080,3 +1080,38 @@ fn select_all_twice_selects_every_block() {
         "the second selects every block"
     );
 }
+
+/// On a touch screen a bookmark card opens its URL as the finger lands (before the iPhone's tap
+/// processing can swallow it); the same tap a desktop makes with on_press.
+#[test]
+fn on_a_touch_screen_a_bookmark_opens_on_finger_down() {
+    crate::touch::TOUCH.with(|t| t.set(true));
+    let bookmark = roostr_core::types::Block {
+        id: "b1".into(),
+        content: roostr_core::types::BlockContent {
+            custom: Some(roostr_core::types::CustomContent {
+                content_type: "bookmark".into(),
+                data: None,
+                meta: Some([("url".to_string(), "https://www.twingate.com/".to_string())].into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let vault = Vault::new(vec![text_block("p0", "Line", Vec::new()), bookmark]);
+    let mut rt = open(&vault);
+    settle(&mut rt);
+    let (x, y) = rt
+        .find("bookmark-b1")
+        .unwrap_or_else(|| panic!("no bookmark card"));
+    rt.touch(7, rune::TouchPhase::Started, x, y, 10.0);
+    rt.frame(1. / 60.);
+    let opened = rt.take_url_requests();
+    assert_eq!(
+        opened,
+        ["https://www.twingate.com/"],
+        "the URL opened on finger-down"
+    );
+    crate::touch::TOUCH.with(|t| t.set(false));
+}
