@@ -12,19 +12,17 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use roostr_core::dates::show_date;
 use roostr_core::objects::{object_icon, relation_emoji, type_icon};
 use roostr_core::page_find;
 use roostr_core::protected::blockers_for;
 use roostr_core::relations::{current_space_id, object_space_id};
-use roostr_core::repeat::describe_repeat;
-use roostr_core::serving::{MachineRow, fetch_machines, machine_name, resolve_many, serving_copy};
+use roostr_core::serving::{MachineRow, fetch_machines};
 use roostr_core::{QueryRow, RelationDef, State, Value, api, field_str, is_locked_tool, repeat_of};
 use roostr_properties::{
     CredentialCell, FlowEvent, FlowItem, PropertyFlow, PropertyFlowState, PropertyValue,
     credential_cell_badge, credential_status_badge, credential_status_text, reconnect_target,
 };
-use roostr_rt::{AsyncCx, Task};
+use roostr_rt::Task;
 use roostr_ui::color::{rgb, rgba};
 use roostr_ui::motion;
 use roostr_ui::overlay::{self, Placement};
@@ -42,28 +40,10 @@ use serde_json::{Value as Json, json};
 
 use crate::common::{self, engine_body, tag_pill};
 use crate::config::{self, Col, DEFAULT_WIDTH, MIN_WIDTH, NAME_MIN_WIDTH};
-use crate::gallery::js_number_string;
-use crate::views::ViewInput;
+use roostr_views::rows::*;
+use roostr_views::input::ViewInput;
 use crate::{DataView, dv, dv_mut};
 
-/// Built-in columns that aren't stored fields.
-const SPECIALS: &[(&str, &str)] = &[
-    ("type", "Type"),
-    ("createdAt", "Created"),
-    ("updatedAt", "Updated"),
-    ("serving", "Served by"),
-    ("repeat", "Repeat"),
-];
-/// Icons for the built-in columns, matching the filter and sort menus.
-fn special_emoji(key: &str) -> Option<&'static str> {
-    match key {
-        "type" => Some("▦"),
-        "createdAt" | "updatedAt" => Some("🗓️"),
-        "serving" => Some("🖥️"),
-        "repeat" => Some("↻"),
-        _ => None,
-    }
-}
 /// Rows per page.
 const PAGE: usize = 100;
 /// A body row's height before one is drawn (13px text, 7px padding, border).
@@ -80,23 +60,6 @@ const WINDOW_H_GUESS: f32 = 900.;
 const TABLE_SCROLLBAR_ROOM: f32 = 10.;
 /// The header row (35 with its rule).
 const HEADER_H: f32 = 35.;
-/// What every row draws whatever the columns - and its space (`channel`):
-/// a cell's editor offers and creates linked objects in the row's space; a
-/// built-in tool's cells stay read-only (`tool_builtin`, `tool_runtime`).
-const ROW_FIELDS: &[&str] = &[
-    "name",
-    "channel",
-    "iconEmoji",
-    "done",
-    "status",
-    "error",
-    "service",
-    "served_by",
-    "check_requested",
-    "checked_at",
-    "tool_builtin",
-    "tool_runtime",
-];
 /// The Served by column edits `served_by`.
 const SERVING_KEY: &str = "served_by";
 const PLUS_W: f32 = 32.;
@@ -109,38 +72,9 @@ const BAND_BORDER: u32 = 0x377aff8c;
 /// The error / warning text colour.
 const WARN: u32 = 0xf55522;
 
-#[derive(Clone, Debug)]
-struct ServingInfo {
-    text: String,
-    label: String,
-    warning: bool,
-    reason: String,
-    machine_id: String,
-    icon: String,
-}
 
-fn serving_attention(info: Option<&ServingInfo>) -> bool {
-    info.is_some_and(|i| i.warning || i.reason == "unserved")
-}
 
-fn serving_match(condition: &str, value: &str, info: Option<&ServingInfo>) -> bool {
-    let hit = match value {
-        "attention" => serving_attention(info),
-        "ok" => info.is_some() && !serving_attention(info),
-        _ => info.is_some_and(|i| i.reason == value),
-    };
-    if condition == "notEqual" { !hit } else { hit }
-}
 
-/// Cannot be honoured first, then unserved, then fine.
-fn serving_rank(info: Option<&ServingInfo>) -> i32 {
-    match info {
-        None => 1,
-        Some(i) if i.warning => 0,
-        Some(i) if !i.machine_id.is_empty() => 2,
-        Some(_) => 1,
-    }
-}
 
 /// A live resize gesture: `None` column = the Name column.
 struct Resize {
@@ -558,61 +492,6 @@ fn show_rows(s: &mut State, id: &str, generation: u64, rows: Vec<QueryRow>) {
     after_rows(t);
 }
 
-/// Who serves each of `ids`, against the machines `machines` loads.
-async fn serving_of(
-    cx: &AsyncCx<State>,
-    machines: Task<anyhow::Result<(Vec<QueryRow>, Vec<MachineRow>)>>,
-    ids: &[String],
-) -> Option<(HashMap<String, ServingInfo>, Vec<MachineRow>)> {
-    let resolve = cx.read(|s| resolve_many(ids, s));
-    let (machine_rows, machines) = match machines.await {
-        Ok(m) => m,
-        Err(error) => {
-            log::error!("machines: {error:#}");
-            return None;
-        }
-    };
-    let resolved = resolve.await.unwrap_or_default();
-    let icons: Vec<String> = cx.read(|s| {
-        let space = current_space_id(s);
-        resolved
-            .iter()
-            .map(|r| {
-                if r.machine_id.is_empty() {
-                    return String::new();
-                }
-                let emoji = machine_rows
-                    .iter()
-                    .find(|m| field_str(&m.fields, "machine_id") == r.machine_id)
-                    .map(|m| field_str(&m.fields, "iconEmoji").to_string())
-                    .unwrap_or_default();
-                object_icon(&s.store, &emoji, "machine", &space)
-            })
-            .collect()
-    });
-    let mut map = HashMap::new();
-    for (i, id) in ids.iter().enumerate() {
-        let sv = resolved.get(i).cloned().unwrap_or_default();
-        let copy = serving_copy(&sv, &machines);
-        let label = if sv.machine_id.is_empty() {
-            "No machine".to_string()
-        } else {
-            machine_name(&machines, &sv.machine_id)
-        };
-        map.insert(
-            id.clone(),
-            ServingInfo {
-                text: copy.text,
-                label,
-                warning: copy.warning,
-                reason: sv.reason.clone(),
-                machine_id: sv.machine_id.clone(),
-                icon: icons.get(i).cloned().unwrap_or_default(),
-            },
-        );
-    }
-    Some((map, machines))
-}
 
 /// The next page of a paged view, in the same order.
 fn load_more(s: &mut State, id: &str) {
@@ -860,14 +739,7 @@ pub(crate) fn page_drag(s: &mut State, id: &str, d: &Drag, tx: &mut Tx) {
 
 // ── Cells ────────────────────────────────────────────────────────
 
-fn is_editable(relations: &[RelationDef], key: &str) -> bool {
-    // Repeat is a rule edited in the object's Repeat row, not a cell value.
-    key != "repeat" && common::find_rel(relations, key).is_some_and(|r| !r.read_only)
-}
 
-fn format_of<'a>(relations: &'a [RelationDef], key: &str) -> &'a str {
-    common::find_rel(relations, key).map_or("", |r| r.format.as_str())
-}
 
 /// A press on cell `key` of `record`: a checkbox toggles, any other opens
 /// (or moves, or closes) its editor.
@@ -960,86 +832,10 @@ fn cell_save(s: &mut State, id: &str, v: Value) {
 /// A cell's value as the one line its cell shows (a multi-line value laid out every line and
 /// made its row tall).
 fn cell_text(s: &State, t: &Table, r: &QueryRow, key: &str, relations: &[RelationDef]) -> String {
-    roostr_ui::one_line(&cell_value(s, t, r, key, relations))
+    roostr_ui::one_line(&cell_value(s, r, key, relations, &t.serving_by_id))
 }
 
-fn cell_value(s: &State, t: &Table, r: &QueryRow, key: &str, relations: &[RelationDef]) -> String {
-    match key {
-        "serving" => {
-            return t
-                .serving_by_id
-                .get(&r.id)
-                .map(|s| s.label.clone())
-                .unwrap_or_default();
-        }
-        "repeat" => {
-            return repeat_of(&r.fields)
-                .map(|rule| describe_repeat(&rule))
-                .unwrap_or_default();
-        }
-        "type" => return common::type_name(s, &r.type_key),
-        "createdAt" => {
-            return if r.created_at != 0 {
-                show_date(r.created_at)
-            } else {
-                String::new()
-            };
-        }
-        "updatedAt" => {
-            return if r.updated_at != 0 {
-                show_date(r.updated_at)
-            } else {
-                String::new()
-            };
-        }
-        _ => {}
-    }
-    let Some(v) = r.fields.get(key) else {
-        return String::new();
-    };
-    let format = format_of(relations, key);
-    // Object values come as a list, a bare link, or a bare id: all read as names.
-    if format == "object" || v.link_value.is_some() {
-        return common::link_names(s, v);
-    }
-    if let Some(s) = &v.string_value {
-        return s.clone();
-    }
-    if let Some(b) = v.bool_value {
-        return if b { "✓".into() } else { String::new() };
-    }
-    if let Some(n) = v.int_value {
-        return if format == "date" {
-            show_date(n)
-        } else {
-            n.to_string()
-        };
-    }
-    if let Some(f) = v.float_value {
-        return js_number_string(f);
-    }
-    if v.values_value.is_some() {
-        return v
-            .items()
-            .iter()
-            .map(|i| i.string_value.clone().unwrap_or_default())
-            .collect::<Vec<_>>()
-            .join(", ");
-    }
-    if let Some(l) = &v.list_value {
-        return l.values.join(", ");
-    }
-    String::new()
-}
 
-fn col_name(key: &str, relations: &[RelationDef]) -> String {
-    SPECIALS
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, n)| (*n).to_string())
-        .or_else(|| common::find_rel(relations, key).map(|r| r.name.clone()))
-        .unwrap_or_else(|| key.to_string())
-}
 
 fn toggle_sort(s: &mut State, id: &str, key: &str) {
     let Some(t) = table_mut(s, id) else { return };

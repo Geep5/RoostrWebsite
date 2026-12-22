@@ -13,7 +13,7 @@ use serde_json::json;
 
 use crate::common::{self, engine_body};
 use crate::gallery::hover_border;
-use crate::views::ViewInput;
+use roostr_views::input::ViewInput;
 use crate::{Active, DataView, config, context_menu, dv, dv_mut};
 
 /// Boards with more cards than this never slide (Avoid: large lists).

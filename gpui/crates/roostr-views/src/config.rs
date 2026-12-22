@@ -8,7 +8,7 @@ use roostr_core::{Fields, RelationDef, Value};
 /// `quick_option` is the engine's relative-date rule (`numberOfDaysAgo`,
 /// value = the day count); empty for an absolute rule.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct FilterRule {
+pub struct FilterRule {
     pub key: String,
     pub condition: String,
     pub quick_option: String,
@@ -17,7 +17,7 @@ pub(crate) struct FilterRule {
 
 /// One stored sort rule (`SortRule`).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct SortRule {
+pub struct SortRule {
     pub key: String,
     pub desc: bool,
     /// Where empty values sort: "start" | "end".
@@ -32,15 +32,15 @@ impl SortRule {
 
 /// A table column: a relation key and its width (Anytype viewRelation).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Col {
+pub struct Col {
     pub key: String,
     pub width: f32,
 }
 
-pub(crate) const DEFAULT_WIDTH: f32 = 150.;
-pub(crate) const MIN_WIDTH: f32 = 60.;
+pub const DEFAULT_WIDTH: f32 = 150.;
+pub const MIN_WIDTH: f32 = 60.;
 /// Name's share when it has no width of its own.
-pub(crate) const NAME_MIN_WIDTH: f32 = 180.;
+pub const NAME_MIN_WIDTH: f32 = 180.;
 /// Anytype default grid columns for a fresh view.
 const DEFAULT_COLUMNS: &[&str] = &["type", "updatedAt"];
 
@@ -58,7 +58,7 @@ fn entry_str<'a>(e: &'a Fields, key: &str) -> Option<&'a str> {
     e.get(key).and_then(Value::as_str)
 }
 
-pub(crate) fn parse_filters(fields: &Fields) -> Vec<FilterRule> {
+pub fn parse_filters(fields: &Fields) -> Vec<FilterRule> {
     let Some(v) = fields.get("viewFilters") else {
         return Vec::new();
     };
@@ -74,7 +74,7 @@ pub(crate) fn parse_filters(fields: &Fields) -> Vec<FilterRule> {
         .collect()
 }
 
-pub(crate) fn parse_sorts(fields: &Fields) -> Vec<SortRule> {
+pub fn parse_sorts(fields: &Fields) -> Vec<SortRule> {
     let Some(v) = fields.get("viewSorts") else {
         return Vec::new();
     };
@@ -90,7 +90,7 @@ pub(crate) fn parse_sorts(fields: &Fields) -> Vec<SortRule> {
 }
 
 /// The object page's `viewSorts` (keyed rules only), as the views take them.
-pub(crate) fn view_sorts(fields: &Fields) -> Vec<SortRule> {
+pub fn view_sorts(fields: &Fields) -> Vec<SortRule> {
     parse_sorts(fields)
         .into_iter()
         .filter(|s| !s.key.is_empty())
@@ -101,7 +101,7 @@ pub(crate) fn view_sorts(fields: &Fields) -> Vec<SortRule> {
         .collect()
 }
 
-pub(crate) fn filters_value(rules: &[FilterRule]) -> Value {
+pub fn filters_value(rules: &[FilterRule]) -> Value {
     Value::values(
         rules
             .iter()
@@ -122,7 +122,7 @@ pub(crate) fn filters_value(rules: &[FilterRule]) -> Value {
     )
 }
 
-pub(crate) fn sorts_value(rules: &[SortRule]) -> Value {
+pub fn sorts_value(rules: &[SortRule]) -> Value {
     Value::values(
         rules
             .iter()
@@ -141,7 +141,7 @@ pub(crate) fn sorts_value(rules: &[SortRule]) -> Value {
 }
 
 /// The stored columns (`viewRelations`), defaults for a fresh view.
-pub(crate) fn stored_columns(fields: &Fields) -> Vec<Col> {
+pub fn stored_columns(fields: &Fields) -> Vec<Col> {
     let mut out = Vec::new();
     if let Some(v) = fields.get("viewRelations") {
         for i in v.items() {
@@ -182,7 +182,7 @@ pub(crate) fn stored_columns(fields: &Fields) -> Vec<Col> {
 }
 
 /// The Name column's persisted width; `None` = auto.
-pub(crate) fn stored_name_width(fields: &Fields) -> Option<f32> {
+pub fn stored_name_width(fields: &Fields) -> Option<f32> {
     let v = fields.get("viewRelations")?;
     for i in v.items() {
         if let Some(e) = i.entries()
@@ -197,7 +197,7 @@ pub(crate) fn stored_name_width(fields: &Fields) -> Option<f32> {
 }
 
 /// The visible relation keys a gallery card shows (viewRelations map entries, name excluded).
-pub(crate) fn visible_keys(fields: &Fields) -> Vec<String> {
+pub fn visible_keys(fields: &Fields) -> Vec<String> {
     let Some(v) = fields.get("viewRelations") else {
         return Vec::new();
     };
@@ -209,7 +209,7 @@ pub(crate) fn visible_keys(fields: &Fields) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn columns_value(cols: &[Col], name_width: Option<f32>) -> Value {
+pub fn columns_value(cols: &[Col], name_width: Option<f32>) -> Value {
     let mut items: Vec<Value> = cols
         .iter()
         .map(|c| {
@@ -229,37 +229,37 @@ pub(crate) fn columns_value(cols: &[Col], name_width: Option<f32>) -> Value {
 }
 
 /// `setOf` source type keys.
-pub(crate) fn sources(fields: &Fields) -> Vec<String> {
+pub fn sources(fields: &Fields) -> Vec<String> {
     str_items(fields.get("setOf"))
 }
 
 /// `collectionIds` members.
-pub(crate) fn member_ids(fields: &Fields) -> Vec<String> {
+pub fn member_ids(fields: &Fields) -> Vec<String> {
     roostr_core::collection::members(fields)
 }
 
-pub(crate) fn field_or<'a>(fields: &'a Fields, key: &str, default: &'a str) -> &'a str {
+pub fn field_or<'a>(fields: &'a Fields, key: &str, default: &'a str) -> &'a str {
     match fields.get(key).and_then(Value::as_str) {
         Some(s) if !s.is_empty() => s,
         _ => default,
     }
 }
 
-pub(crate) fn view_type(fields: &Fields) -> &str {
+pub fn view_type(fields: &Fields) -> &str {
     field_or(fields, "viewType", "table")
 }
 
-pub(crate) fn group_key(fields: &Fields) -> &str {
+pub fn group_key(fields: &Fields) -> &str {
     field_or(fields, "viewGroupKey", "")
 }
 
-pub(crate) fn date_key(fields: &Fields) -> &str {
+pub fn date_key(fields: &Fields) -> &str {
     field_or(fields, "viewDateKey", "createdDate")
 }
 
 // ── Condition catalog per relation format ─────────────────────
 
-pub(crate) struct ConditionDef {
+pub struct ConditionDef {
     pub id: &'static str,
     /// The engine quick option this condition sets (`""` = none).
     pub quick: &'static str,
@@ -274,7 +274,7 @@ pub(crate) struct ConditionDef {
 
 impl ConditionDef {
     /// Is this the condition `f` stores?
-    pub(crate) fn matches(&self, f: &FilterRule) -> bool {
+    pub fn matches(&self, f: &FilterRule) -> bool {
         self.id == f.condition && self.quick == f.quick_option
     }
 }
@@ -291,7 +291,7 @@ const fn c(id: &'static str, label: &'static str, needs_value: bool) -> Conditio
 }
 
 /// The engine's relative-date quick option: the value is a day count.
-pub(crate) const DAYS_AGO: &str = "numberOfDaysAgo";
+pub const DAYS_AGO: &str = "numberOfDaysAgo";
 
 /// A relative-date condition: `less` = before the start of the day N days
 /// ago, `greaterOrEqual` = within the last N days (`quick_option_range`).
@@ -377,7 +377,7 @@ const CHECKBOX_CONDITIONS: &[ConditionDef] = &[
 /// The serving resolver's reasons plus the two rolled-up states.
 const SERVING_CONDITIONS: &[ConditionDef] =
     &[c("equal", "is", true), c("notEqual", "is not", true)];
-pub(crate) const SERVING_OPTIONS: &[&str] = &[
+pub const SERVING_OPTIONS: &[&str] = &[
     "attention",
     "ok",
     "pinned",
@@ -389,7 +389,7 @@ pub(crate) const SERVING_OPTIONS: &[&str] = &[
 ];
 
 /// Conditions that take a list of values.
-pub(crate) fn multi_value(condition: &str) -> bool {
+pub fn multi_value(condition: &str) -> bool {
     matches!(condition, "in" | "notIn" | "allIn" | "exactIn")
 }
 
@@ -397,7 +397,7 @@ fn find<'a>(relations: &'a [RelationDef], key: &str) -> Option<&'a RelationDef> 
     relations.iter().find(|r| r.key == key)
 }
 
-pub(crate) fn filter_format(relations: &[RelationDef], key: &str) -> String {
+pub fn filter_format(relations: &[RelationDef], key: &str) -> String {
     if key == "type" || key == "id" {
         return "shorttext".into();
     }
@@ -407,7 +407,7 @@ pub(crate) fn filter_format(relations: &[RelationDef], key: &str) -> String {
     find(relations, key).map_or_else(|| "shorttext".into(), |r| r.format.clone())
 }
 
-pub(crate) fn conditions_for(relations: &[RelationDef], key: &str) -> &'static [ConditionDef] {
+pub fn conditions_for(relations: &[RelationDef], key: &str) -> &'static [ConditionDef] {
     if key == "serving" {
         return SERVING_CONDITIONS;
     }
@@ -428,7 +428,7 @@ pub(crate) fn conditions_for(relations: &[RelationDef], key: &str) -> &'static [
 }
 
 /// The catalog entry rule `f` stores, if the key's catalog has it.
-pub(crate) fn condition_of(
+pub fn condition_of(
     relations: &[RelationDef],
     f: &FilterRule,
 ) -> Option<&'static ConditionDef> {
@@ -437,7 +437,7 @@ pub(crate) fn condition_of(
         .find(|c| c.matches(f))
 }
 
-pub(crate) fn options_for(relations: &[RelationDef], key: &str) -> Vec<String> {
+pub fn options_for(relations: &[RelationDef], key: &str) -> Vec<String> {
     if key == "serving" {
         return SERVING_OPTIONS.iter().map(|s| (*s).to_string()).collect();
     }
@@ -447,19 +447,19 @@ pub(crate) fn options_for(relations: &[RelationDef], key: &str) -> Vec<String> {
 }
 
 /// An option's own tag colour name.
-pub(crate) fn option_color(relations: &[RelationDef], key: &str, text: &str) -> String {
+pub fn option_color(relations: &[RelationDef], key: &str, text: &str) -> String {
     find(relations, key)
         .and_then(|r| r.options.iter().find(|o| o.text == text))
         .map(|o| o.color.clone())
         .unwrap_or_default()
 }
 
-pub(crate) fn needs_value(relations: &[RelationDef], f: &FilterRule) -> bool {
+pub fn needs_value(relations: &[RelationDef], f: &FilterRule) -> bool {
     condition_of(relations, f).is_none_or(|c| c.needs_value)
 }
 
 /// Filterable keys: virtual keys + every non-hidden relation, unique.
-pub(crate) fn filter_keys(relations: &[RelationDef]) -> Vec<String> {
+pub fn filter_keys(relations: &[RelationDef]) -> Vec<String> {
     let mut out: Vec<String> = vec!["type".into()];
     for r in relations {
         if !r.hidden && r.key != "setOf" && r.key != "served_by" && !out.contains(&r.key) {
@@ -474,7 +474,7 @@ pub(crate) fn filter_keys(relations: &[RelationDef]) -> Vec<String> {
     out
 }
 
-pub(crate) fn label_of(relations: &[RelationDef], key: &str) -> String {
+pub fn label_of(relations: &[RelationDef], key: &str) -> String {
     match key {
         "serving" => "Served by".into(),
         "repeat" => "Repeat".into(),
@@ -489,7 +489,7 @@ pub(crate) fn label_of(relations: &[RelationDef], key: &str) -> String {
 }
 
 /// A property choice as the menu shows it: its emoji, then its name.
-pub(crate) fn option_label(relations: &[RelationDef], key: &str) -> String {
+pub fn option_label(relations: &[RelationDef], key: &str) -> String {
     let glyph = match key {
         "type" => "▦".to_string(),
         "createdAt" | "updatedAt" => "🗓️".to_string(),
@@ -507,20 +507,20 @@ pub(crate) fn option_label(relations: &[RelationDef], key: &str) -> String {
     }
 }
 
-pub(crate) fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
 /// A property a board can group by or a calendar can place records on.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ViewProp {
+pub struct ViewProp {
     pub key: String,
     pub name: String,
     pub emoji: String,
 }
 
 /// Does `v` hold a value (QueryControls `hasValue`)?
-pub(crate) fn has_value(v: &Value) -> bool {
+pub fn has_value(v: &Value) -> bool {
     if v.bool_value.is_some() {
         return true;
     }

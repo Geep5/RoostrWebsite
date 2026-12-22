@@ -14,6 +14,7 @@ roostr-rt = { path = "crates/roostr-rt" }
 roostr-host = { path = "crates/roostr-host" }
 roostr-ui = { path = "crates/roostr-ui" }
 roostr-properties = { path = "crates/roostr-properties" }
+roostr-views = { path = "crates/roostr-views" }
 roostr-chat = { path = "crates/roostr-chat" }
 roostr-doc = { path = "crates/roostr-doc" }
 roostr-editor = { path = "crates/roostr-editor" }

@@ -8,14 +8,12 @@
 
 mod calendar;
 mod common;
-mod config;
 mod context_menu;
 mod controls;
 mod gallery;
 mod kanban;
 mod layout_icon;
 mod table;
-mod views;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,18 +28,10 @@ use roostr_ui::{Button, Glyph, Input, InputState, Theme, outline_button, ty};
 use rune::{Cx, Drag, El, Key, KeyEvent, Tx, col, el, row, text};
 use serde_json::json;
 
-use crate::views::ViewInput;
+pub use roostr_views::query::DataViewKind;
+use roostr_views::config;
+use roostr_views::input::ViewInput;
 
-/// Which kind of object a data view shows records for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DataViewKind {
-    /// A query / set: records matching its sources and filters.
-    Query,
-    /// A collection: its hand-picked members.
-    Collection,
-    /// A type page: every object of the type.
-    Type,
-}
 
 /// The record view a data view shows (its object's `viewType`).
 pub(crate) enum Active {

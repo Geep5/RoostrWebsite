@@ -8,6 +8,7 @@ pub mod live;
 mod page;
 mod phone;
 mod shell;
+mod table;
 
 use nsh_core::{element::desktop::window as app_window, prelude::*};
 

@@ -3738,6 +3738,7 @@ dependencies = [
  "roostr-page",
  "roostr-replica",
  "roostr-rt",
+ "roostr-views",
  "serde_json",
  "ureq",
  "uuid",
@@ -3947,6 +3948,18 @@ dependencies = [
  "log",
  "parking_lot",
  "web-time",
+]
+
+[[package]]
+name = "roostr-views"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "log",
+ "roostr-core",
+ "roostr-rt",
+ "serde_json",
 ]
 
 [[package]]

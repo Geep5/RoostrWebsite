@@ -13,8 +13,10 @@ use roostr_ui::{Theme, glyph, ty};
 use rune::{Cursor, Cx, El, PointerPress, Tx, col, el, row, text};
 use serde_json::json;
 
+use roostr_views::input::ViewInput;
+use roostr_views::rows::js_number_string;
+
 use crate::common::{self, engine_body, tag_pill};
-use crate::views::ViewInput;
 use crate::{Active, DataView, config, context_menu, dv_mut};
 
 const CARD_MIN: f32 = 180.;
@@ -120,14 +122,6 @@ fn cell_text(r: &QueryRow, rel: &RelationDef) -> String {
     String::new()
 }
 
-/// `String(n)` for a JS number.
-pub(crate) fn js_number_string(f: f64) -> String {
-    if f.fract() == 0. && f.abs() < 1e21 {
-        format!("{}", f as i64)
-    } else {
-        format!("{f}")
-    }
-}
 
 /// A 1px `color` ring over a card's border that shows while the card (the
 /// nearest hover group) is hovered: CSS `:hover { border-color }` (Rune's

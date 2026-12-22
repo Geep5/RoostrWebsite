@@ -57,6 +57,7 @@ struct Asked(Option<Route>);
 fn register(s: &mut State, path: Option<String>) {
     s.slot::<Asked>().0 = path.map(|p| Route::parse(&p));
     s.on_poll(settle);
+    crate::table::register(s);
 }
 
 /// Once the vault loaded: the space shown last (or the first), the page asked for at launch, a

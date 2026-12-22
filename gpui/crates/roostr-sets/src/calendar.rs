@@ -11,7 +11,7 @@ use rune::{Color, Cursor, Cx, El, col, el, row, text};
 use serde_json::json;
 
 use crate::common::{self, engine_body};
-use crate::views::ViewInput;
+use roostr_views::input::ViewInput;
 use crate::{Active, DataView, config, dv_mut};
 
 const MONTHS: [&str; 12] = [

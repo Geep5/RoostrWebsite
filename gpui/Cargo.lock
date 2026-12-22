@@ -5251,6 +5251,7 @@ dependencies = [
  "roostr-properties",
  "roostr-rt",
  "roostr-ui",
+ "roostr-views",
  "rune",
  "serde",
  "serde_json",
@@ -5328,6 +5329,18 @@ dependencies = [
  "rune",
  "rune-kit",
  "ttf-parser",
+]
+
+[[package]]
+name = "roostr-views"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "log",
+ "roostr-core",
+ "roostr-rt",
+ "serde_json",
 ]
 
 [[package]]

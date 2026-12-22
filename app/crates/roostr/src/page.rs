@@ -30,6 +30,7 @@ use roostr_rt::Task;
 use crate::blocks::{Toggles, views};
 use crate::live::{act, later, read};
 use crate::shell::icon;
+use crate::table;
 
 /// How long typing pauses before it is saved.
 const SAVE_AFTER: Duration = Duration::from_millis(350);
@@ -64,7 +65,7 @@ fn body(id: &str) -> impl IntoElement {
     let of = id.to_owned();
     let head = computed(move || {
         object(&of).map(|o| {
-            let icon = read(|s| roostr_core::objects::object_icon(&s.store, o.icon(), &o.type_key, o.channel()));
+            let icon = read(|s| roostr_core::objects::object_icon(&s.store, o.field_str("iconEmoji"), &o.type_key, o.channel()));
             (icon, o.name().to_owned())
         })
     });
@@ -94,7 +95,10 @@ fn body(id: &str) -> impl IntoElement {
                         }),
                 ),
         )
-        .child(editor(id))
+        .child(match object(id).and_then(|o| table::kind(&o.type_key)) {
+            Some(kind) => table::table(id.to_owned(), kind).into_element(),
+            None => editor(id).into_element(),
+        })
 }
 
 fn editor(id: &str) -> impl IntoElement {
