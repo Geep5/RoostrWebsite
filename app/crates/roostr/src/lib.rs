@@ -1,6 +1,7 @@
 //! Roostr on NSH. `roostr-core`'s state is the app's; [`live`] runs it on NSH's engine thread
 //! and tells the views when it changed.
 
+mod blocks;
 pub mod boot;
 mod chat;
 pub mod live;

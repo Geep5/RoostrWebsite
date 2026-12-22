@@ -17,7 +17,7 @@ roostr-rt = { path = "../gpui/crates/roostr-rt" }
 nsh-core = "=0.10.1"
 nsh-engine = { version = "=0.10.1", default-features = false }
 nsh-testing = { version = "=0.10.1", default-features = false }
-nsh-platform-macos = { version = "=0.10.1", default-features = false }
+nsh-platform-macos = { version = "=0.10.1", default-features = false, features = ["rich-editor", "svg", "highlight"] }
 nsh-base = { version = "=0.10.1", default-features = false }
 serde_json = "1"
 futures = "0.3"

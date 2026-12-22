@@ -16,7 +16,7 @@ use nsh_base::rich_editor::extensions::history;
 use nsh_base::rich_editor::model::{Fragment, Slice};
 use nsh_base::rich_editor::state::{EditorState, EditorStateConfig};
 use nsh_base::rich_editor::view::{
-    EditorSession, NodeViews, RichEditorClasses, SessionEventKind, rich_editor,
+    EditorSession, RichEditorClasses, SessionEventKind, rich_editor,
 };
 use nsh_base::{input, theme};
 use nsh_core::prelude::*;
@@ -27,6 +27,7 @@ use roostr_doc::Op;
 use roostr_page::{Page, baseline, diff, read as read_doc, schema, to_doc};
 use roostr_rt::Task;
 
+use crate::blocks::{Toggles, views};
 use crate::live::{act, later, read};
 use crate::shell::icon;
 
@@ -152,11 +153,16 @@ struct Body {
 
 impl Body {
     fn open(id: &str, blocks: &[Block]) -> EditorSession {
+        let toggles = Toggles::of(id);
+        let open = toggles.clone();
+        let mut plugins = roostr_page::keys::plugins(Arc::new(move |block| open.is_open(block)));
+        plugins.push(history(Default::default()));
+        plugins.push(toggles.plugin());
         let config = EditorStateConfig::new(schema().clone())
             .doc(to_doc(blocks))
-            .plugins(vec![history(Default::default())]);
+            .plugins(plugins);
         let state = EditorState::create(config).expect("a page's document is valid");
-        let session = EditorSession::new(state, NodeViews::new());
+        let session = EditorSession::new(state, views(toggles));
         let body = Rc::new(Body {
             id: id.to_owned(),
             session: session.clone(),
