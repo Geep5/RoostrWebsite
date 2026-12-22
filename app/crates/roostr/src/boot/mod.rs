@@ -1,5 +1,11 @@
 //! What vault the app opens with.
 
+#[cfg(target_family = "wasm")]
+mod router;
+#[cfg(target_family = "wasm")]
+mod web;
+
+#[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
 use roostr_core::State;
@@ -30,10 +36,18 @@ pub fn state() -> State {
 }
 
 #[cfg(target_family = "wasm")]
-pub fn state() -> State {
-    let mut s = State::unopened();
-    register(&mut s, None);
-    s
+pub use web::state;
+
+/// Where opening the vault stands, before its store has anything to show.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Stage {
+    /// It is opening, or open.
+    #[default]
+    Opening,
+    /// This browser has to be paired with the Roostr on this computer.
+    Pair,
+    /// It can't open, and why.
+    Failed(String),
 }
 
 /// The route asked for at launch, opened once a space is picked.

@@ -6,6 +6,7 @@ use roostr_core::nav::Route;
 use roostr_core::objects::{is_image_icon, object_icon};
 use roostr_core::{Connection, State};
 
+use crate::boot::Stage;
 use crate::live::{act, read};
 use crate::{chat, page};
 
@@ -26,8 +27,10 @@ fn token(name: &str) -> AdaptiveColor {
 fn opening() -> impl IntoElement {
     view().flex_1().items_center().justify_center().child(
         text(|| {
-            read(|s| match &s.store.connection {
-                Connection::Failed(why) => format!("Roostr can't open your spaces: {why}"),
+            read(|s| match (s.get::<Stage>(), &s.store.connection) {
+                (Some(Stage::Failed(why)), _) => format!("Roostr can't open here: {why}"),
+                (Some(Stage::Pair), _) => "Pair this browser with the Roostr on this computer.".to_owned(),
+                (_, Connection::Failed(why)) => format!("Roostr can't open your spaces: {why}"),
                 _ => "Opening your spaces…".to_owned(),
             })
         })

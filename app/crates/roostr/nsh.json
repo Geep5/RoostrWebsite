@@ -3,7 +3,6 @@
   "id": "space.roostr.next",
   "version": "0.1.0",
   "build": 1,
-  "nsh": "=0.10.1",
   "rust": ".",
   "root": "App",
   "theme": "theme.json",
@@ -16,5 +15,9 @@
     "titleBar": {
       "style": "hidden"
     }
+  },
+  "web": {
+    "base": "/",
+    "history": false
   }
 }
