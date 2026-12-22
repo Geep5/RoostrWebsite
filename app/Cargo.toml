@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+roostr-page = { path = "crates/roostr-page" }
+# The engine and the app's model, shared with the Rune app until the switch.
+roostr-core = { path = "../gpui/crates/roostr-core" }
+roostr-doc = { path = "../gpui/crates/roostr-doc" }
+# NSH is pre-1.0: every crate pinned to one exact version.
+nsh-core = "=0.10.1"
+nsh-base = { version = "=0.10.1", default-features = false }
+serde_json = "1"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

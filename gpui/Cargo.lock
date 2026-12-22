@@ -4972,6 +4972,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "roostr-doc"
+version = "0.1.0"
+dependencies = [
+ "roostr-core",
+]
+
+[[package]]
 name = "roostr-editor"
 version = "0.1.0"
 dependencies = [
@@ -4994,6 +5001,7 @@ dependencies = [
  "percent-encoding",
  "regex",
  "roostr-core",
+ "roostr-doc",
  "roostr-host",
  "roostr-properties",
  "roostr-rt",

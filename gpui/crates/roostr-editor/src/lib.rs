@@ -13,7 +13,7 @@ pub const GUTTER_W: f32 = 48.;
 
 mod block_menu;
 mod codelint;
-mod doc;
+use roostr_doc as doc;
 mod editor;
 mod embed;
 mod embed_view;

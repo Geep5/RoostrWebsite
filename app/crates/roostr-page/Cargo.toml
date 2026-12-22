@@ -1,0 +1,13 @@
+[package]
+name = "roostr-page"
+description = "A page's blocks as an NSH rich-editor document and back, as the smallest set of edits"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+roostr-core.workspace = true
+roostr-doc.workspace = true
+nsh-base = { workspace = true, features = ["rich-editor"] }
+serde = "1"
+serde_json.workspace = true

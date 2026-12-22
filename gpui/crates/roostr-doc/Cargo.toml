@@ -1,0 +1,9 @@
+[package]
+name = "roostr-doc"
+description = "A page's block tree: structural edits (ops), their undo, copy and paste"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+roostr-core.workspace = true
