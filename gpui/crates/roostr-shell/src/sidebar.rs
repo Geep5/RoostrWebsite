@@ -5,8 +5,8 @@
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{object_icon, type_glyph};
 use roostr_core::relations::{format_glyph, is_reserved_key, space_relations};
-use roostr_core::types::{Fields, RelationDef, Space, Value, is_system_type};
-use roostr_core::{State, TypeDef};
+use roostr_core::types::{RelationDef, Space, Value, is_system_type};
+use roostr_core::State;
 use roostr_ui::{Glyph, KitSize, Theme, glyph, motion, radius, spaced_text, ty, ty::Weights as _};
 use rune::{Color, Cursor, Cx, El, col, el, row, text};
 
@@ -629,76 +629,16 @@ pub(crate) fn new_type(s: &mut State) {
         if name.is_empty() {
             return;
         }
-        let key = type_key_of(&name);
-        if key.is_empty() {
-            return;
-        }
-        let space = space_id(s);
-        let clash = s
-            .store
-            .types
-            .iter()
-            .any(|t: &TypeDef| t.key == key && (t.space == space || t.space.is_empty()));
-        if clash {
-            crate::modal::alert(
-                s,
-                format!("A type with key \"{key}\" already exists in this space."),
-            );
-            return;
-        }
-        let binned = roostr_core::api::query_all(
-            serde_json::json!({ "type": "type", "includeDeleted": true }),
-            s,
-        );
+        let made = roostr_core::create::new_type(&name, &space_id(s), s);
         s.rt.spawn(async move |cx| {
-            let rows = binned.await.unwrap_or_default();
-            let found = rows.into_iter().find(|r| {
-                r.deleted == Some(true)
-                    && roostr_core::types::field_str(&r.fields, "key") == key
-                    && roostr_core::types::field_str(&r.fields, "channel") == space
-            });
-            let id = if let Some(row) = found {
-                let task = cx.update(|s| roostr_core::api::note::restore(&row.id, s));
-                if task.await.is_err() {
-                    return;
-                }
-                row.id
-            } else {
-                let mut fields = Fields::new();
-                fields.insert("channel".into(), Value::string(space));
-                fields.insert("key".into(), Value::string(key));
-                fields.insert("layout".into(), Value::string("page"));
-                let task = cx.update(|s| {
-                    roostr_core::api::note::create(&name, Some("type"), Some(fields), s)
-                });
-                let Ok(id) = task.await else { return };
-                id
-            };
-            cx.update(|s| {
-                s.store.refresh_all();
-                navigate(Route::Object(id), s);
+            let made = made.await;
+            cx.update(|s| match made {
+                Ok(id) => navigate(Route::Object(id), s),
+                Err(why) => crate::modal::alert(s, why.to_string()),
             });
         })
         .detach();
     });
-}
-
-/// Type key from a name: lowercase, runs of non-alphanumerics → `_`, trimmed.
-fn type_key_of(name: &str) -> String {
-    let mut out = String::new();
-    let mut gap = false;
-    for c in name.to_lowercase().chars() {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            if gap && !out.is_empty() {
-                out.push('_');
-            }
-            gap = false;
-            out.push(c);
-        } else {
-            gap = true;
-        }
-    }
-    out
 }
 
 /// The New property suggest (roostr-properties' `PropertySuggest`) while open:
@@ -752,16 +692,4 @@ pub(crate) fn new_prop_overlay(s: &State, cx: &mut Cx<State>, t: &Theme, layer: 
         roostr_ui::Placement::BottomStart,
         4.,
     ));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::type_key_of;
-
-    #[test]
-    fn type_keys_from_names() {
-        assert_eq!(type_key_of("Game publisher"), "game_publisher");
-        assert_eq!(type_key_of("  --Hello, World!! "), "hello_world");
-        assert_eq!(type_key_of("!!"), "");
-    }
 }

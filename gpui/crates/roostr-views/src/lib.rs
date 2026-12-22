@@ -6,5 +6,6 @@ pub mod config;
 pub mod create;
 pub mod input;
 pub mod load;
+pub mod pinned;
 pub mod query;
 pub mod rows;

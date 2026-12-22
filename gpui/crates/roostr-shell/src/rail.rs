@@ -170,7 +170,7 @@ pub(crate) fn view(s: &State, _cx: &mut rune::Cx<State>, t: &Theme, sh: &Shell, 
         }
         let pick = id.clone();
         let tile = tile.on_press(move |s: &mut State| s.nav.use_space(&pick, &mut s.ui));
-        let tile = drag::item(tile, "spaces", &id, Axis::Y, commit_space_move);
+        let tile = drag::item(tile, "spaces", &id, Axis::Y, roostr_core::api::space::move_beside);
         list = list.child(roostr_ui::tooltip(tile, title));
     }
 
@@ -391,39 +391,4 @@ pub(crate) fn account_avatar(s: &State, t: &Theme, size: f32, placeholder: Glyph
         avatar = avatar.src(image.pixels().clone());
     }
     avatar.build(t)
-}
-
-/// `commitSpaceMove`: midpoint between the drop neighbours, or a step past the edge.
-pub(crate) fn commit_space_move(s: &mut State, dragged: &str, target: &str, after: bool) {
-    if dragged.is_empty() || target.is_empty() || dragged == target {
-        return;
-    }
-    let store = &s.store;
-    let order_of = |sp: &Space| {
-        store
-            .space_order
-            .get(&sp.id)
-            .copied()
-            .unwrap_or(sp.created_at as f64)
-    };
-    let rest: Vec<&Space> = store
-        .ordered_spaces()
-        .into_iter()
-        .filter(|sp| sp.id != dragged)
-        .collect();
-    let Some(ix) = rest.iter().position(|sp| sp.id == target) else {
-        return;
-    };
-    let at = ix + usize::from(after);
-    let before = at.checked_sub(1).and_then(|i| rest.get(i));
-    let next = rest.get(at);
-    let position = match (before, next) {
-        (Some(b), Some(n)) => (order_of(b) + order_of(n)) / 2.,
-        (None, Some(n)) => order_of(n) - 1000.,
-        (Some(b), None) => order_of(b) + 1000.,
-        (None, None) => return,
-    };
-    s.store.space_order.insert(dragged.to_string(), position);
-    let order = s.store.space_order.clone();
-    roostr_core::api::user_prefs::set_space_order(&order, s).detach_and_log_err(&s.rt);
 }

@@ -8,7 +8,7 @@
 
 use std::rc::{Rc, Weak};
 
-use roostr_core::relations::{create_relation, is_reserved_key, space_relations};
+use roostr_core::relations::{FORMAT_NAMES, create_relation, is_reserved_key, space_relations};
 use roostr_core::{RelationDef, State};
 use roostr_ui::overlay::dismissable;
 use roostr_ui::ty::Weights as _;
@@ -45,23 +45,8 @@ pub enum FlowEvent {
 
 type EventFn = Rc<dyn Fn(&mut State, FlowEvent)>;
 
-/// Anytype getRelationTypes order, mapped to our formats.
-const FORMATS: &[(&str, &str)] = &[
-    ("object", "Object"),
-    ("longtext", "Text"),
-    ("number", "Number"),
-    ("status", "Select"),
-    ("tag", "Multi-select"),
-    ("date", "Date"),
-    ("checkbox", "Checkbox"),
-    ("url", "URL"),
-    ("email", "Email"),
-    ("phone", "Phone"),
-    ("shorttext", "Short text"),
-];
-
 fn format_name(format: &str) -> String {
-    FORMATS
+    FORMAT_NAMES
         .iter()
         .find(|f| f.0 == format)
         .map_or_else(|| format.to_string(), |f| f.1.to_string())
@@ -444,7 +429,7 @@ impl PropertyFlow {
                 let (library, system, can_create) = st.sections(&s.store.relations);
                 let q = st.query.value().trim().to_string();
                 let ql = q.to_lowercase();
-                let formats: Vec<_> = FORMATS
+                let formats: Vec<_> = FORMAT_NAMES
                     .iter()
                     .filter(|f| ql.is_empty() || f.1.to_lowercase().contains(&ql))
                     .collect();
@@ -588,7 +573,7 @@ impl PropertyFlow {
                         .box_shadow(pop_shadow())
                         .items_stretch();
                     let mut rows = col().items_stretch();
-                    for f in FORMATS {
+                    for f in FORMAT_NAMES {
                         let active = fmt.as_deref() == Some(f.0);
                         let id = f.0;
                         let item = flow_row(t, format!("menu-{id}"))

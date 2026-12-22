@@ -13,7 +13,7 @@ use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, object_icon, relation_emoji};
 use roostr_core::options::add_option;
 use roostr_core::relations::{
-    create_relation, empty_value_for, object_space_id, space_relations,
+    FORMAT_NAMES, create_relation, empty_value_for, format_glyph, object_space_id, space_relations,
 };
 use roostr_core::repeat::describe_repeat;
 use roostr_core::serving::{MachineRow, fetch_machines, machine_name};
@@ -718,17 +718,8 @@ fn add(object: Rc<str>, rows: Memo<(Sections, bool)>, added: Signal<HashSet<Stri
                 act(|s| api::note::set_field(&of, key, value, s).detach_and_log_err(&s.rt));
             })
         };
-        let (home, made) = (space.clone(), give.clone());
-        let make: Rc<dyn Fn(String)> = Rc::new(move |name| {
-            let created = act(|s| create_relation(&name, "shorttext", &[], &home, s));
-            let made = made.clone();
-            spawn(async move {
-                match created.await {
-                    Ok(rel) => made(&rel.key, "shorttext"),
-                    Err(error) => log::error!("create property: {error:#}"),
-                }
-            });
-        });
+        let naming = signal(None::<String>);
+        let make: Rc<dyn Fn(String)> = Rc::new(move |name| naming.set(Some(name)));
         let all = move |q: &str| {
             let has: HashSet<String> = rows.with(|r| r.0.iter().flat_map(|s| &s.1).map(|r| r.key.clone()).collect());
             read(|s| {
@@ -740,10 +731,76 @@ fn add(object: Rc<str>, rows: Memo<(Sections, bool)>, added: Signal<HashSet<Stri
                     .collect()
             })
         };
+        let given = give.clone();
         let pick = move |p: Pick| {
             let format = peek(|s| s.store.relations.iter().find(|r| r.key == p.id).map(|r| r.format.clone()));
-            give(&p.id, &format.unwrap_or_default());
+            given(&p.id, &format.unwrap_or_default());
         };
-        picks(all, pick, Some(("property".to_owned(), make)))
+        let (all, pick, home) = (Rc::new(all), Rc::new(pick), peek(|s| s.store.object(&of).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default()));
+        dynamic(move || {
+            let (all, pick, make, give) = (all.clone(), pick.clone(), make.clone(), give.clone());
+            Some(match naming.get() {
+                Some(name) => formats(name, home.clone(), move |rel| give(&rel.key, &rel.format)).into_element(),
+                None => untracked(|| picks(move |q: &str| all(q), move |p| pick(p), Some(("property".to_owned(), make)))).into_element(),
+            })
+        })
     }))
+}
+
+/// What the new property `name` holds: a press makes it in `space`.
+fn formats(name: String, space: String, made: impl Fn(RelationDef) + Clone + 'static) -> impl IntoElement {
+    let head = plain(format!("{name} holds")).px(px(8.0)).py(px(6.0)).text_color(|| theme().muted_foreground);
+    let rows: Vec<AnyElement> = FORMAT_NAMES
+        .iter()
+        .map(|(format, called)| {
+            let (name, space, made) = (name.clone(), space.clone(), made.clone());
+            menu_row(move || {
+                let created = act(|s| create_relation(&name, format, &[], &space, s));
+                let made = made.clone();
+                Owner::detached().run(|| {
+                    spawn(async move {
+                        match created.await {
+                            Ok(rel) => made(rel),
+                            Err(error) => log::error!("create property: {error:#}"),
+                        }
+                    })
+                });
+            })
+            .gap(px(8.0))
+            .child(plain(format_glyph(format).to_owned()).w(px(20.0)))
+            .child(plain((*called).to_owned()))
+            .into_element()
+        })
+        .collect();
+    view().child(head).child(rows)
+}
+
+/// Makes a property of the open space: its name, then what it holds. `made` gets its id.
+pub(crate) fn make_property(made: impl Fn(String) + Clone + 'static) -> impl IntoElement {
+    let name = signal(None::<String>);
+    dynamic(move || {
+        let made = made.clone();
+        Some(match name.get() {
+            Some(name) => {
+                let space = peek(|s| s.nav.space().to_owned());
+                formats(name, space, move |rel| made(rel.id)).into_element()
+            }
+            None => input()
+                .auto_focus(true)
+                .label("New property")
+                .placeholder("Property name")
+                .m(px(8.0))
+                .h(px(32.0))
+                .px(px(8.0))
+                .rounded(px(7.0))
+                .bg(|| theme().muted)
+                .text_size(px(13.0))
+                .text_color(|| theme().foreground)
+                .on_submit(move |t: &str| {
+                    let t = t.trim();
+                    name.set((!t.is_empty()).then(|| t.to_owned()));
+                })
+                .into_element(),
+        })
+    })
 }

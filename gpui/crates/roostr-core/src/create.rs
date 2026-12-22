@@ -723,3 +723,65 @@ pub fn create_query(channel_id: &str, s: &mut State) -> Task<Result<String>> {
         Ok(id)
     })
 }
+/// Makes the type `name` in `space`, or brings back a binned one with its key: its id.
+pub fn new_type(name: &str, space: &str, s: &mut State) -> Task<Result<String>> {
+    let (name, space) = (name.trim().to_owned(), space.to_owned());
+    let key = type_key_of(&name);
+    if key.is_empty() {
+        return Task::ready(Err(anyhow!("A type's name needs a letter or a digit.")));
+    }
+    let taken = |t: &crate::TypeDef| t.key == key && (t.space == space || t.space.is_empty());
+    if s.store.types.iter().any(taken) {
+        return Task::ready(Err(anyhow!("A type with key \"{key}\" already exists in this space.")));
+    }
+    let binned = api::query_all(json!({ "type": "type", "includeDeleted": true }), s);
+    s.rt.spawn(async move |cx| {
+        let found = binned.await?.into_iter().find(|r| {
+            r.deleted == Some(true) && field_str(&r.fields, "key") == key && field_str(&r.fields, "channel") == space
+        });
+        let id = match found {
+            Some(row) => {
+                cx.update(|s| api::note::restore(&row.id, s)).await?;
+                row.id
+            }
+            None => {
+                let mut fields = channel_field(&space);
+                fields.insert("key".into(), Value::string(key));
+                fields.insert("layout".into(), Value::string("page"));
+                cx.update(|s| api::note::create(&name, Some("type"), Some(fields), s)).await?
+            }
+        };
+        cx.update(|s| s.store.refresh_all());
+        Ok(id)
+    })
+}
+
+/// Type key from a name: lowercase, runs of non-alphanumerics → `_`, trimmed.
+fn type_key_of(name: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for c in name.to_lowercase().chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            if gap && !out.is_empty() {
+                out.push('_');
+            }
+            gap = false;
+            out.push(c);
+        } else {
+            gap = true;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::type_key_of;
+
+    #[test]
+    fn type_keys_from_names() {
+        assert_eq!(type_key_of("Game publisher"), "game_publisher");
+        assert_eq!(type_key_of("  --Hello, World!! "), "hello_world");
+        assert_eq!(type_key_of("!!"), "");
+    }
+}

@@ -205,7 +205,8 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
         let asked = asked.clone();
         table.run(|| spawn(async move { asked(false, false) }));
     });
-    follow_commits(load.clone());
+    let again = load.clone();
+    follow_commits(move || again(false, true));
 
     let layout = computed(move || spec.with(|s| s.as_ref().map(|s| s.layout.clone()).unwrap_or_default()));
     let total = move || {
@@ -250,7 +251,8 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
 }
 
 /// Asks for the rows again once what was written has settled.
-fn follow_commits(load: Rc<impl Fn(bool, bool) + 'static>) {
+pub(crate) fn follow_commits(load: impl Fn() + 'static) {
+    let load = Rc::new(load);
     let commits = computed(|| read(|s| s.get::<Commits>().map_or(0, |c| c.0)));
     let seen = Cell::new(commits.get_untracked());
     let waiting = Rc::new(Cell::new(false));
@@ -263,7 +265,7 @@ fn follow_commits(load: Rc<impl Fn(bool, bool) + 'static>) {
         let settled = async move {
             timer(SETTLE).await;
             waiting.set(false);
-            load(false, true);
+            load();
         };
         table.run(|| spawn(settled));
     });

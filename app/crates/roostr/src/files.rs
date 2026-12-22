@@ -145,18 +145,29 @@ pub(crate) fn strip(attached: Signal<Vec<Attached>>) -> impl IntoElement {
     })
 }
 
+/// The File `id` as far as it has loaded; the first to ask loads it.
+fn known(id: &str) -> Signal<Option<Loaded>> {
+    if let Some(file) = global::<Known>().with_untracked(|k| k.0.get(id).copied()) {
+        return file;
+    }
+    // It outlives what is on screen.
+    let file = Owner::detached().run(|| signal(None));
+    global::<Known>().update(|k| {
+        k.0.insert(id.to_owned(), file);
+    });
+    load(id.to_owned(), file);
+    file
+}
+
+/// The picture of the File `id`, once it is here.
+pub(crate) fn picture(id: &str) -> impl Fn() -> Option<SharedString> + Clone + 'static {
+    let file = known(id);
+    move || file.with(|f| f.as_ref()?.picture.clone())
+}
+
 /// A File a message shows: its picture, else its name. A press opens it.
 pub(crate) fn shown(id: &str) -> impl IntoElement + use<> {
-    let known = global::<Known>().with_untracked(|k| k.0.get(id).copied());
-    let file = known.unwrap_or_else(|| {
-        // It outlives the message on screen.
-        let file = Owner::detached().run(|| signal(None));
-        global::<Known>().update(|k| {
-            k.0.insert(id.to_owned(), file);
-        });
-        load(id.to_owned(), file);
-        file
-    });
+    let file = known(id);
     let id = id.to_owned();
     button()
         .on_press(move || {

@@ -3,14 +3,14 @@
 use nsh_base::{button, theme};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
-use roostr_core::nav::Route;
 use roostr_core::objects::{is_image_icon, object_icon};
 use roostr_core::{Connection, State};
 
 use crate::boot::Stage;
 use crate::live::{act, read};
 use crate::palette::{self, Palette};
-use crate::{chat, gate, page, props};
+use crate::sidebar::{Carried, dropping, ghost};
+use crate::{chat, gate, page, props, sidebar, tabs};
 
 pub(crate) fn shell() -> impl IntoElement {
     let ready = computed(|| read(|s| s.store.loaded && !s.nav.space().is_empty()));
@@ -92,6 +92,8 @@ fn shortcuts() {
     let keys = KeyOptions { when: When::Always, ..Default::default() };
     on_key_with("mod+k", keys, |_| palette::open(Palette::Find));
     on_key_with("mod+n", keys, |_| palette::open(Palette::Make));
+    on_key_with("mod+[", keys, |_| act(|s| s.nav.back(&mut s.ui)));
+    on_key_with("mod+]", keys, |_| act(|s| s.nav.forward(&mut s.ui)));
     on_key_with("mod+w", keys, |_| {
         act(|s| {
             let at = s.nav.active_index();
@@ -110,11 +112,11 @@ fn workspace() -> impl IntoElement {
         .pb(px(6.0))
         .pt(px(34.0))
         .child(rail())
-        .child(sidebar())
-        .child(view().flex_1().min_w(px(0.0)).gap(px(6.0)).child(tabs()).child(main()))
+        .child(sidebar::sidebar())
+        .child(view().flex_1().min_w(px(0.0)).gap(px(6.0)).child(tabs::tabs()).child(main()))
 }
 
-fn card() -> View {
+pub(crate) fn card() -> View {
     view().rounded(px(12.0)).bg(|| theme().background).overflow_hidden()
 }
 
@@ -151,20 +153,26 @@ fn rail() -> impl IntoElement {
             spaces,
             |c| c.0.clone(),
             move |space, _| {
-                let id = move || space.with(|c| c.0.clone());
-                button()
+                let (id, sign, name) = space.get_untracked();
+                let (of, open, target) = (id.clone(), id.clone(), id.clone());
+                let tile = view()
                     .size(px(44.0))
                     .items_center()
                     .justify_center()
                     .rounded(px(10.0))
                     .border_2()
-                    .border_color(move || {
-                        if here.get() == id() { theme().primary } else { theme().background }
-                    })
+                    .border_color(move || if here.with(|h| *h == of) { theme().primary } else { theme().background })
                     .hover(|s| s.bg(|| theme().accent))
-                    .accessibility_label(move || Some(SharedString::from(space.with(|c| c.2.clone()))))
-                    .on_press(move || act(|s| s.nav.use_space(&id(), &mut s.ui)))
-                    .child(icon(move || space.with(|c| (c.1.clone(), c.2.clone())), 28.0))
+                    .label(name.clone())
+                    .on_press(move || act(|s| s.nav.use_space(&open, &mut s.ui)))
+                    .drag_value(DragValue::new(Carried::Space(id)))
+                    .drag_preview(ghost(sign, name))
+                    .child(icon(move || space.with(|c| (c.1.clone(), c.2.clone())), 28.0));
+                dropping(tile, |c| matches!(c, Carried::Space(_)), move |c, below| {
+                    if let Carried::Space(moved) = c {
+                        act(|s| roostr_core::api::space::move_beside(s, &moved, &target, below));
+                    }
+                })
             },
         )).child(add_space())),
     )
@@ -205,111 +213,6 @@ pub(crate) fn tool(sign: &'static str, name: &'static str, press: impl Fn() + 's
         .accessibility_label(name)
         .on_press(press)
         .child(text(sign).text_size(px(18.0)).text_color(|| theme().muted_foreground))
-}
-
-fn sidebar() -> impl IntoElement {
-    let pins = computed(|| {
-        read(|s| {
-            let space = s.store.space(s.nav.space());
-            let pins = space.map(|c| c.pinned_ids.clone()).unwrap_or_default();
-            pins.into_iter().filter(|id| s.store.summary(id).is_some()).collect::<Vec<_>>()
-        })
-    });
-    let open = computed(|| read(|s| s.nav.route().object_id().map(str::to_owned)));
-    card()
-        .w(px(220.0))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(2.0))
-                .pl(px(14.0))
-                .pr(px(8.0))
-                .py(px(9.0))
-                .child(
-                    text(|| read(|s| s.store.space(s.nav.space()).map(|c| c.name.clone()).unwrap_or_default()))
-                        .font_weight(FontWeight::BOLD)
-                        .number_of_lines(1)
-                        .flex_1(),
-                )
-                .child(tool("⌕", "Search", || palette::open(Palette::Find)))
-                .child(tool("+", "Create", || palette::open(Palette::Make))),
-        )
-        .child(scroll().flex_1().child(view().gap(px(2.0)).px(px(8.0)).pb(px(8.0)).child(each(
-            pins,
-            Clone::clone,
-            move |pin, _| {
-                button()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(8.0))
-                    .py(px(7.0))
-                    .rounded(px(8.0))
-                    .bg(move || {
-                        if open.get().as_ref() == Some(&pin.get()) { theme().accent } else { theme().background }
-                    })
-                    .hover(|s| s.bg(|| theme().accent))
-                    .on_press(move || {
-                        let id = pin.get_untracked();
-                        act(|s| roostr_core::nav::navigate(Route::Object(id), s));
-                    })
-                    .child(icon(move || read(|s| listed(&pin.get(), s)), 16.0))
-                    .child(text(move || read(|s| listed(&pin.get(), s).1)).text_size(px(13.0)).number_of_lines(1).flex_1())
-            },
-        ))))
-}
-
-fn tab_label(route: &Route, s: &State) -> (String, String) {
-    match route.object_id() {
-        Some(id) => listed(id, s),
-        None => (String::new(), "Home".to_owned()),
-    }
-}
-
-fn tabs() -> impl IntoElement {
-    let tabs = computed(|| {
-        read(|s| {
-            let shown = s.nav.active_index();
-            s.nav
-                .tabs()
-                .iter()
-                .enumerate()
-                .map(|(i, t)| (t.uid, i, i == shown, tab_label(&t.route, s)))
-                .collect::<Vec<_>>()
-        })
-    });
-    scroll().horizontal().h(px(30.0)).child(view().flex_row().gap(px(4.0)).child(each(
-        tabs,
-        |t| t.0,
-        |tab, _| {
-            button()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .h(px(28.0))
-                .max_w(px(220.0))
-                .px(px(10.0))
-                .rounded(px(8.0))
-                .bg(move || if tab.with(|t| t.2) { theme().accent } else { token("gutter") })
-                .hover(|s| s.bg(|| theme().accent))
-                .on_press(move || {
-                    let at = tab.with(|t| t.1);
-                    act(|s| s.nav.activate(at, &mut s.ui));
-                })
-                .child(icon(move || tab.with(|t| t.3.clone()), 14.0))
-                .child(text(move || tab.with(|t| t.3.1.clone())).text_size(px(12.5)).number_of_lines(1))
-                .child(
-                    button()
-                        .accessibility_label("Close tab")
-                        .on_press(move || {
-                            let at = tab.with(|t| t.1);
-                            act(|s| s.nav.close(at, &mut s.ui));
-                        })
-                        .child(text("×").text_color(|| theme().muted_foreground)),
-                )
-        },
-    )))
 }
 
 /// A section beside the page, folded by a press on its name and kept so on this device.

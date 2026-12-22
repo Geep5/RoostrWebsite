@@ -17,8 +17,10 @@ mod palette;
 mod phone;
 mod props;
 mod shell;
+mod sidebar;
 mod slash;
 mod table;
+mod tabs;
 
 use nsh_core::{element::desktop::window as app_window, prelude::*};
 

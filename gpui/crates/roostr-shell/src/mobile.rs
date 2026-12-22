@@ -1499,7 +1499,7 @@ fn card_drag(s: &mut State, id: &str, d: &mut Drag, tx: &mut Tx) {
                     let over = m.over.take();
                     if let (Some(lift), Some((target, after)), false) = (lift, over, d.cancelled())
                     {
-                        crate::rail::commit_space_move(s, &lift, &target, after);
+                        roostr_core::api::space::move_beside(s, &lift, &target, after);
                     }
                 }
                 PressMode::Scroll(hand) => {

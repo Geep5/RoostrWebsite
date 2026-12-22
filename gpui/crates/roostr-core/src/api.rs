@@ -361,6 +361,41 @@ pub mod space {
         s.rt.spawn(async move |_| result_id(task.await))
     }
 
+    /// Puts space `dragged` beside `target` in the rail: midpoint between the drop neighbours, or a step past the edge.
+    pub fn move_beside(s: &mut State, dragged: &str, target: &str, after: bool) {
+        if dragged.is_empty() || target.is_empty() || dragged == target {
+            return;
+        }
+        let store = &s.store;
+        let order_of = |sp: &crate::types::Space| {
+            store
+                .space_order
+                .get(&sp.id)
+                .copied()
+                .unwrap_or(sp.created_at as f64)
+        };
+        let rest: Vec<&crate::types::Space> = store
+            .ordered_spaces()
+            .into_iter()
+            .filter(|sp| sp.id != dragged)
+            .collect();
+        let Some(ix) = rest.iter().position(|sp| sp.id == target) else {
+            return;
+        };
+        let at = ix + usize::from(after);
+        let before = at.checked_sub(1).and_then(|i| rest.get(i));
+        let next = rest.get(at);
+        let position = match (before, next) {
+            (Some(b), Some(n)) => (order_of(b) + order_of(n)) / 2.,
+            (None, Some(n)) => order_of(n) - 1000.,
+            (Some(b), None) => order_of(b) + 1000.,
+            (None, None) => return,
+        };
+        s.store.space_order.insert(dragged.to_string(), position);
+        let order = s.store.space_order.clone();
+        super::user_prefs::set_space_order(&order, s).detach_and_log_err(&s.rt);
+    }
+
     pub fn member_add(
         channel_id: &str,
         npub: &str,

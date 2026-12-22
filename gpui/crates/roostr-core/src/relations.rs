@@ -47,6 +47,21 @@ pub const CREATABLE_FORMATS: &[&str] = &[
     "object",
 ];
 
+/// What a property can hold, in the order it is offered, and what each is called.
+pub const FORMAT_NAMES: &[(&str, &str)] = &[
+    ("object", "Object"),
+    ("longtext", "Text"),
+    ("number", "Number"),
+    ("status", "Select"),
+    ("tag", "Multi-select"),
+    ("date", "Date"),
+    ("checkbox", "Checkbox"),
+    ("url", "URL"),
+    ("email", "Email"),
+    ("phone", "Phone"),
+    ("shorttext", "Short text"),
+];
+
 /// Sidebar/list glyph per relation format.
 pub fn format_glyph(format: &str) -> &'static str {
     match format {
