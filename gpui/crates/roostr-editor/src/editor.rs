@@ -783,6 +783,9 @@ impl Editor {
     fn op_write(&self, op: Op, s: &mut State) -> Task<Result<JsonMap>> {
         match op {
             Op::Content { id, content } => self.w_block_update(&id, content, s),
+            Op::Attrs { id, align, background } => {
+                self.w_set_attrs(&id, Some(align.unwrap_or(0)), Some(background.unwrap_or_default()), s)
+            }
             Op::Insert { block, at } => {
                 if at.target.is_empty() {
                     self.w_block_add(block, "", pos::NONE, s)
@@ -816,7 +819,10 @@ impl Editor {
         for op in &tx {
             let id = match op {
                 Op::Insert { block, .. } => block.id.clone(),
-                Op::Content { id, .. } | Op::Remove { id } | Op::Move { id, .. } => id.clone(),
+                Op::Content { id, .. }
+                | Op::Attrs { id, .. }
+                | Op::Remove { id }
+                | Op::Move { id, .. } => id.clone(),
             };
             if let Op::Content { id, content } = op
                 && let Some(t) = &content.text

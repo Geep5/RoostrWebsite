@@ -31,6 +31,7 @@ use crate::blocks::{Toggles, views};
 use crate::live::{act, later, read};
 use crate::shell::icon;
 use crate::more::more;
+use crate::handle::{Side, bar, handle};
 use crate::slash::put_file;
 use crate::table;
 
@@ -118,6 +119,15 @@ fn editor(id: &str) -> impl IntoElement {
     let trouble = signal(String::new());
     let menu = crate::slash::slash(id.to_owned(), session.clone(), trouble);
     let (of, pasted) = (id.to_owned(), session.clone());
+    let side = Side::new();
+    let above = view()
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .right(px(0.0))
+        .child(title(id.to_owned()))
+        .child(handle(session.clone(), side));
+    let (over, words) = (session.clone(), bar(session.clone()));
     let written = rich_editor()
         .editor(Some(session))
         .accessibility_label(Some("Page".into()))
@@ -134,9 +144,15 @@ fn editor(id: &str) -> impl IntoElement {
         .auto_capitalize(AutoCapitalize::Sentences)
         .classes(look())
         // Over the room the text leaves at its top, so it scrolls with the page.
-        .content_layer(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).child(title(id.to_owned())))
+        .content_layer(above)
         .flex_1();
-    view().flex_1().min_h(px(0.0)).child(written).child(menu)
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .on_mouse_move(move |e: &MouseEvent| side.follow(&over, e))
+        .child(written)
+        .child(menu)
+        .child(words)
 }
 
 fn look() -> RichEditorClasses {
@@ -344,6 +360,9 @@ fn later_writes(id: String, ops: Vec<Op>) {
 fn write(id: &str, op: Op, s: &mut State) -> Task<anyhow::Result<JsonMap>> {
     match op {
         Op::Content { id: block, content } => api::note::block_update(id, &block, &content, s),
+        Op::Attrs { id: block, align, background } => {
+            api::note::block_set_attrs(id, &block, Some(align.unwrap_or(0)), Some(&background.unwrap_or_default()), s)
+        }
         Op::Insert { block, at } if at.target.is_empty() => api::note::block_add(id, &block, "", pos::NONE, s),
         Op::Insert { block, at } => api::note::block_add(id, &block, &at.target, at.position, s),
         Op::Remove { id: block } => api::note::block_remove(id, &block, s),

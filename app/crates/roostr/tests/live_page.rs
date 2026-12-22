@@ -5,7 +5,8 @@ mod store;
 
 use std::time::Duration;
 
-use nsh_testing::Headless;
+use nsh_core::geometry::{Point, px};
+use nsh_testing::{DragOptions, Headless};
 use serde_json::{Value, json};
 
 use crate::store::Store;
@@ -86,4 +87,10 @@ fn edit(store: &Store, id: &str) {
 
     app.press_keys(&["mod+z"]).unwrap();
     saved(&mut app, &["0 One, from the phone", "6 Two", "8 Task done 🐓", "  8 Sub"]);
+
+    // The handle at a line's side carries it.
+    app.hover("Two").unwrap();
+    app.wait(Duration::from_millis(300)).unwrap();
+    app.drag("label:Block", Point::new(px(20.0), px(90.0)), DragOptions::default()).unwrap();
+    saved(&mut app, &["0 One, from the phone", "8 Task done 🐓", "  8 Sub", "6 Two"]);
 }

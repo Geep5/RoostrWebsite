@@ -8,6 +8,7 @@ mod chat;
 mod composer;
 mod controls;
 mod files;
+mod handle;
 pub mod live;
 mod more;
 mod page;

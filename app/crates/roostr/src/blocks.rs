@@ -74,6 +74,25 @@ impl PluginSpec for Nested {
                 return false;
             }
             let body = node.child(0);
+            let look = look_of(node, body);
+            if !look.is_empty() {
+                let look = BTreeMap::from([("class".to_owned(), json!(look))]);
+                nested.push(Decoration::node(pos + 1, pos + 1 + body.node_size(), look));
+            }
+            body.descendants(&mut |run, at, _, _| {
+                let inks = ["color", "background"].map(|name| run.marks().iter().find(|m| m.ty().name() == name));
+                let class: Vec<String> = ["text", "bg"]
+                    .iter()
+                    .zip(inks)
+                    .filter_map(|(what, mark)| color_class(what, mark?.attrs().get("param")?.as_str()?))
+                    .collect();
+                if !class.is_empty() {
+                    let from = pos + 2 + at;
+                    let class = BTreeMap::from([("class".to_owned(), json!(class.join(" ")))]);
+                    nested.push(Decoration::inline(from, from + run.node_size(), class));
+                }
+                true
+            });
             let shut = number(body, "style") == style::TOGGLE && !self.0.is_open(id_of(node));
             let class = if shut { "hidden" } else { "pl-6" };
             let mut at = pos + 1 + body.node_size();
@@ -87,6 +106,26 @@ impl PluginSpec for Nested {
         });
         (!nested.is_empty()).then(|| DecorationSet::create(state.doc(), nested))
     }
+}
+
+/// The classes of a block's own look: its side, its color, its background.
+fn look_of(block: &Node, body: &Node) -> String {
+    let named = |node: &Node, name: &str| node.attrs().get(name).and_then(|v| v.as_str()).map(str::to_owned);
+    let side = match number(block, "align") {
+        1 => Some("text-center".to_owned()),
+        2 => Some("text-right".to_owned()),
+        _ => None,
+    };
+    let ink = named(body, "color").and_then(|c| color_class("text", &c));
+    let back = named(block, "background").and_then(|c| color_class("bg", &c)).map(|c| format!("{c} rounded-md px-2"));
+    [side, ink, back].into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+/// A stored color as a class of `what`; one that is no color says nothing.
+fn color_class(what: &str, color: &str) -> Option<String> {
+    let fine = |c: char| c.is_ascii_alphanumeric() || "#(),.%".contains(c);
+    let color: String = color.chars().filter(|c| !c.is_whitespace()).collect();
+    (!color.is_empty() && color.chars().all(fine)).then(|| format!("{what}-[{color}]"))
 }
 
 fn id_of(block: &Node) -> &str {

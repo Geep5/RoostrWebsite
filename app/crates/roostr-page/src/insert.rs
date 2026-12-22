@@ -21,7 +21,13 @@ pub fn become_kind(tr: &mut Transaction, typed: Range<usize>, kind: u32) -> bool
         return false;
     }
     let Some(caret) = Caret::of(tr) else { return false };
-    let (block, body) = (caret.block(), caret.body());
+    let nodes = vec![styled(caret.block(), kind)];
+    put(tr, caret.start(), caret.end(), nodes, TEXT + caret.offset)
+}
+
+/// `block` as a line of `kind`, with what is under it.
+fn styled(block: &Node, kind: u32) -> Node {
+    let body = block.child(0);
     let text = match kind {
         // Code is plain text.
         style::CODE => {
@@ -31,8 +37,42 @@ pub fn become_kind(tr: &mut Transaction, typed: Range<usize>, kind: u32) -> bool
         _ => body.content().clone(),
     };
     let made = line(kind, text, ticked(body) && kind == style::CHECKBOX, body.attrs().get("color"));
-    let nodes = vec![with(block, made, children(block))];
-    put(tr, caret.start(), caret.end(), nodes, TEXT + caret.offset)
+    with(block, made, children(block))
+}
+
+/// What the menu at a block's side does to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Change {
+    Line(u32),
+    Align(u32),
+    /// The text's color, "" for its own.
+    Ink(&'static str),
+    Background(&'static str),
+    Duplicate,
+    Delete,
+}
+
+/// Changes the block starting at `pos`.
+pub fn change(tr: &mut Transaction, pos: usize, what: Change) -> bool {
+    let Some(block) = tr.doc().node_at(pos).filter(|n| n.ty().name() == "block") else {
+        return false;
+    };
+    let (body, end) = (block.child(0), pos + block.node_size());
+    match what {
+        Change::Line(kind) => body.is_textblock() && put(tr, pos, end, vec![styled(&block, kind)], TEXT),
+        Change::Align(to) => tr.set_node_attribute(pos, "align", json!((to != 0).then_some(to))).is_ok(),
+        Change::Background(to) => tr.set_node_attribute(pos, "background", json!((!to.is_empty()).then_some(to))).is_ok(),
+        Change::Ink(to) => body.is_textblock() && tr.set_node_attribute(pos + 1, "color", json!((!to.is_empty()).then_some(to))).is_ok(),
+        // Read back, the copy is given its own ids.
+        Change::Duplicate => tr.insert(end, block.into()).is_ok(),
+        Change::Delete => {
+            let only = tr.doc().resolve(pos).is_ok_and(|at| at.depth == 0 && at.parent().child_count() == 1);
+            match only {
+                true => put(tr, pos, end, vec![fresh(line(style::PARAGRAPH, Fragment::empty(), false, None))], TEXT),
+                false => tr.delete(pos, end).is_ok(),
+            }
+        }
+    }
 }
 
 /// A link pasted alone: over a selection it links it, on an empty line it becomes the page's

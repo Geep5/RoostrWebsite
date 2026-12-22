@@ -96,4 +96,17 @@ fn run(store: &Store, id: &str) {
     until(&mut app, store, id, "a link", |b| {
         b.iter().any(|b| b["content"]["text"]["marks"][0]["param"] == "https://roostr.space/guide")
     });
+
+    // Words picked out: the bar over them makes them bold.
+    app.press_keys(&["enter"]).unwrap();
+    app.type_text(PAGE, "Loud").unwrap();
+    app.press_keys(&["shift+left", "shift+left", "shift+left", "shift+left"]).unwrap();
+    app.wait_for("label:Bold").unwrap();
+    app.press("label:Bold").unwrap();
+    until(&mut app, store, id, "bold", |b| {
+        b.iter().any(|b| {
+            let t = &b["content"]["text"];
+            t["text"] == "Loud" && t["marks"][0]["type"].as_u64().unwrap_or(0) == 0 && t["marks"][0]["to"] == 4
+        })
+    });
 }

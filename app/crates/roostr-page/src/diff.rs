@@ -16,6 +16,14 @@ pub fn diff(old: &Page, new: &Page) -> Vec<Op> {
         let was = before.get(block.id.as_str());
         let kids = was.map_or(&[][..], |b| &b.children_ids);
         level(&block.id, kids, &block.children_ids, &before, &after, &mut ops);
+        let looks = |b: &Block| (b.align.unwrap_or(0), b.background_color.clone().unwrap_or_default());
+        if was.is_some_and(|b| looks(b) != looks(block)) {
+            ops.push(Op::Attrs {
+                id: block.id.clone(),
+                align: block.align,
+                background: block.background_color.clone(),
+            });
+        }
         if was.is_some_and(|b| b.content != block.content) {
             ops.push(Op::Content {
                 id: block.id.clone(),

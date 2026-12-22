@@ -29,7 +29,7 @@ const KEY: &str = "slash";
 const ROW: f32 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum What {
+pub(crate) enum What {
     Line(u32),
     Table,
     Divider(&'static str),
@@ -39,9 +39,9 @@ enum What {
 }
 
 /// Sign, name, other words that find it, and what it does.
-type Entry = (&'static str, &'static str, &'static str, What);
+pub(crate) type Entry = (&'static str, &'static str, &'static str, What);
 
-const ENTRIES: [Entry; 17] = [
+pub(crate) const ENTRIES: [Entry; 17] = [
     ("Ag", "Text", "paragraph plain", What::Line(style::PARAGRAPH)),
     ("H1", "Heading 1", "h1 title big", What::Line(style::HEADER1)),
     ("H2", "Heading 2", "h2 medium", What::Line(style::HEADER2)),
@@ -211,7 +211,7 @@ pub(crate) fn slash(id: String, session: EditorSession, trouble: Signal<String>)
         }))
 }
 
-fn change(session: &EditorSession, f: impl FnOnce(&mut Transaction) -> bool) {
+pub(crate) fn change(session: &EditorSession, f: impl FnOnce(&mut Transaction) -> bool) {
     let mut tr = session.state().tr();
     if f(&mut tr) {
         tr.scroll_into_view();

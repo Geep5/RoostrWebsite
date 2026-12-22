@@ -8,7 +8,7 @@ use roostr_core::{api, create, pins};
 
 use crate::live::{act, peek, read};
 
-fn item(label: impl IntoReactive<SharedString>, on_select: impl Fn() + 'static) -> nsh_base::MenuItemElement {
+pub(crate) fn item(label: impl IntoReactive<SharedString>, on_select: impl Fn() + 'static) -> nsh_base::MenuItemElement {
     menu_item()
         .on_select(on_select)
         .px(px(10.0))
@@ -19,7 +19,7 @@ fn item(label: impl IntoReactive<SharedString>, on_select: impl Fn() + 'static) 
         .child(text(label).text_size(px(13.0)).text_color(|| theme().popover_foreground))
 }
 
-fn rule() -> impl IntoElement {
+pub(crate) fn rule() -> impl IntoElement {
     menu_separator().h(px(1.0)).my(px(4.0)).bg(|| theme().border)
 }
 

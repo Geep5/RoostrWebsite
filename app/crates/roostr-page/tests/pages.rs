@@ -262,6 +262,42 @@ fn a_new_table_and_its_edits_save() {
     assert_eq!(now(format!("{}-{}", rows[0], columns[0])), None);
 }
 
+/// The menu at a block's side: each change saves, and one that sets nothing new saves nothing.
+#[test]
+fn a_block_s_menu_saves_what_it_changes() {
+    use nsh_base::rich_editor::state::{EditorState, EditorStateConfig};
+    use roostr_page::insert::{Change, change};
+    let page = || {
+        blocks(json!([
+            { "id": "a", "childrenIds": ["a1"], "content": { "text": { "text": "One", "style": 0 } } },
+            { "id": "a1", "content": { "text": { "text": "Under", "style": 0 } } },
+            { "id": "b", "content": { "text": { "text": "Two", "style": 0 } } },
+        ]))
+    };
+    let after = |what: Change| {
+        let state = EditorState::create(EditorStateConfig::new(schema().clone()).doc(to_doc(&page()))).unwrap();
+        let mut tr = state.tr();
+        assert!(change(&mut tr, 0, what), "{what:?}");
+        let ops = check("menu", &page(), tr.doc());
+        let mut saved = page();
+        apply_all(&mut saved, &ops);
+        (saved, ops)
+    };
+    let (saved, ops) = after(Change::Align(2));
+    assert_eq!((saved[0].align, ops.len()), (Some(2), 1));
+    let (saved, ops) = after(Change::Background("#4e2c21"));
+    assert_eq!((saved[0].background_color.as_deref(), ops.len()), (Some("#4e2c21"), 1));
+    assert!(after(Change::Align(0)).1.is_empty());
+    let text = |b: &Block| b.content.text.clone().unwrap();
+    assert_eq!(text(&after(Change::Ink("#f55522")).0[0]).color.as_deref(), Some("#f55522"));
+    let (saved, _) = after(Change::Line(6));
+    assert_eq!((text(&saved[0]).style, saved[0].children_ids.len()), (6, 1));
+    let (saved, _) = after(Change::Duplicate);
+    assert_eq!(saved.iter().filter(|b| text(b).text == "Under").count(), 2);
+    let (saved, _) = after(Change::Delete);
+    assert_eq!(saved.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["b"]);
+}
+
 /// Edits of every kind at random places: each result saves to exactly what the document says.
 #[test]
 fn random_edits_save_to_what_the_document_shows() {

@@ -36,6 +36,8 @@ impl Place {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     Content { id: String, content: BlockContent },
+    /// A block's alignment and background; `None` is its default.
+    Attrs { id: String, align: Option<u32>, background: Option<String> },
     Insert { block: Block, at: Place },
     Remove { id: String },
     Move { id: String, to: Place },
@@ -159,6 +161,16 @@ pub fn apply_op(blocks: &mut Vec<Block>, op: &Op) -> Vec<Op> {
             vec![Op::Content {
                 id: id.clone(),
                 content: before,
+            }]
+        }
+        Op::Attrs { id, align, background } => {
+            let Some(b) = blocks.iter_mut().find(|x| x.id == *id) else {
+                return vec![];
+            };
+            vec![Op::Attrs {
+                id: id.clone(),
+                align: std::mem::replace(&mut b.align, *align),
+                background: std::mem::replace(&mut b.background_color, background.clone()),
             }]
         }
         Op::Insert { block, at } => {

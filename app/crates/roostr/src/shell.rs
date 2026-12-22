@@ -30,7 +30,7 @@ pub(crate) fn shell() -> impl IntoElement {
 }
 
 /// A phone, or a window as narrow as one (Roostr Ext's side panel).
-fn is_phone() -> bool {
+pub(crate) fn is_phone() -> bool {
     window().width < px(720.0)
 }
 
