@@ -27,7 +27,8 @@ fn a_table_shows_its_rows_ticks_a_box_and_follows_other_devices() {
         app.wait_for("2 objects").unwrap();
         let rows: Vec<String> =
             app.screen().texts().into_iter().filter(|t| t.starts_with("Row ")).map(str::to_owned).collect();
-        assert_eq!(rows, ["Row two (throwaway)", "Row one (throwaway)"]);
+        // The sidebar's come first: these were just edited.
+        assert_eq!(rows[rows.len() - 2..], ["Row two (throwaway)", "Row one (throwaway)"]);
 
         // The first row's box.
         app.press("label:done >> nth=0").unwrap();

@@ -246,7 +246,7 @@ fn aside(id: String) -> impl IntoElement {
 /// The page shown and its chat, made again for another object.
 fn main() -> impl IntoElement {
     let shown = computed(|| read(|s| s.nav.route().object_id().map(str::to_owned)));
-    view().flex_1().min_h(px(0.0)).child(dynamic(move || {
+    view().test_id("page").flex_1().min_h(px(0.0)).child(dynamic(move || {
         let Some(id) = shown.get() else {
             return untracked(nothing_open).into_element();
         };

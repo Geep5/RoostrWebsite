@@ -441,7 +441,7 @@ fn press_row(id: String, inset: f32) -> View {
 fn object_row(entry: Entry, inset: f32) -> View {
     let shown = (entry.icon, entry.name.clone());
     let mark = match entry.done {
-        Some(done) => tick(entry.id.clone(), done).into_element(),
+        Some(done) => tick(entry.id.clone(), &entry.name, done).into_element(),
         None => view().w(px(17.0)).items_center().child(icon(move || shown.clone(), 14.0)).into_element(),
     };
     press_row(entry.id, inset)
@@ -449,7 +449,7 @@ fn object_row(entry: Entry, inset: f32) -> View {
         .child(text(entry.name).text_size(px(13.0)).number_of_lines(1).flex_1())
 }
 
-fn tick(id: String, done: bool) -> impl IntoElement {
+fn tick(id: String, name: &str, done: bool) -> impl IntoElement {
     let ticked = signal(done);
     checkbox()
         .checked(move || ticked.get())
@@ -457,7 +457,7 @@ fn tick(id: String, done: bool) -> impl IntoElement {
             ticked.set(*on);
             act(|s| api::note::set_field(&id, "done", Value::bool(*on), s).detach_and_log_err(&s.rt));
         })
-        .accessibility_label("Done")
+        .accessibility_label(format!("{name} is done"))
         .size(px(15.0))
         .items_center()
         .justify_center()

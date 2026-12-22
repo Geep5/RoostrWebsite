@@ -27,7 +27,7 @@ fn cards_move_between_columns_and_layouts_change() {
         app.wait_for_within("Not done", SOON).unwrap();
         app.wait_for_within("Card one (throwaway)", SOON).unwrap();
         // Onto the other column's card.
-        app.drag("text:Card one (throwaway)", Point::new(px(260.0), px(10.0)), DragOptions::default()).unwrap();
+        app.drag("id:page >> text:Card one (throwaway)", Point::new(px(260.0), px(10.0)), DragOptions::default()).unwrap();
         becomes(&mut app, &store, &one, "done", &json!({ "boolValue": true }));
 
         app.press("text:Layout").unwrap();
