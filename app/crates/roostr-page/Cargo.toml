@@ -9,5 +9,6 @@ publish.workspace = true
 roostr-core.workspace = true
 roostr-doc.workspace = true
 nsh-base = { workspace = true, features = ["rich-editor"] }
+regex = "1"
 serde = "1"
 serde_json.workspace = true

@@ -84,6 +84,18 @@ fn check(name: &str, blocks: &[Block], doc: &Node) -> Vec<Op> {
     let back = baseline(&saved);
     assert_eq!(back.roots, new.roots, "{name}: roots");
     assert_eq!(back.blocks, new.blocks, "{name}: blocks");
+    // Counted in the document itself, so a block the reader would skip shows.
+    let mut nodes = 0;
+    doc.descendants(&mut |node, _, _, _| {
+        nodes += usize::from(node.ty().name() == "block");
+        if node.ty().name() == "sealed" {
+            nodes += node.attrs()["blocks"].as_array().unwrap().len().max(1) - 1;
+        }
+        true
+    });
+    if !new.blocks.is_empty() {
+        assert_eq!(new.blocks.len(), nodes, "{name}: a block of the document was not read");
+    }
     let body: HashSet<&str> = old.blocks.iter().map(|b| b.id.as_str()).collect();
     for block in blocks.iter().filter(|b| !body.contains(b.id.as_str())) {
         let kept = saved.iter().find(|b| b.id == block.id);

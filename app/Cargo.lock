@@ -3748,6 +3748,7 @@ name = "roostr-page"
 version = "0.1.0"
 dependencies = [
  "nsh-base",
+ "regex",
  "roostr-core",
  "roostr-doc",
  "serde",

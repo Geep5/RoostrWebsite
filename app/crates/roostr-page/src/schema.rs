@@ -42,7 +42,8 @@ pub fn schema() -> &'static Schema {
             "nodes": [
                 ["doc", { "content": "block+" }],
                 ["block", {
-                    "content": "(line | code | sealed) block*",
+                    // A sealed block holds its children itself: none can be put beside it.
+                    "content": "((line | code) block*) | sealed",
                     "group": "blocks",
                     "defining": true,
                     "attrs": {
