@@ -2785,6 +2785,7 @@ dependencies = [
  "nsh-core",
  "nsh-engine",
  "regex",
+ "ureq",
  "url",
 ]
 
@@ -3676,6 +3677,7 @@ dependencies = [
  "roostr-page",
  "roostr-rt",
  "serde_json",
+ "ureq",
  "uuid",
 ]
 

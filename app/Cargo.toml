@@ -16,7 +16,7 @@ roostr-rt = { path = "../gpui/crates/roostr-rt" }
 # NSH is pre-1.0: every crate pinned to one exact version.
 nsh-core = "=0.10.1"
 nsh-engine = { version = "=0.10.1", default-features = false }
-nsh-testing = { version = "=0.10.1", default-features = false }
+nsh-testing = { version = "=0.10.1", default-features = false, features = ["live"] }
 nsh-platform-macos = { version = "=0.10.1", default-features = false, features = ["rich-editor", "svg", "highlight"] }
 nsh-base = { version = "=0.10.1", default-features = false }
 serde_json = "1"

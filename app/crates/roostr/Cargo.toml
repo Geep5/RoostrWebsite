@@ -25,3 +25,4 @@ env_logger = "0.11"
 [dev-dependencies]
 nsh-engine.workspace = true
 nsh-testing.workspace = true
+ureq = { version = "3", default-features = false, features = ["json"] }

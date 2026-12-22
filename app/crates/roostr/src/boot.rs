@@ -20,7 +20,12 @@ pub fn state() -> State {
             State::unopened()
         }
     };
-    register(&mut s, std::env::args().skip(1).find(|a| a.starts_with('/')));
+    // A test run: the account's shared tabs stay as they are.
+    if std::env::var_os("ROOSTR_ALONE").is_some() {
+        s.nav.set_alone();
+    }
+    let asked = std::env::args().skip(1).find(|a| a.starts_with('/'));
+    register(&mut s, asked.or_else(|| std::env::var("ROOSTR_OPEN").ok()));
     s
 }
 

@@ -102,6 +102,7 @@ fn editor(id: &str) -> impl IntoElement {
     let session = Body::open(id, &blocks);
     rich_editor()
         .editor(Some(session))
+        .accessibility_label(Some("Page".into()))
         .placeholder(Some("Write something…".into()))
         .auto_correct(true)
         .auto_capitalize(AutoCapitalize::Sentences)
