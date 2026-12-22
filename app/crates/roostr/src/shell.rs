@@ -10,7 +10,7 @@ use roostr_core::{Connection, State};
 use crate::boot::Stage;
 use crate::live::{act, read};
 use crate::palette::{self, Palette};
-use crate::{chat, page, props};
+use crate::{chat, gate, page, props};
 
 pub(crate) fn shell() -> impl IntoElement {
     let ready = computed(|| read(|s| s.store.loaded && !s.nav.space().is_empty()));
@@ -18,14 +18,14 @@ pub(crate) fn shell() -> impl IntoElement {
         .flex_1()
         .bg(|| token("gutter"))
         .text_color(|| theme().foreground)
-        .child(
+        .child(when(|| read(gate::no_account), gate::sign_in).otherwise(move || {
             when(ready, || {
                 // Roostr Ext's side panel has its own header over the chat it frames.
                 when(|| read(roostr_core::launch::chat_alone), chat_alone)
                     .otherwise(|| when(is_phone, crate::phone::phone).otherwise(workspace))
             })
-            .otherwise(opening),
-        )
+            .otherwise(|| when(unpaired, gate::pair).otherwise(|| when(no_space, gate::first_space).otherwise(opening)))
+        }))
         .child(palette::palette())
 }
 
@@ -39,18 +39,44 @@ pub(crate) fn token(name: &str) -> AdaptiveColor {
     theme.color(name).unwrap_or(theme.background)
 }
 
+fn no_space() -> bool {
+    read(|s| s.store.loaded && s.store.channels.is_empty() && matches!(s.store.connection, Connection::Ready))
+}
+
+fn unpaired() -> bool {
+    read(|s| matches!(s.get::<Stage>(), Some(Stage::Pair)))
+}
+
 fn opening() -> impl IntoElement {
-    view().flex_1().items_center().justify_center().child(
-        text(|| {
-            read(|s| match (s.get::<Stage>(), &s.store.connection) {
-                (Some(Stage::Failed(why)), _) => format!("Roostr can't open here: {why}"),
-                (Some(Stage::Pair), _) => "Pair this browser with the Roostr on this computer.".to_owned(),
-                (_, Connection::Failed(why)) => format!("Roostr can't open your spaces: {why}"),
-                _ => "Opening your spaces…".to_owned(),
-            })
+    let failed = computed(|| {
+        read(|s| match (s.get::<Stage>(), &s.store.connection) {
+            (Some(Stage::Failed(why)), _) => Some(format!("Roostr can't open here: {why}")),
+            (_, Connection::Failed(why)) => Some(format!("Roostr can't open your spaces: {why}")),
+            _ => None,
         })
-        .text_color(|| theme().muted_foreground),
-    )
+    });
+    let line = move || {
+        failed.get().unwrap_or_else(|| {
+            let far = read(|s| roostr_core::sync_status::boot_progress(&s.store.status));
+            far.unwrap_or_else(|| "Opening your spaces…".to_owned())
+        })
+    };
+    view()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap(px(12.0))
+        .p(px(24.0))
+        .child(text(line).text_center().text_color(|| theme().muted_foreground))
+        .child(when(move || failed.with(Option::is_some), || {
+            button()
+                .px(px(14.0))
+                .py(px(8.0))
+                .rounded(px(8.0))
+                .bg(|| theme().muted)
+                .on_press(|| act(|s| s.store.reconnect()))
+                .child(text("Try again").text_size(px(13.0)))
+        }))
 }
 
 fn chat_alone() -> impl IntoElement {
@@ -140,8 +166,21 @@ fn rail() -> impl IntoElement {
                     .on_press(move || act(|s| s.nav.use_space(&id(), &mut s.ui)))
                     .child(icon(move || space.with(|c| (c.1.clone(), c.2.clone())), 28.0))
             },
-        ))),
+        )).child(add_space())),
     )
+}
+
+/// The rail's last tile: a new space.
+fn add_space() -> impl IntoElement {
+    let open = signal(false);
+    let sign = view()
+        .size(px(44.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(10.0))
+        .hover(|s| s.bg(|| theme().accent))
+        .child(text("+").text_size(px(20.0)).text_color(|| theme().muted_foreground));
+    props::popped(open, sign, move || view().p(px(8.0)).child(gate::new_space(move || open.set(false))))
 }
 
 /// An object's icon and name as lists show them.
@@ -305,14 +344,36 @@ fn aside(id: String) -> impl IntoElement {
 fn main() -> impl IntoElement {
     let shown = computed(|| read(|s| s.nav.route().object_id().map(str::to_owned)));
     view().flex_1().min_h(px(0.0)).child(dynamic(move || {
-        let id = shown.get()?;
-        Some(untracked(|| {
+        let Some(id) = shown.get() else {
+            return untracked(nothing_open).into_element();
+        };
+        untracked(|| {
             view()
                 .flex_1()
                 .flex_row()
                 .gap(px(6.0))
                 .child(card().flex_1().min_w(px(0.0)).child(page::page(id.clone())))
                 .child(aside(id))
-        }))
+        })
+        .into_element()
     }))
+}
+
+fn nothing_open() -> impl IntoElement {
+    let offer = |name: &'static str, what: Palette| {
+        button()
+            .px(px(14.0))
+            .py(px(8.0))
+            .rounded(px(8.0))
+            .bg(|| theme().muted)
+            .on_press(move || palette::open(what))
+            .child(text(name).text_size(px(13.0)))
+    };
+    card()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap(px(12.0))
+        .child(text("Nothing open").text_color(|| theme().muted_foreground))
+        .child(view().flex_row().gap(px(8.0)).child(offer("Create", Palette::Make)).child(offer("Search", Palette::Find)))
 }

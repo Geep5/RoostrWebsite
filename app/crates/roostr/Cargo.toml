@@ -10,6 +10,7 @@ roostr-core.workspace = true
 roostr-chat.workspace = true
 roostr-doc.workspace = true
 roostr-files.workspace = true
+roostr-nostr.workspace = true
 roostr-props.workspace = true
 roostr-views.workspace = true
 roostr-page.workspace = true
@@ -33,7 +34,6 @@ env_logger = "0.11"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 roostr-engine.workspace = true
-roostr-nostr.workspace = true
 roostr-replica.workspace = true
 js-sys = "0.3"
 wasm-bindgen = "0.2"
