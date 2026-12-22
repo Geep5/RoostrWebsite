@@ -6,6 +6,7 @@ pub mod boot;
 mod chat;
 pub mod live;
 mod page;
+mod phone;
 mod shell;
 
 use nsh_core::{element::desktop::window as app_window, prelude::*};

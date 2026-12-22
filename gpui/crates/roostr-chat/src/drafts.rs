@@ -16,13 +16,13 @@ fn key_of(object_id: &str, thread_id: &str) -> String {
     format!("{object_id}|{thread_id}")
 }
 
-pub(crate) fn load_draft(object_id: &str, thread_id: &str, s: &State) -> String {
+pub fn load_draft(object_id: &str, thread_id: &str, s: &State) -> String {
     s.get::<Drafts>()
         .and_then(|d| d.0.get(&key_of(object_id, thread_id)).cloned())
         .unwrap_or_default()
 }
 
-pub(crate) fn save_draft(object_id: &str, thread_id: &str, text: &str, s: &mut State) {
+pub fn save_draft(object_id: &str, thread_id: &str, text: &str, s: &mut State) {
     let drafts = s.slot::<Drafts>();
     let key = key_of(object_id, thread_id);
     if text.is_empty() {

@@ -4887,6 +4887,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "roostr-chat"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "roostr-core",
+ "roostr-rt",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "roostr-core"
 version = "0.1.0"
 dependencies = [
@@ -4959,6 +4971,7 @@ dependencies = [
  "futures",
  "log",
  "parking_lot",
+ "roostr-chat",
  "roostr-core",
  "roostr-host",
  "roostr-properties",

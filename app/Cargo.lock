@@ -3730,6 +3730,7 @@ dependencies = [
  "nsh-engine",
  "nsh-platform-macos",
  "nsh-testing",
+ "roostr-chat",
  "roostr-core",
  "roostr-doc",
  "roostr-engine",
@@ -3742,6 +3743,18 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "roostr-chat"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "roostr-core",
+ "roostr-rt",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

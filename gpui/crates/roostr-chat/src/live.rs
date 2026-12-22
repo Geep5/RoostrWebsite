@@ -11,28 +11,27 @@ use roostr_core::live::{LiveEvent, LiveKind};
 use roostr_rt::Task;
 use serde::Deserialize;
 
-use crate::chat::ChatMessage;
-use crate::discussion::Discussions;
+use crate::chat::{ChatMessage, object_chat_messages};
 
 /// A run with no event for this long is over (its harness went away, its `done` got lost).
-pub(crate) const RUN_IDLE: Duration = Duration::from_secs(120);
+pub const RUN_IDLE: Duration = Duration::from_secs(120);
 /// The elapsed clock's step while a run is live.
 const TICK: Duration = Duration::from_secs(1);
 
-pub(crate) fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
 /// One piece of an agent's progress: thinking prose or a tool step's one-line summary.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Entry {
+pub enum Entry {
     Thinking(String),
     Step(String),
 }
 
 /// What a reply keeps of the work behind it: how long it took and what went on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct Thought {
+pub struct Thought {
     pub ms: u64,
     pub entries: Vec<Entry>,
 }
@@ -48,7 +47,7 @@ struct RecordItem {
 impl Thought {
     /// A reply's meta `thinking` (a JSON array of `{kind, text, ts}`) and `thought_ms`;
     /// `None` when it has neither.
-    pub(crate) fn from_meta(thinking: &str, thought_ms: &str) -> Option<Thought> {
+    pub fn from_meta(thinking: &str, thought_ms: &str) -> Option<Thought> {
         let (thinking, thought_ms) = (thinking.trim(), thought_ms.trim());
         if thinking.is_empty() && thought_ms.is_empty() {
             return None;
@@ -66,12 +65,12 @@ impl Thought {
         Some(Thought { ms, entries })
     }
 
-    pub(crate) fn steps(&self) -> usize {
+    pub fn steps(&self) -> usize {
         steps(&self.entries)
     }
 
     /// `Thought for 1m 20s · 6 steps`.
-    pub(crate) fn summary(&self) -> String {
+    pub fn summary(&self) -> String {
         let steps = self.steps();
         let time = format!("Thought for {}", duration(self.ms));
         match steps {
@@ -82,7 +81,7 @@ impl Thought {
     }
 }
 
-pub(crate) fn steps(entries: &[Entry]) -> usize {
+pub fn steps(entries: &[Entry]) -> usize {
     entries
         .iter()
         .filter(|e| matches!(e, Entry::Step(_)))
@@ -90,7 +89,7 @@ pub(crate) fn steps(entries: &[Entry]) -> usize {
 }
 
 /// `42s`, `1m 20s`, `1h 5m`.
-pub(crate) fn duration(ms: u64) -> String {
+pub fn duration(ms: u64) -> String {
     let s = (ms / 1000).max(1);
     match s {
         0..60 => format!("{s}s"),
@@ -100,7 +99,7 @@ pub(crate) fn duration(ms: u64) -> String {
 }
 
 /// `0:42`, `12:05`, `1:02:03`.
-pub(crate) fn clock(ms: i64) -> String {
+pub fn clock(ms: i64) -> String {
     let s = ms.max(0) / 1000;
     if s >= 3600 {
         format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
@@ -128,7 +127,7 @@ fn append(entries: &mut Vec<Entry>, reply: &mut String, kind: LiveKind, text: &s
 
 /// One agent run as this device heard it.
 #[derive(Debug)]
-pub(crate) struct Run {
+pub struct Run {
     pub id: String,
     pub agent: String,
     pub object: String,
@@ -215,7 +214,7 @@ impl Run {
     }
 
     /// Shown in the chat of `object_id` on `thread` (the object's one chat shows them all).
-    pub(crate) fn belongs(&self, object_id: &str, thread: &str) -> bool {
+    pub fn belongs(&self, object_id: &str, thread: &str) -> bool {
         (self.object == object_id || self.agent == object_id)
             && (thread == crate::chat::DISCUSSION || self.thread == thread)
     }
@@ -223,7 +222,7 @@ impl Run {
 
 /// Every run heard, live or recently ended (so a late event can't bring one back).
 #[derive(Default)]
-pub(crate) struct LiveRuns {
+pub struct LiveRuns {
     runs: Vec<Run>,
     /// Steps the elapsed clocks and expiry while a run is live.
     tick: Option<Task<()>>,
@@ -231,7 +230,7 @@ pub(crate) struct LiveRuns {
 
 impl LiveRuns {
     /// Takes one event; true when what a run shows changed.
-    pub(crate) fn apply(&mut self, e: &LiveEvent, now: i64) -> bool {
+    pub fn apply(&mut self, e: &LiveEvent, now: i64) -> bool {
         if let Some(run) = self.runs.iter_mut().find(|r| r.id == e.run) {
             return run.push(e, now);
         }
@@ -243,7 +242,7 @@ impl LiveRuns {
     }
 
     /// Ends the runs silent for [`RUN_IDLE`] and forgets ended ones that long quiet.
-    pub(crate) fn expire(&mut self, now: i64) -> bool {
+    pub fn expire(&mut self, now: i64) -> bool {
         let idle = RUN_IDLE.as_millis() as i64;
         let mut changed = false;
         for run in &mut self.runs {
@@ -257,7 +256,7 @@ impl LiveRuns {
     }
 
     /// Ends `object_id`'s runs whose reply `messages` hold.
-    pub(crate) fn end_replied(&mut self, object_id: &str, messages: &[ChatMessage]) -> bool {
+    pub fn end_replied(&mut self, object_id: &str, messages: &[ChatMessage]) -> bool {
         let mut changed = false;
         for run in &mut self.runs {
             if !run.ended && run.object == object_id && run.replied(messages) {
@@ -269,7 +268,7 @@ impl LiveRuns {
     }
 
     /// The live runs the chat of `object_id` on `thread` shows, first heard first.
-    pub(crate) fn shown<'a>(
+    pub fn shown<'a>(
         &'a self,
         object_id: &'a str,
         thread: &'a str,
@@ -286,19 +285,12 @@ impl LiveRuns {
 
 /// `StoreEvent::Live`: the run takes the event; a reply already shown ends it; the clock
 /// runs while any run is live.
-pub(crate) fn on_event(s: &mut State, e: &LiveEvent) {
+pub fn on_event(s: &mut State, e: &LiveEvent) {
     let now = now_ms();
     s.slot::<LiveRuns>().apply(e, now);
-    let shown: Vec<_> = s
-        .get::<Discussions>()
-        .into_iter()
-        .flat_map(|d| d.map.values())
-        .filter(|d| d.object_id == e.object)
-        .map(|d| d.messages.clone())
-        .collect();
-    let runs = s.slot::<LiveRuns>();
-    for messages in shown {
-        runs.end_replied(&e.object, &messages);
+    if let Some(object) = s.store.object(&e.object) {
+        let messages = object_chat_messages(&object);
+        s.slot::<LiveRuns>().end_replied(&e.object, &messages);
     }
     ensure_tick(s);
 }

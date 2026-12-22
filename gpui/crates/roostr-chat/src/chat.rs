@@ -15,10 +15,10 @@ use roostr_core::{AgentEndpoint, AgentMessage, Block, MailboxEntry, MessageDeliv
 use crate::live::Thought;
 
 /// The human thread every object has.
-pub(crate) const DISCUSSION: &str = "__discussion__";
+pub const DISCUSSION: &str = "__discussion__";
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ChatMessage {
+pub struct ChatMessage {
     pub id: String,
     pub author: String,
     pub ts: i64,
@@ -35,7 +35,7 @@ pub(crate) struct ChatMessage {
 
 /// One emoji on a message and who reacted with it, oldest first.
 #[derive(Clone, Debug, PartialEq, Hash)]
-pub(crate) struct Reaction {
+pub struct Reaction {
     pub emoji: String,
     pub authors: Vec<String>,
 }
@@ -63,7 +63,7 @@ fn reaction_line(block: &Block) -> Option<ReactionLine> {
 }
 
 /// The messages under one conversation root: its chat lines but the reactions.
-pub(crate) fn message_count(object: &Object, root_id: &str) -> usize {
+pub fn message_count(object: &Object, root_id: &str) -> usize {
     chat_blocks(object, root_id)
         .into_iter()
         .filter(|b| meta(b, "kind") != "reaction")
@@ -163,7 +163,7 @@ fn meta_files(block: &Block) -> Vec<String> {
 }
 
 /// One address per object; prefer its agent over its human-only inbox.
-pub(crate) fn unique_endpoints<'a>(
+pub fn unique_endpoints<'a>(
     endpoints: impl IntoIterator<Item = &'a AgentEndpoint>,
 ) -> Vec<AgentEndpoint> {
     let mut out: Vec<AgentEndpoint> = Vec::new();
@@ -180,7 +180,7 @@ pub(crate) fn unique_endpoints<'a>(
 }
 
 /// Human replies may address their own object's agent, but never themselves.
-pub(crate) fn reply_recipients(
+pub fn reply_recipients(
     message: &AgentMessage,
     responder: &AgentEndpoint,
 ) -> Vec<AgentEndpoint> {
@@ -226,7 +226,7 @@ fn compare_entries(a: &MailboxEntry, b: &MailboxEntry) -> Ordering {
 }
 
 /// Duplicate delivery must neither duplicate a bubble nor hide a newer receipt.
-pub(crate) fn mailbox_entries(object: &Object, root_id: Option<&str>) -> Vec<MailboxEntry> {
+pub fn mailbox_entries(object: &Object, root_id: Option<&str>) -> Vec<MailboxEntry> {
     let mut order: Vec<String> = Vec::new();
     let mut by_id: HashMap<String, MailboxEntry> = HashMap::new();
     for entry in object.mailbox.iter().flatten() {
@@ -346,7 +346,7 @@ pub(crate) fn mailbox_entries(object: &Object, root_id: Option<&str>) -> Vec<Mai
 }
 
 /// Legacy shared roots are history only until the mailbox migration completes.
-pub(crate) fn is_legacy_exchange(object: &Object, root_id: &str) -> bool {
+pub fn is_legacy_exchange(object: &Object, root_id: &str) -> bool {
     let is_exchange = object
         .conversations
         .iter()
@@ -364,7 +364,7 @@ pub(crate) fn is_legacy_exchange(object: &Object, root_id: &str) -> bool {
 /// Chat blocks under one conversation root, in block (DAG merge) order. The
 /// harness also stores tool_use/tool_result/compaction blocks there - only
 /// chat messages belong in a timeline.
-pub(crate) fn chat_blocks<'a>(object: &'a Object, root_id: &str) -> Vec<&'a Block> {
+pub fn chat_blocks<'a>(object: &'a Object, root_id: &str) -> Vec<&'a Block> {
     let by_id: HashMap<&str, &Block> = object.blocks.iter().map(|b| (b.id.as_str(), b)).collect();
     let Some(root) = by_id.get(root_id) else {
         return Vec::new();
@@ -419,7 +419,7 @@ fn block_message(block: &Block) -> ChatMessage {
 }
 
 /// One conversation's messages, oldest first by timestamp.
-pub(crate) fn chat_messages(object: &Object, root_id: &str) -> Vec<ChatMessage> {
+pub fn chat_messages(object: &Object, root_id: &str) -> Vec<ChatMessage> {
     let entries = mailbox_entries(object, Some(root_id));
     if !entries.is_empty() {
         return entries
@@ -445,7 +445,7 @@ pub(crate) fn chat_messages(object: &Object, root_id: &str) -> Vec<ChatMessage> 
 /// merged into a single time-ordered timeline. Who a message involved rides on
 /// the envelope (recipients), so a reply is "from" the agent and a tag is
 /// visible on the message that carried it.
-pub(crate) fn object_chat_messages(object: &Object) -> Vec<ChatMessage> {
+pub fn object_chat_messages(object: &Object) -> Vec<ChatMessage> {
     let mut out: Vec<ChatMessage> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     // The same author's same text within the same ~10s window: one line

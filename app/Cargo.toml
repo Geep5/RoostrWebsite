@@ -14,6 +14,7 @@ roostr-core = { path = "../gpui/crates/roostr-core" }
 roostr-replica = { path = "../gpui/crates/roostr-replica" }
 roostr-nostr = { path = "../gpui/crates/roostr-nostr" }
 roostr-engine = { path = "../gpui/crates/roostr-engine" }
+roostr-chat = { path = "../gpui/crates/roostr-chat" }
 roostr-doc = { path = "../gpui/crates/roostr-doc" }
 roostr-rt = { path = "../gpui/crates/roostr-rt" }
 # NSH is pre-1.0: every crate pinned to one exact version.

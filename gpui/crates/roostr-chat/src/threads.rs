@@ -12,7 +12,7 @@ use crate::chat::{DISCUSSION, mailbox_entries};
 
 /// One agent that may be @-addressed on an object.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ObjectAgentOption {
+pub struct ObjectAgentOption {
     pub endpoint: AgentEndpoint,
     /// The object's name (where the agent is reached).
     pub name: String,
@@ -32,7 +32,7 @@ impl ObjectAgentOption {
 /// (its `agent` property) only decide who the composer starts tagged
 /// (`seed_tags`). An agent's own page tags the agent (its home endpoint).
 /// `records` are the agent objects to name.
-pub(crate) fn object_agent_options(
+pub fn object_agent_options(
     object_id: &str,
     type_key: &str,
     fields: &Fields,
@@ -97,7 +97,7 @@ pub(crate) fn object_agent_options(
 /// the order written), else the object's default agents (`defaults`, in
 /// property order). `person_messages` are chronological. Empty when none
 /// of them is an option here.
-pub(crate) fn seed_tags(
+pub fn seed_tags(
     options: &[ObjectAgentOption],
     person_messages: &[&str],
     last_speaker: Option<&str>,
@@ -154,7 +154,7 @@ fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 
 /// How many exchange threads `objectThreads` lists: every conversation and
 /// every mailbox thread on the object except the human discussion.
-pub(crate) fn object_thread_count(object: &Object) -> usize {
+pub fn object_thread_count(object: &Object) -> usize {
     let mut ids: BTreeSet<&str> = object
         .conversations
         .iter()
@@ -169,7 +169,7 @@ pub(crate) fn object_thread_count(object: &Object) -> usize {
 }
 
 /// A display name for any id: object summaries, then spaces, then agents.
-pub(crate) fn name_of(store: &Store, id: &str) -> String {
+pub fn name_of(store: &Store, id: &str) -> String {
     if let Some(s) = store.summary(id)
         && !s.name.is_empty()
     {
@@ -184,7 +184,7 @@ pub(crate) fn name_of(store: &Store, id: &str) -> String {
 }
 
 /// `endpointName`: "Object · Agent", or just the object when they agree.
-pub(crate) fn endpoint_name(store: &Store, endpoint: &AgentEndpoint) -> String {
+pub fn endpoint_name(store: &Store, endpoint: &AgentEndpoint) -> String {
     let mut object_name = name_of(store, &endpoint.object_id);
     if object_name.is_empty() {
         object_name = endpoint.object_id.chars().take(8).collect();
@@ -203,7 +203,7 @@ pub(crate) fn endpoint_name(store: &Store, endpoint: &AgentEndpoint) -> String {
 
 /// `loadObjectAgents`: the agents of the object's space, as @-options. Only the
 /// fields the options read: an agent's prompt and credentials run to ~20 KB.
-pub(crate) fn load_object_agents(
+pub fn load_object_agents(
     object: &Object,
     s: &State,
 ) -> Task<anyhow::Result<Vec<ObjectAgentOption>>> {

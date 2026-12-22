@@ -16,10 +16,20 @@ pub(crate) fn shell() -> impl IntoElement {
         .flex_1()
         .bg(|| token("gutter"))
         .text_color(|| theme().foreground)
-        .child(when(ready, workspace).otherwise(opening))
+        .child(
+            when(ready, || {
+                when(is_phone, crate::phone::phone).otherwise(workspace)
+            })
+            .otherwise(opening),
+        )
 }
 
-fn token(name: &str) -> AdaptiveColor {
+/// A phone, or a window as narrow as one (Roostr Ext's side panel).
+fn is_phone() -> bool {
+    window().width < px(720.0)
+}
+
+pub(crate) fn token(name: &str) -> AdaptiveColor {
     let theme = theme();
     theme.color(name).unwrap_or(theme.background)
 }
@@ -108,7 +118,7 @@ fn rail() -> impl IntoElement {
 }
 
 /// An object's icon and name as lists show them.
-fn listed(id: &str, s: &State) -> (String, String) {
+pub(crate) fn listed(id: &str, s: &State) -> (String, String) {
     match s.store.summary(id) {
         Some(o) => {
             let name = if o.name.is_empty() { "Untitled" } else { &o.name };

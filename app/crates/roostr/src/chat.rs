@@ -3,40 +3,39 @@
 use nsh_base::text_view::text_view;
 use nsh_base::{button, input, theme};
 use nsh_core::prelude::*;
+use roostr_chat::chat::{ChatMessage, object_chat_messages};
 use roostr_core::types::Object;
 use roostr_core::{State, api};
 
 use crate::live::{act, read};
 
-#[derive(Clone, PartialEq)]
-struct Line {
-    id: String,
-    who: String,
-    ts: i64,
-    text: String,
+/// Who wrote it: an agent or a person by name, a signed-in member as "You" when it is us.
+fn who(author: &str, object: &Object, s: &State) -> String {
+    let named = |name: &str, none: &str| if name.is_empty() { none } else { name }.to_owned();
+    if author == s.store.author_id() {
+        return "You".to_owned();
+    }
+    if author == "scheduler" {
+        return "Scheduler".to_owned();
+    }
+    if let Some(agent) = s.store.agent(author) {
+        return named(&agent.name, "Agent");
+    }
+    if author == object.id {
+        return named(object.name(), "Agent");
+    }
+    match s.store.summary(author) {
+        Some(person) => named(&person.name, "Untitled"),
+        None => author.chars().take(6).collect(),
+    }
 }
 
-/// The chat's messages, oldest first by their own time.
-fn lines(object: &Object, s: &State) -> Vec<Line> {
-    let mut out: Vec<Line> = object
-        .blocks
-        .iter()
-        .filter_map(|b| {
-            let custom = b.content.custom.as_ref().filter(|c| c.content_type == "chat")?;
-            let meta = |key: &str| custom.meta.as_ref().and_then(|m| m.get(key)).cloned().unwrap_or_default();
-            if meta("kind") == "reaction" || meta("text").is_empty() {
-                return None;
-            }
-            let author = meta("author");
-            let who = match s.store.agent(&author) {
-                Some(agent) => agent.name.clone(),
-                None => "You".to_owned(),
-            };
-            Some(Line { id: b.id.clone(), who, ts: meta("ts").parse().unwrap_or(0), text: meta("text") })
-        })
-        .collect();
-    out.sort_by_key(|l| l.ts);
-    out
+/// The chat's messages with their authors' names, oldest first.
+fn lines(object: &Object, s: &State) -> Vec<(String, ChatMessage)> {
+    object_chat_messages(object)
+        .into_iter()
+        .map(|m| (who(&m.author, object, s), m))
+        .collect()
 }
 
 pub(crate) fn chat(id: String) -> impl IntoElement {
@@ -62,14 +61,15 @@ pub(crate) fn chat(id: String) -> impl IntoElement {
                     .py(px(6.0))
                     .gap(px(2.0))
                     .child(
-                        text(move || line.get().map(|l| l.who).unwrap_or_default())
+                        text(move || line.get().map(|l| l.0).unwrap_or_default())
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(|| theme().muted_foreground),
                     )
-                    .child(text_view().markdown(move || SharedString::from(line.get().map(|l| l.text).unwrap_or_default())))
+                    .child(text_view().markdown(move || SharedString::from(line.get().map(|l| l.1.text).unwrap_or_default())))
             })
-            .keys(move || shown.with(|l| l.iter().map(|l| l.id.clone()).collect::<Vec<_>>()))
+            .keys(move || shown.with(|l| l.iter().map(|l| l.1.id.clone()).collect::<Vec<_>>()))
+            .alignment(ListAlignment::Bottom)
             .estimated_item_size(px(64.0))
             .flex_1(),
         )

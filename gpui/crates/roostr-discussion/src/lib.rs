@@ -6,18 +6,16 @@
 //! the view that first needs it (see `local://roostr-discussion-api.md`).
 
 mod attachments;
-mod chat;
 mod chat_page;
 mod discussion;
 mod discussion_view;
-mod drafts;
 mod drawer;
-mod live;
 mod md;
 mod reactions;
 #[cfg(test)]
 mod tests;
-mod threads;
+
+use roostr_chat::{chat, drafts, live, threads};
 
 use std::collections::HashSet;
 

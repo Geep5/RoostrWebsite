@@ -1,0 +1,14 @@
+[package]
+name = "roostr-chat"
+description = "An object's chat as data: its messages, reactions, who is addressed, drafts, and agents' live progress"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+roostr-core.workspace = true
+roostr-rt.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
