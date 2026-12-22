@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use roostr_core::{QueryRow, RelationDef, State, Value, api};
+use roostr_core::{QueryRow, RelationDef, State, api};
 use roostr_ui::ty::Weights as _;
 use roostr_ui::{Theme, color::rgb, motion, shadow, ty};
 use rune::{Color, Cursor, Cx, Drag, El, Phase, PointerPress, Transition, Tx, col, el, row, text};
@@ -13,6 +13,7 @@ use serde_json::json;
 
 use crate::common::{self, engine_body};
 use crate::gallery::hover_border;
+use roostr_views::board::*;
 use roostr_views::input::ViewInput;
 use crate::{Active, DataView, config, context_menu, dv, dv_mut};
 
@@ -26,13 +27,6 @@ const HEAD_H: f32 = 30.;
 /// Pointer travel (points) that turns a press on a card into a drag.
 const DRAG_THRESHOLD: f32 = 2.;
 
-#[derive(Clone)]
-struct Column {
-    /// Option text, "true"/"false" for checkbox, "" for none.
-    id: String,
-    name: String,
-    color: String,
-}
 
 /// The card a press is on: what a drag of it carries.
 #[derive(Clone)]
@@ -148,85 +142,8 @@ fn rel_of(s: &State, id: &str) -> Option<RelationDef> {
     relations.into_iter().find(|r| r.key == key)
 }
 
-fn columns(rel: &RelationDef) -> Vec<Column> {
-    if rel.format == "checkbox" {
-        return vec![
-            Column {
-                id: "false".into(),
-                name: "Not done".into(),
-                color: String::new(),
-            },
-            Column {
-                id: "true".into(),
-                name: "Done".into(),
-                color: String::new(),
-            },
-        ];
-    }
-    let mut out: Vec<Column> = rel
-        .options
-        .iter()
-        .map(|o| Column {
-            id: o.text.clone(),
-            name: o.text.clone(),
-            color: o.color.clone(),
-        })
-        .collect();
-    out.push(Column {
-        id: String::new(),
-        name: format!(
-            "No {}",
-            if rel.name.is_empty() {
-                &rel.key
-            } else {
-                &rel.name
-            }
-        ),
-        color: String::new(),
-    });
-    out
-}
 
-fn values_of(rel: &RelationDef, r: &QueryRow) -> Vec<String> {
-    let Some(v) = r.fields.get(&rel.key) else {
-        return Vec::new();
-    };
-    if rel.format == "checkbox" {
-        return vec![if v.bool_value == Some(true) {
-            "true".into()
-        } else {
-            "false".into()
-        }];
-    }
-    if let Some(s) = &v.string_value {
-        return if s.is_empty() {
-            vec![]
-        } else {
-            vec![s.clone()]
-        };
-    }
-    v.items()
-        .iter()
-        .filter_map(|i| i.string_value.clone())
-        .filter(|s| !s.is_empty())
-        .collect()
-}
 
-fn cards_for<'a>(rows: &'a [QueryRow], rel: &RelationDef, col: &Column) -> Vec<&'a QueryRow> {
-    rows.iter()
-        .filter(|r| {
-            let vals = values_of(rel, r);
-            if rel.format == "checkbox" {
-                return vals.first() == Some(&col.id) || (col.id == "false" && vals.is_empty());
-            }
-            if col.id.is_empty() {
-                vals.is_empty()
-            } else {
-                vals.contains(&col.id)
-            }
-        })
-        .collect()
-}
 
 /// The board column under a window point, from the rects last laid out.
 fn column_at(s: &State, id: &str, x: f32, y: f32) -> Option<Column> {
@@ -293,33 +210,11 @@ fn drop_on(s: &mut State, view: &str, drag: &CardRef, col: &Column) {
     let Some(row) = k.rows.iter().find(|r| r.id == drag.id) else {
         return;
     };
-    let current = values_of(&rel, row);
+    let Some(value) = moved(&rel, row, &drag.from, &col.id) else { return };
     k.slide_next = true;
-    let id = drag.id.as_str();
-    let task = if rel.format == "checkbox" {
-        api::note::set_field(id, &rel.key, Value::bool(col.id == "true"), s)
-    } else if rel.format == "status" {
-        if col.id.is_empty() {
-            api::note::delete_field(id, &rel.key, s)
-        } else {
-            api::note::set_field(id, &rel.key, Value::values(vec![Value::string(&col.id)]), s)
-        }
-    } else {
-        // Multi-select: leave other memberships intact (Anytype board semantics).
-        let mut vals: Vec<String> = current.into_iter().filter(|v| *v != drag.from).collect();
-        if !col.id.is_empty() && !vals.contains(&col.id) {
-            vals.push(col.id.clone());
-        }
-        if vals.is_empty() {
-            api::note::delete_field(id, &rel.key, s)
-        } else {
-            api::note::set_field(
-                id,
-                &rel.key,
-                Value::values(vals.into_iter().map(Value::string).collect()),
-                s,
-            )
-        }
+    let task = match value {
+        Some(value) => api::note::set_field(&drag.id, &rel.key, value, s),
+        None => api::note::delete_field(&drag.id, &rel.key, s),
     };
     let view = view.to_string();
     s.rt.spawn(async move |cx| {

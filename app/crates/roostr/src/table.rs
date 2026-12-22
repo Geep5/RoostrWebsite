@@ -17,7 +17,7 @@ use roostr_core::objects::{is_image_icon, type_icon};
 use roostr_core::relations::object_space_id;
 use roostr_core::types::{RelationDef, Value};
 use roostr_core::{State, StoreEvent, api, options};
-use roostr_views::config::{self, Col, MIN_WIDTH, NAME_MIN_WIDTH};
+use roostr_views::config::{self, Col, FilterRule, MIN_WIDTH, NAME_MIN_WIDTH, SortRule};
 use roostr_views::input::ViewInput;
 use roostr_views::load::{Ask, Loaded};
 use roostr_views::query::{
@@ -25,11 +25,14 @@ use roostr_views::query::{
 };
 use roostr_views::rows::{cell_value, col_name, format_of, is_editable};
 
+use crate::cards::{board, gallery, month};
+use crate::controls::controls;
 use crate::live::{act, peek, read};
 use crate::shell::{listed, token};
 
 /// Rows asked for at a time.
 const PAGE: usize = 100;
+const EVERY: usize = 5000;
 /// Commits come in bursts; the rows are asked for once per burst.
 const SETTLE: Duration = Duration::from_millis(400);
 
@@ -58,10 +61,18 @@ pub(crate) fn register(s: &mut State) {
 
 /// What the view's object says: its query and its columns.
 #[derive(Clone, PartialEq)]
-struct Spec {
+pub(crate) struct Spec {
     input: ViewInput,
-    cols: Vec<Col>,
-    name_width: Option<f32>,
+    pub cols: Vec<Col>,
+    pub name_width: Option<f32>,
+    pub layout: String,
+    /// What a board groups by, and what a calendar shows by.
+    pub group: String,
+    pub date: String,
+    /// The properties a card shows: those chosen, none when none were.
+    pub visible: Vec<String>,
+    pub filters: Vec<FilterRule>,
+    pub sorts: Vec<SortRule>,
 }
 
 fn spec(id: &str, kind: DataViewKind, search: &str, s: &State) -> Option<Spec> {
@@ -80,18 +91,24 @@ fn spec(id: &str, kind: DataViewKind, search: &str, s: &State) -> Option<Spec> {
         },
         cols: config::stored_columns(&object.fields),
         name_width: config::stored_name_width(&object.fields),
+        layout: config::view_type(&object.fields).to_owned(),
+        group: config::group_key(&object.fields).to_owned(),
+        date: config::date_key(&object.fields).to_owned(),
+        visible: config::visible_keys(&object.fields),
+        filters: config::parse_filters(&object.fields),
+        sorts: config::parse_sorts(&object.fields),
     })
 }
 
 /// The rows on screen and what they were drawn with.
 #[derive(Clone, Default)]
-struct Shown(Rc<Held>);
+pub(crate) struct Shown(pub Rc<Held>);
 
 #[derive(Default, PartialEq)]
-struct Held {
-    loaded: Loaded,
-    asked: bool,
-    relations: Vec<RelationDef>,
+pub(crate) struct Held {
+    pub loaded: Loaded,
+    pub asked: bool,
+    pub relations: Vec<RelationDef>,
 }
 
 impl PartialEq for Shown {
@@ -110,8 +127,13 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
         let chosen = chosen.as_ref().map(|(key, desc)| (key.as_str(), *desc));
         spec.with(|s| {
             let s = s.as_ref()?;
-            let columns: Vec<String> = s.cols.iter().map(|c| c.key.clone()).collect();
-            Ask::new(&s.input, &columns, chosen)
+            let mut columns: Vec<String> = s.cols.iter().map(|c| c.key.clone()).collect();
+            let table = s.layout == "table";
+            if !table {
+                columns = s.visible.clone();
+                columns.extend([s.group.clone(), s.date.clone()].into_iter().filter(|k| !k.is_empty()));
+            }
+            Some((Ask::new(&s.input, &columns, chosen.filter(|_| table))?, table))
         })
     });
     let shown = signal(Shown::default());
@@ -121,16 +143,31 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
     // What asks runs again and again; an answer on its way outlives that, not the table.
     let table = Owner::current();
     let of = id.clone();
+    let relations = computed(move || read(|s| s.store.object(&of).map(|o| scoped_relations(s, &o)).unwrap_or_default()));
+    // The space's properties can come, or change, after the rows.
+    effect(move || {
+        let relations = relations.get();
+        let held = untracked(|| shown.get().0);
+        if held.asked && held.relations != relations {
+            table.run(|| {
+                spawn(async move {
+                    shown.set(Shown(Rc::new(Held { loaded: held.loaded.clone(), asked: true, relations })));
+                })
+            });
+        }
+    });
     // `more`: the page after the rows held; else those rows again.
     let load = Rc::new(move |more: bool, keep: bool| {
         turn.set(turn.get() + 1);
-        let (now, turn, of) = (turn.get(), turn.clone(), of.clone());
-        let Some(ask) = ask.get_untracked() else {
+        let (now, turn) = (turn.get(), turn.clone());
+        let Some((ask, table_shown)) = ask.get_untracked() else {
             shown.set(Shown(Rc::new(Held { asked: true, ..Held::default() })));
             return;
         };
         let held = shown.with_untracked(|r| r.0.loaded.rows.len());
         let (from, limit) = match (more, keep) {
+            // A board, a month and a gallery show every record.
+            _ if !table_shown => (0, EVERY),
             (true, _) => (held, PAGE),
             (false, true) => (0, held.max(PAGE)),
             (false, false) => (0, PAGE),
@@ -154,10 +191,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
                     loaded.rows.iter().map(|r| r.id.clone()).collect();
                 loaded.rows.extend(next.into_iter().filter(|r| !known.contains(&r.id)));
             }
-            let relations = peek(|s| {
-                s.store.object(&of).map(|o| scoped_relations(s, &o)).unwrap_or_default()
-            });
-            let held = Held { loaded, asked: true, relations };
+            let held = Held { loaded, asked: true, relations: relations.get_untracked() };
             // Most commits change nothing here: the cells stay as they are drawn.
             if shown.with_untracked(|r| *r.0 != held) {
                 shown.set(Shown(Rc::new(held)));
@@ -173,6 +207,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
     });
     follow_commits(load.clone());
 
+    let layout = computed(move || spec.with(|s| s.as_ref().map(|s| s.layout.clone()).unwrap_or_default()));
     let total = move || {
         shown.with(|r| match (r.0.asked, r.0.loaded.total) {
             (false, _) => String::new(),
@@ -199,9 +234,19 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
                         .text_color(|| theme().foreground)
                         .flex_1(),
                 )
-                .child(text(total).text_size(px(12.0)).text_color(|| theme().muted_foreground)),
+                .child(text(total).text_size(px(12.0)).text_color(|| theme().muted_foreground))
+                .child(controls(id.clone(), kind, spec)),
         )
-        .child(grid(id, spec, shown, chosen, loading, move || load(true, true)))
+        .child(dynamic(move || {
+            let (id, load) = (id.clone(), load.clone());
+            let layout = layout.get();
+            Some(untracked(|| match layout.as_str() {
+                "kanban" => board(spec, shown).into_element(),
+                "calendar" => month(spec, shown).into_element(),
+                "gallery" => gallery(spec, shown).into_element(),
+                _ => grid(id, spec, shown, chosen, loading, move || load(true, true)).into_element(),
+            }))
+        }))
 }
 
 /// Asks for the rows again once what was written has settled.
@@ -328,11 +373,11 @@ fn texts(held: &Held, spec: Memo<Option<Spec>>) -> DataTableRows {
     out
 }
 
-fn one_line(line: &str) -> String {
+pub(crate) fn one_line(line: &str) -> String {
     line.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn open(id: String) {
+pub(crate) fn open(id: String) {
     act(|s| navigate(Route::Object(id), s));
 }
 
@@ -385,7 +430,7 @@ fn line(label: impl Into<SharedString>) -> Text {
 }
 
 /// An emoji or a small picture before a name.
-fn mark(icon: &str) -> AnyElement {
+pub(crate) fn mark(icon: &str) -> AnyElement {
     if is_image_icon(icon) {
         return image(icon.to_owned()).size(px(15.0)).flex_shrink(0.0).rounded(px(3.0)).into_element();
     }

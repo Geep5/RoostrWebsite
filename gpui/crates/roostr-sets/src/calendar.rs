@@ -11,6 +11,7 @@ use rune::{Color, Cursor, Cx, El, col, el, row, text};
 use serde_json::json;
 
 use crate::common::{self, engine_body};
+use roostr_views::board::ts_of;
 use roostr_views::input::ViewInput;
 use crate::{Active, DataView, config, dv_mut};
 
@@ -99,17 +100,6 @@ pub(crate) fn load(s: &mut State, id: &str) {
     .detach();
 }
 
-fn ts_of(r: &QueryRow, date_key: &str) -> i64 {
-    match date_key {
-        "createdDate" => r.created_at,
-        "modifiedDate" => r.updated_at,
-        _ => r
-            .fields
-            .get(date_key)
-            .and_then(|v| v.int_value.or(v.float_value.map(|f| f as i64)))
-            .unwrap_or(0),
-    }
-}
 
 /// A month-nav button (`.cal-nav button`), the kit outline button; the 12px
 /// label sits in a child (the kit sizes its own label text).

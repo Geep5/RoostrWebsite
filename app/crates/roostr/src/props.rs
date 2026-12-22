@@ -172,11 +172,11 @@ fn row(cell: Cell) -> impl IntoElement {
         }))
 }
 
-fn plain(line: impl IntoReactive<SharedString>) -> Text {
+pub(crate) fn plain(line: impl IntoReactive<SharedString>) -> Text {
     text(line).text_size(px(13.0)).text_color(|| theme().foreground)
 }
 
-fn faint(line: &'static str) -> impl IntoElement {
+pub(crate) fn faint(line: &'static str) -> impl IntoElement {
     text(line).text_size(px(13.0)).text_color(|| theme().muted_foreground.opacity(0.6))
 }
 
@@ -258,21 +258,32 @@ fn written(cell: Cell) -> impl IntoElement {
 
 fn date(cell: Cell, fixed: bool) -> impl IntoElement {
     let value = cell.clone();
-    let at = computed(move || value.value().and_then(|v| v.int_value.or(v.float_value.map(|f| f as i64))).filter(|ms| *ms != 0));
+    let at = computed(move || {
+        let ms = value.value().and_then(|v| v.int_value.or(v.float_value.map(|f| f as i64)));
+        ms.filter(|ms| *ms != 0)
+    });
+    if fixed {
+        return dynamic(move || at.get().map(|ms| plain(date_label(ms)))).into_element();
+    }
+    let clear = cell.clone();
+    let clear: Rc<dyn Fn()> = Rc::new(move || clear.save(Value::int(0)));
+    day_picker(at, move |ms| cell.save(Value::int(ms)), Some(clear)).into_element()
+}
+
+/// A day, chosen from a calendar under it.
+pub(crate) fn day_picker(at: Memo<Option<i64>>, pick: impl Fn(i64) + 'static, clear: Option<Rc<dyn Fn()>>) -> impl IntoElement {
     let open = signal(false);
+    let pick = Rc::new(pick);
     let label = move || match at.get() {
         Some(ms) => plain(date_label(ms)).into_element(),
         None => faint("Empty").into_element(),
     };
-    if fixed {
-        return dynamic(label).into_element();
-    }
     let day = move || {
         let Some(at) = at.get().and_then(chrono::DateTime::from_timestamp_millis) else { return Date::default() };
         Date::Single(Some(at.with_timezone(&chrono::Local).date_naive()))
     };
     popped(open, dynamic(label), move || {
-        let (pick, clear) = (cell.clone(), cell.clone());
+        let (pick, clear) = (pick.clone(), clear.clone());
         view()
             .child(
                 calendar()
@@ -283,7 +294,7 @@ fn date(cell: Cell, fixed: bool) -> impl IntoElement {
                         let noon = day.and_hms_opt(12, 0, 0).and_then(|t| t.and_local_timezone(chrono::Local).earliest());
                         if let Some(noon) = noon {
                             open.set(false);
-                            pick.save(Value::int(noon.timestamp_millis()));
+                            pick(noon.timestamp_millis());
                         }
                     })
                     .previous_accessibility_label("Previous month")
@@ -291,17 +302,16 @@ fn date(cell: Cell, fixed: bool) -> impl IntoElement {
                     .item_class("rounded-md hover:bg-accent selected:bg-primary selected:text-primary-foreground disabled:opacity-40")
                     .render_item(day_cell),
             )
-            .child(
+            .child(clear.map(|clear| {
                 button()
                     .p(px(6.0))
                     .on_press(move || {
                         open.set(false);
-                        clear.save(Value::int(0));
+                        clear();
                     })
-                    .child(text("Clear").text_size(px(12.0)).text_color(|| theme().muted_foreground)),
-            )
+                    .child(text("Clear").text_size(px(12.0)).text_color(|| theme().muted_foreground))
+            }))
     })
-    .into_element()
 }
 
 fn day_cell(item: &CalendarEntry) -> impl IntoElement + use<> {
@@ -320,17 +330,17 @@ fn day_cell(item: &CalendarEntry) -> impl IntoElement + use<> {
 
 /// A row in a value's menu.
 #[derive(Clone, PartialEq)]
-struct Pick {
-    id: String,
-    icon: String,
-    name: String,
+pub(crate) struct Pick {
+    pub id: String,
+    pub icon: String,
+    pub name: String,
     /// An option's colour; none for an object.
-    color: Option<String>,
-    chosen: bool,
+    pub color: Option<String>,
+    pub chosen: bool,
 }
 
 /// `shown`, with a menu under it that a press opens.
-fn popped<C: IntoElement>(open: Signal<bool>, shown: impl IntoElement, menu: impl Fn() -> C + 'static) -> impl IntoElement {
+pub(crate) fn popped<C: IntoElement>(open: Signal<bool>, shown: impl IntoElement, menu: impl Fn() -> C + 'static) -> impl IntoElement {
     popover()
         .open(move || Some(open.get()))
         .on_open_change(move |e: &PopoverEvent| {
@@ -346,13 +356,24 @@ fn popped<C: IntoElement>(open: Signal<bool>, shown: impl IntoElement, menu: imp
 }
 
 /// A search over what can be picked; what is typed can become a new one (`make`).
-fn picks(
+pub(crate) fn picks(
     all: impl Fn(&str) -> Vec<Pick> + 'static,
     pick: impl Fn(Pick) + 'static,
     make: Option<(String, Rc<dyn Fn(String)>)>,
 ) -> impl IntoElement {
     let query = signal(String::new());
-    let found = computed(move || all(query.with(|q| q.trim().to_lowercase()).as_str()));
+    let found = computed(move || {
+        let q = query.with(|q| q.trim().to_lowercase());
+        let mut found = all(&q);
+        if !q.is_empty() {
+            // Return takes the first: the name typed, then those it starts.
+            found.sort_by_key(|p| {
+                let name = p.name.to_lowercase();
+                (name != q, !name.starts_with(&q))
+            });
+        }
+        found
+    });
     let pick = Rc::new(pick);
     let offers = make.map(|(what, make)| {
         let named = computed(move || {
@@ -424,7 +445,7 @@ fn picks(
         )
 }
 
-fn menu_row(press: impl Fn() + 'static) -> nsh_base::ButtonElement {
+pub(crate) fn menu_row(press: impl Fn() + 'static) -> nsh_base::ButtonElement {
     button()
         .flex_row()
         .items_center()
@@ -568,6 +589,8 @@ fn links(cell: Cell, fixed: bool) -> impl IntoElement {
                     .px(px(7.0))
                     .h(px(22.0))
                     .rounded(px(6.0))
+                    .max_w(relative(1.0))
+                    .overflow_hidden()
                     .bg(|| token("accent"))
                     .on_press(move || {
                         let id = id.clone();
@@ -580,7 +603,7 @@ fn links(cell: Cell, fixed: bool) -> impl IntoElement {
                     .into_element()
             })
             .collect();
-        view().flex_row().flex_wrap().gap(px(4.0)).child(pills)
+        view().flex_row().flex_wrap().gap(px(4.0)).max_w(relative(1.0)).child(pills)
     };
     if fixed {
         return dynamic(move || Some(shown())).into_element();

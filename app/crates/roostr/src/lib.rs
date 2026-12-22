@@ -3,8 +3,10 @@
 
 mod blocks;
 pub mod boot;
+mod cards;
 mod chat;
 mod composer;
+mod controls;
 mod files;
 pub mod live;
 mod more;

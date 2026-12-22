@@ -1,6 +1,7 @@
 //! The running store the live tests write to.
 
 use nsh_core::geometry::{px, size};
+use nsh_core::platform::Os;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
@@ -59,9 +60,10 @@ pub fn app(id: &str) -> Headless {
         std::env::set_var("ROOSTR_ALONE", "1");
         std::env::set_var("ROOSTR_UI_STATE", std::env::temp_dir().join(format!("roostr-test-{id}.json")));
     }
-    Headless::start(EngineConfig {
+    let mut config = EngineConfig {
         viewport: size(px(1400.0), px(900.0)),
         ..EngineConfig::new(Root::of::<roostr::App>())
-    })
-    .unwrap()
+    };
+    config.environment.os = Os::MacOs;
+    Headless::start(config).unwrap()
 }
