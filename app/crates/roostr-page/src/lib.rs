@@ -11,6 +11,7 @@
 //! can name it.
 
 mod diff;
+pub mod insert;
 pub mod keys;
 mod read;
 mod schema;

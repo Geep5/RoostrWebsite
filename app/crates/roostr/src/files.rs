@@ -72,9 +72,6 @@ pub(crate) fn dropped(event: &FileDropEvent, chat: &Chat, attached: Signal<Vec<A
 /// Makes `bytes` a File object of the chat's space, shown over the composer meanwhile.
 pub(crate) fn attach(chat: &Chat, attached: Signal<Vec<Attached>>, name: String, mime: String, bytes: Vec<u8>) {
     let error = chat.error;
-    let Some(AddFile(add)) = peek(|s| s.add_file.clone()) else {
-        return error.set(add_failure_text(&anyhow!("this app can't add files"), &name));
-    };
     error.set(String::new());
     let local = uuid::Uuid::new_v4().to_string();
     let picture = mime.starts_with("image/").then(|| data_url(&mime, &bytes));
@@ -82,27 +79,34 @@ pub(crate) fn attach(chat: &Chat, attached: Signal<Vec<Attached>>, name: String,
         a.push(Attached { local: local.clone(), name: name.clone(), picture, file_id: String::new() });
     });
     let object = untracked(|| chat.object());
-    let added = act(|s| {
-        let space = match &object {
-            Some(object) => object_space_id(&s.store, &object.fields),
-            None => current_space_id(s),
-        };
-        add(name.clone(), mime, bytes, space, s)
+    let space = peek(|s| match &object {
+        Some(object) => object_space_id(&s.store, &object.fields),
+        None => current_space_id(s),
     });
     spawn(async move {
-        match added.await {
-            Ok(id) if !id.is_empty() => attached.update(|a| {
+        match upload(name, mime, bytes, space).await {
+            Ok(id) => attached.update(|a| {
                 if let Some(a) = a.iter_mut().find(|a| a.local == local) {
                     a.file_id = id;
                 }
             }),
-            failed => {
-                let why = failed.err().unwrap_or_else(|| anyhow!("no File was made"));
+            Err(why) => {
                 attached.update(|a| a.retain(|a| a.local != local));
-                error.set(add_failure_text(&why, &name));
+                error.set(why);
             }
         }
     });
+}
+
+/// Makes a File object of `bytes` in `space`: its id, or why not.
+pub(crate) async fn upload(name: String, mime: String, bytes: Vec<u8>, space: String) -> Result<String, String> {
+    let Some(AddFile(add)) = peek(|s| s.add_file.clone()) else {
+        return Err(add_failure_text(&anyhow!("this app can't add files"), &name));
+    };
+    match act(|s| add(name.clone(), mime, bytes, space, s)).await {
+        Ok(id) if !id.is_empty() => Ok(id),
+        failed => Err(add_failure_text(&failed.err().unwrap_or_else(|| anyhow!("no File was made")), &name)),
+    }
 }
 
 /// The files going with the next message.

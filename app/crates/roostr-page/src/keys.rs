@@ -8,10 +8,12 @@ use std::sync::Arc;
 use nsh_base::rich_editor::commands::{BoxCommand, base_keymap, command, toggle_mark};
 use nsh_base::rich_editor::extensions::{InputMatch, InputRule, input_rules, keymap, redo, undo};
 use nsh_base::rich_editor::model::{Attrs, Fragment, Node, ResolvedPos, Slice};
-use nsh_base::rich_editor::state::{EditorState, Plugin, TextSelection, Transaction};
+use nsh_base::rich_editor::state::{EditorState, Plugin, PluginSpec, TextSelection, Transaction};
 use roostr_core::types::{Block, BlockContent, CustomContent, style};
+use roostr_doc::embed;
 use serde_json::json;
 
+use crate::insert;
 use crate::schema::schema;
 
 const LISTS: [u32; 4] = [style::BULLET, style::NUMBERED, style::CHECKBOX, style::TOGGLE];
@@ -48,7 +50,27 @@ pub fn plugins(is_open: IsOpen) -> Vec<Plugin> {
             divide(&mut tr).then_some(tr)
         },
     );
-    vec![keymap(keys), input_rules(vec![divider]), keymap(base_keymap())]
+    vec![keymap(keys), input_rules(vec![divider]), Arc::new(PasteLink), keymap(base_keymap())]
+}
+
+/// A link pasted alone is more than its letters.
+struct PasteLink;
+
+impl PluginSpec for PasteLink {
+    fn handle_paste(&self, state: &EditorState, slice: &Slice, dispatch: &mut dyn FnMut(Transaction)) -> bool {
+        let text: Vec<String> = slice.content.children().iter().map(Node::text_content).collect();
+        let text = text.join("\n");
+        if !embed::is_single_url(&text) {
+            return false;
+        }
+        let mut tr = state.tr();
+        let done = insert::paste_link(&mut tr, text.trim());
+        if done {
+            tr.scroll_into_view();
+            dispatch(tr);
+        }
+        done
+    }
 }
 
 fn rule(f: impl Fn(&mut Transaction) -> bool + Send + Sync + 'static) -> BoxCommand {
@@ -66,27 +88,27 @@ fn rule(f: impl Fn(&mut Transaction) -> bool + Send + Sync + 'static) -> BoxComm
 }
 
 /// The caret in a line or a code block: its block, and where that is.
-struct Caret {
-    at: ResolvedPos,
+pub(crate) struct Caret {
+    pub at: ResolvedPos,
     /// The caret's place in the line.
-    offset: usize,
+    pub offset: usize,
     /// The block's depth.
-    depth: usize,
+    pub depth: usize,
 }
 
 impl Caret {
-    fn of(tr: &Transaction) -> Option<Caret> {
+    pub fn of(tr: &Transaction) -> Option<Caret> {
         let selection = tr.selection();
         let at = selection.cursor()?.clone();
         let depth = at.depth.checked_sub(1).filter(|_| at.parent().is_textblock())?;
         Some(Caret { offset: at.pos - at.start(at.depth), depth, at })
     }
 
-    fn block(&self) -> &Node {
+    pub fn block(&self) -> &Node {
         self.at.node(self.depth)
     }
 
-    fn body(&self) -> &Node {
+    pub fn body(&self) -> &Node {
         self.at.parent()
     }
 
@@ -94,11 +116,11 @@ impl Caret {
         style_of(self.body())
     }
 
-    fn start(&self) -> usize {
+    pub fn start(&self) -> usize {
         self.at.before(self.depth)
     }
 
-    fn end(&self) -> usize {
+    pub fn end(&self) -> usize {
         self.at.after(self.depth)
     }
 
@@ -121,15 +143,15 @@ fn style_of(body: &Node) -> u32 {
     }
 }
 
-fn children(block: &Node) -> Vec<Node> {
+pub(crate) fn children(block: &Node) -> Vec<Node> {
     (1..block.child_count()).map(|i| block.child(i).clone()).collect()
 }
 
-fn ticked(body: &Node) -> bool {
+pub(crate) fn ticked(body: &Node) -> bool {
     body.attrs().get("checked").and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
-fn line(kind: u32, text: Fragment, checked: bool, color: Option<&serde_json::Value>) -> Node {
+pub(crate) fn line(kind: u32, text: Fragment, checked: bool, color: Option<&serde_json::Value>) -> Node {
     let checked = if checked && text.size() > 0 { json!(true) } else { json!(null) };
     let color = color.cloned().unwrap_or_default();
     let mut attrs = Attrs::from([("checked".to_owned(), checked), ("color".to_owned(), color)]);
@@ -143,21 +165,21 @@ fn line(kind: u32, text: Fragment, checked: bool, color: Option<&serde_json::Val
 }
 
 /// A new block; it gets its id when the page is saved.
-fn fresh(body: Node) -> Node {
+pub(crate) fn fresh(body: Node) -> Node {
     schema()
         .node("block", None, Fragment::from(vec![body]), Vec::new())
         .expect("a page block")
 }
 
 /// `block` with another body and other children.
-fn with(block: &Node, body: Node, children: Vec<Node>) -> Node {
+pub(crate) fn with(block: &Node, body: Node, children: Vec<Node>) -> Node {
     let mut content = vec![body];
     content.extend(children);
     block.copy(Fragment::from(content))
 }
 
 /// Puts `nodes` in place of `from..to`, the caret `caret` past `from`.
-fn put(tr: &mut Transaction, from: usize, to: usize, nodes: Vec<Node>, caret: usize) -> bool {
+pub(crate) fn put(tr: &mut Transaction, from: usize, to: usize, nodes: Vec<Node>, caret: usize) -> bool {
     if tr.replace(from, to, Slice::new(Fragment::from(nodes), 0, 0)).is_err() {
         return false;
     }
@@ -167,7 +189,7 @@ fn put(tr: &mut Transaction, from: usize, to: usize, nodes: Vec<Node>, caret: us
 }
 
 /// A block's own opening and its line's: where the first letter is.
-const TEXT: usize = 2;
+pub(crate) const TEXT: usize = 2;
 
 fn enter(tr: &mut Transaction, is_open: &IsOpen) -> bool {
     if !tr.selection().empty() {

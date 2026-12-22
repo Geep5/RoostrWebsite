@@ -16,7 +16,7 @@ use nsh_base::rich_editor::extensions::history;
 use nsh_base::rich_editor::model::{Fragment, Slice};
 use nsh_base::rich_editor::state::{EditorState, EditorStateConfig};
 use nsh_base::rich_editor::view::{
-    EditorSession, RichEditorClasses, SessionEventKind, rich_editor,
+    EditorSession, RichEditorClasses, RichEditorPastedFiles, SessionEventKind, rich_editor,
 };
 use nsh_base::{input, theme};
 use nsh_core::prelude::*;
@@ -31,7 +31,11 @@ use crate::blocks::{Toggles, views};
 use crate::live::{act, later, read};
 use crate::shell::icon;
 use crate::more::more;
+use crate::slash::put_file;
 use crate::table;
+
+/// The title's height; a page's text leaves this much room (`look`).
+const TITLE: f32 = 88.0;
 
 /// How long typing pauses before it is saved.
 const SAVE_AFTER: Duration = Duration::from_millis(350);
@@ -63,57 +67,76 @@ fn object(id: &str) -> Option<Arc<Object>> {
 }
 
 fn body(id: &str) -> impl IntoElement {
-    let of = id.to_owned();
+    match object(id).and_then(|o| table::kind(&o.type_key)) {
+        Some(kind) => view()
+            .flex_1()
+            .child(title(id.to_owned()))
+            .child(table::table(id.to_owned(), kind))
+            .into_element(),
+        None => editor(id).into_element(),
+    }
+}
+
+/// The icon and the name, and what can be done with the object.
+fn title(id: String) -> impl IntoElement {
+    let of = id.clone();
     let head = computed(move || {
         object(&of).map(|o| {
             let icon = read(|s| roostr_core::objects::object_icon(&s.store, o.field_str("iconEmoji"), &o.type_key, o.channel()));
             (icon, o.name().to_owned())
         })
     });
-    let named = id.to_owned();
+    let named = id.clone();
     view()
-        .flex_1()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .h(px(TITLE))
+        .px(px(48.0))
+        .pt(px(28.0))
+        .child(icon(move || head.get().unwrap_or_default(), 34.0))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .px(px(48.0))
-                .pt(px(36.0))
-                .pb(px(8.0))
-                .child(icon(move || head.get().unwrap_or_default(), 34.0))
-                .child(
-                    input()
-                        .value(move || head.get().map(|h| h.1).unwrap_or_default())
-                        .placeholder("Untitled")
-                        .text_size(px(30.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(|| theme().foreground)
-                        .flex_1()
-                        .on_submit(move |name: &str| {
-                            let name = Value::string(name.to_owned());
-                            act(|s| api::note::set_field(&named, "name", name, s).detach_and_log_err(&s.rt));
-                        }),
-                )
-                .child(more(id.to_owned())),
+            input()
+                .value(move || head.get().map(|h| h.1).unwrap_or_default())
+                .placeholder("Untitled")
+                .label("Name")
+                .text_size(px(30.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(|| theme().foreground)
+                .flex_1()
+                .on_submit(move |name: &str| {
+                    let name = Value::string(name.to_owned());
+                    act(|s| api::note::set_field(&named, "name", name, s).detach_and_log_err(&s.rt));
+                }),
         )
-        .child(match object(id).and_then(|o| table::kind(&o.type_key)) {
-            Some(kind) => table::table(id.to_owned(), kind).into_element(),
-            None => editor(id).into_element(),
-        })
+        .child(more(id))
 }
 
 fn editor(id: &str) -> impl IntoElement {
     let blocks = object(id).map(|o| o.blocks.clone()).unwrap_or_default();
     let session = Body::open(id, &blocks);
-    rich_editor()
+    let trouble = signal(String::new());
+    let menu = crate::slash::slash(id.to_owned(), session.clone(), trouble);
+    let (of, pasted) = (id.to_owned(), session.clone());
+    let written = rich_editor()
         .editor(Some(session))
         .accessibility_label(Some("Page".into()))
-        .placeholder(Some("Write something…".into()))
+        .placeholder(Some("Write something, or / for more…".into()))
+        .on_paste_files(move |paste: &RichEditorPastedFiles| {
+            let (of, session, files) = (of.clone(), pasted.clone(), paste.files.clone());
+            spawn(async move {
+                for file in files {
+                    put_file(&of, &session, file.name, file.mime, file.data, trouble).await;
+                }
+            });
+        })
         .auto_correct(true)
         .auto_capitalize(AutoCapitalize::Sentences)
         .classes(look())
-        .flex_1()
+        // Over the room the text leaves at its top, so it scrolls with the page.
+        .content_layer(view().absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).child(title(id.to_owned())))
+        .flex_1();
+    view().flex_1().min_h(px(0.0)).child(written).child(menu)
 }
 
 fn look() -> RichEditorClasses {
@@ -121,7 +144,7 @@ fn look() -> RichEditorClasses {
     let pairs = |list: &[(&str, &str)]| {
         Some(list.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect())
     };
-    classes.content = Some("px-12 pb-24 text-[15px] text-foreground".into());
+    classes.content = Some("px-12 pt-[88px] pb-24 text-[15px] text-foreground".into());
     classes.nodes = pairs(&[
         ("block", "py-[2px]"),
         ("line[style=1]", "text-[26px] font-bold pt-3"),
@@ -165,11 +188,13 @@ impl Body {
         let mut plugins = roostr_page::keys::plugins(Arc::new(move |block| open.is_open(block)));
         plugins.push(history(Default::default()));
         plugins.push(toggles.plugin());
+        // Before the page's keys: Return picks from an open menu.
+        plugins.insert(0, crate::slash::plugin());
         let config = EditorStateConfig::new(schema().clone())
             .doc(to_doc(blocks))
             .plugins(plugins);
         let state = EditorState::create(config).expect("a page's document is valid");
-        let session = EditorSession::new(state, views(toggles));
+        let session = EditorSession::new(state, views(id, toggles));
         let body = Rc::new(Body {
             id: id.to_owned(),
             session: session.clone(),
@@ -259,13 +284,20 @@ impl Body {
         ops
     }
 
-    /// Shows the stored version, unless something was typed while it was read.
+    /// Whether the document says something the store was not told.
+    fn unsaved(&self) -> bool {
+        let (saved, known) = &*self.saved.borrow();
+        let now = read_doc(self.session.state().doc(), known, &mut || uuid::Uuid::new_v4().to_string());
+        !diff(saved, &now).is_empty()
+    }
+
+    /// Shows the stored version, unless something here waits to be saved: saving it tells the
+    /// store, which asks for this again.
     async fn adopt(&self) {
-        let before = self.session.state().doc().clone();
         let Ok(object) = act(|s| s.store.fetch_object(&self.id)).await else {
             return;
         };
-        if self.session.state().doc().ptr_eq(&before) && baseline(&object.blocks) != self.saved.borrow().0 {
+        if baseline(&object.blocks) != self.saved.borrow().0 && !self.unsaved() {
             self.show(&object.blocks);
         }
     }

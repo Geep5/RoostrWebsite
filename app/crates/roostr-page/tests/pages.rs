@@ -215,6 +215,53 @@ fn writing_on_an_empty_page_adds_its_first_block() {
     assert!(matches!(&ops[..], [Op::Insert { block, .. }] if block.id == "new-1"), "{ops:?}");
 }
 
+/// What the `/` menu makes saves like anything else: ids given, cells named by row and column.
+#[test]
+fn a_new_table_and_its_edits_save() {
+    use nsh_base::rich_editor::state::{EditorState, EditorStateConfig, TextSelection};
+    use roostr_page::insert;
+    let line = || blocks(json!([{ "id": "a", "content": { "text": { "text": "Before /tab", "style": 0 } } }]));
+    let state = |blocks: &[Block]| {
+        EditorState::create(EditorStateConfig::new(schema().clone()).doc(to_doc(blocks))).unwrap()
+    };
+    let start = state(&line());
+    let mut tr = start.tr();
+    tr.set_selection(TextSelection::create(tr.doc(), 13, None));
+    assert!(insert::place(&mut tr, 9..13, &insert::table(2, 2)));
+    let ops = check("table", &line(), tr.doc());
+    let mut saved = line();
+    apply_all(&mut saved, &ops);
+    assert_eq!(saved.iter().find(|b| b.id == "a").unwrap().content.text.as_ref().unwrap().text, "Before ");
+    let held: Vec<Block> = saved.iter().filter(|b| b.id != "a").cloned().collect();
+    let (rows, columns) = (insert::rows(&held), insert::columns(&held));
+    assert_eq!((rows.len(), columns.len()), (2, 2));
+    assert!(saved.iter().any(|b| b.id == format!("{}-{}", rows[1], columns[0])), "{saved:?}");
+
+    // Then a cell written, a row and a column added, the first row gone.
+    let doc = to_doc(&saved);
+    let mut at = None;
+    doc.descendants(&mut |node, pos, _, _| {
+        if insert::is_table(node) {
+            at = Some((pos, node.attrs().get("blocks").cloned().unwrap()));
+        }
+        true
+    });
+    let (pos, blocks) = at.unwrap();
+    let mut table: Vec<Block> = serde_json::from_value(blocks).unwrap();
+    insert::set_cell(&mut table, &rows[1], &columns[1], "Total 🐓");
+    insert::add_row(&mut table, "row3".into());
+    insert::add_column(&mut table, "col3".into());
+    insert::remove_row(&mut table, &rows[0]);
+    let mut tr = Transform::new(doc);
+    tr.set_node_attribute(pos, "blocks", serde_json::json!(table)).unwrap();
+    let ops = check("table edits", &saved, tr.doc());
+    apply_all(&mut saved, &ops);
+    let now = |id: String| saved.iter().find(|b| b.id == id).map(|b| b.content.text.clone().unwrap().text);
+    assert_eq!(now(format!("{}-{}", rows[1], columns[1])).as_deref(), Some("Total 🐓"));
+    assert_eq!(now("row3-col3".into()).as_deref(), Some(""));
+    assert_eq!(now(format!("{}-{}", rows[0], columns[0])), None);
+}
+
 /// Edits of every kind at random places: each result saves to exactly what the document says.
 #[test]
 fn random_edits_save_to_what_the_document_shows() {

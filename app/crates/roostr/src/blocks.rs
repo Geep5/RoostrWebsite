@@ -2,6 +2,7 @@
 //! sealed (a table, a bookmark, a file).
 
 use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use nsh_base::rich_editor::model::Node;
@@ -9,20 +10,23 @@ use nsh_base::rich_editor::state::{
     Decoration, DecorationSet, EditorState, Plugin, PluginSpec,
 };
 use nsh_base::rich_editor::view::{EditorSession, NodeView, NodeViewCx, NodeViews};
-use nsh_base::{button, checkbox, theme};
+use nsh_base::{button, checkbox, context_menu, input, menu_item, theme};
 use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::object_icon;
-use roostr_core::types::{Block, layout, style};
+use roostr_core::relations::{object_space_id, space_relations};
+use roostr_core::types::{Block, style};
+use roostr_doc::embed;
+use roostr_page::insert;
 use serde_json::json;
 
 use crate::live::{act, peek, read};
 use crate::shell::icon;
 
-pub(crate) fn views(toggles: Toggles) -> NodeViews {
+pub(crate) fn views(page: &str, toggles: Toggles) -> NodeViews {
     NodeViews::new()
         .with("line", Arc::new(Line { toggles }))
-        .with("sealed", Arc::new(Sealed))
+        .with("sealed", Arc::new(Sealed { page: page.into() }))
 }
 
 /// The open toggles of a page, kept on this device under the web app's key.
@@ -202,44 +206,108 @@ impl NodeView for Line {
 }
 
 /// A block kept as it is, drawn from its data.
-struct Sealed;
+struct Sealed {
+    page: Arc<str>,
+}
 
 impl NodeView for Sealed {
-    fn create(&self, _cx: &NodeViewCx, node: &Node) -> AnyElement {
-        let held: Vec<Block> = node
-            .attrs()
-            .get("blocks")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default();
-        let Some(first) = held.first() else {
-            return view().into_element();
-        };
-        if first.content.table.is_some() {
-            return table(&held).into_element();
-        }
-        let Some(custom) = &first.content.custom else {
-            return label("A block this version can't show".to_owned());
-        };
-        let meta = custom.meta.clone().unwrap_or_default();
-        let get = |key: &str| meta.get(key).cloned().unwrap_or_default();
-        match custom.content_type.as_str() {
-            "divider" if get("style") == "dots" => {
-                text("· · ·").self_center().text_color(|| theme().primary).into_element()
+    fn create(&self, cx: &NodeViewCx, _node: &Node) -> AnyElement {
+        let node = cx.node();
+        let is_table = computed(move || node.with(insert::is_table));
+        let (session, pos, page) = (cx.session.clone(), cx.get_pos(), self.page.clone());
+        dynamic(move || {
+            if is_table.get() {
+                let (session, pos) = (session.clone(), pos.clone());
+                return untracked(|| table(session, pos, node)).into_element();
             }
-            "divider" => view().h(px(1.0)).my(px(8.0)).bg(|| theme().border).into_element(),
-            "bookmark" | "embed" => {
-                let (url, title) = (get("url"), get("title"));
-                web_card(url, title).into_element()
-            }
-            "link" => object_link(get("target")).into_element(),
-            "file" => {
-                let id = get("fileId");
-                if id.is_empty() { label(format!("📎 {}", get("name"))) } else { object_link(id).into_element() }
-            }
-            "relation" => label(format!("{} (property)", get("key"))),
-            other => label(other.to_owned()),
-        }
+            sealed(&held(&node.get()), &page)
+        })
+        .into_element()
     }
+
+    fn update(&self, _: &Node, _: &[Decoration]) -> bool {
+        true
+    }
+}
+
+fn held(node: &Node) -> Vec<Block> {
+    node.attrs().get("blocks").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+}
+
+fn sealed(held: &[Block], page: &str) -> AnyElement {
+    let Some(first) = held.first() else {
+        return view().into_element();
+    };
+    let Some(custom) = &first.content.custom else {
+        return label("A block this version can't show".to_owned());
+    };
+    let meta = custom.meta.clone().unwrap_or_default();
+    let get = |key: &str| meta.get(key).cloned().unwrap_or_default();
+    match custom.content_type.as_str() {
+        "divider" if get("style") == "dots" => {
+            text("· · ·").self_center().text_color(|| theme().primary).into_element()
+        }
+        "divider" => view().h(px(1.0)).my(px(8.0)).bg(|| theme().border).into_element(),
+        "embed" if get("processor") == "youtube" => player(get("url")).into_element(),
+        "bookmark" | "embed" => web_card(get("url"), get("title")).into_element(),
+        "link" => object_link(get("target")).into_element(),
+        "file" => {
+            let id = get("fileId");
+            match id.is_empty() {
+                true => label(format!("📎 {}", get("name"))),
+                false if get("mime").starts_with("image/") => {
+                    view().flex_row().my(px(4.0)).child(crate::files::shown(&id)).into_element()
+                }
+                false => object_link(id).into_element(),
+            }
+        }
+        "relation" => property(page, get("key")).into_element(),
+        other => label(other.to_owned()),
+    }
+}
+
+/// A video's still; a press plays it where it lives.
+fn player(url: String) -> impl IntoElement {
+    let id = embed::youtube_path(&url);
+    let id = id.split('?').next().unwrap_or_default();
+    let still = format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg");
+    button()
+        .self_start()
+        .my(px(4.0))
+        .accessibility_label("Play")
+        .on_press(move || {
+            let _ = open_url(url.clone());
+        })
+        .child(image(still).object_fit(ResizeMode::Cover).w(px(400.0)).h(px(225.0)).rounded(px(10.0)))
+        .child(
+            view().absolute().inset(px(0.0)).items_center().justify_center().child(
+                view()
+                    .size(px(54.0))
+                    .rounded(px(27.0))
+                    .items_center()
+                    .justify_center()
+                    .bg(|| AdaptiveColor::from(black().opacity(0.6)))
+                    .child(text("▶").text_size(px(22.0)).text_color(|| AdaptiveColor::from(white()))),
+            ),
+        )
+}
+
+/// One of the object's own properties, changed right in the page.
+fn property(page: &str, key: String) -> impl IntoElement {
+    let id: Rc<str> = page.into();
+    let of = key.clone();
+    let rel = computed(move || {
+        read(|s| {
+            let space = s.store.object(&id).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default();
+            space_relations(&s.store.relations, &space).into_iter().find(|r| r.key == of).cloned()
+        })
+    });
+    let page: Rc<str> = page.into();
+    dynamic(move || {
+        let Some(rel) = rel.get() else { return label(format!("{key} (property)")) };
+        let page = page.clone();
+        untracked(|| crate::props::inline(page, rel)).into_element()
+    })
 }
 
 fn label(line: String) -> AnyElement {
@@ -299,48 +367,107 @@ fn object_link(id: String) -> impl IntoElement {
         .child(text(move || shown.get().1).number_of_lines(1).flex_1())
 }
 
-/// A table's cells: each row's children, by the ids of the columns they are in.
-fn table(held: &[Block]) -> impl IntoElement {
-    let kids = |kind: u32| {
-        held.iter()
-            .find(|b| b.content.layout.as_ref().is_some_and(|l| l.style == kind))
-            .map(|b| b.children_ids.clone())
-            .unwrap_or_default()
+/// A table: its cells typed in, its rows and columns added at its edges and taken by their menus.
+fn table(session: EditorSession, pos: Rc<dyn Fn() -> Option<usize>>, node: ReadSignal<Node>) -> impl IntoElement {
+    let held = computed(move || held(&node.get()));
+    let columns = computed(move || held.with(|h| insert::columns(h)));
+    let rows = computed(move || held.with(|h| insert::rows(h)));
+    let change: Rc<dyn Fn(&dyn Fn(&mut Vec<Block>))> = Rc::new(move |f| {
+        let Some(at) = pos() else { return };
+        let mut next = held.get_untracked();
+        f(&mut next);
+        let mut tr = session.state().tr();
+        if tr.set_node_attribute(at, "blocks", json!(next)).is_ok() {
+            let _ = session.dispatch(tr);
+        }
+    });
+    let over = signal(false);
+    let edge = move |name: &'static str, press: Rc<dyn Fn()>| {
+        button()
+            .items_center()
+            .justify_center()
+            .rounded(px(5.0))
+            .opacity(move || if over.get() { 1.0_f32 } else { 0.0 })
+            .hover(|s| s.bg(|| theme().accent))
+            .accessibility_label(name)
+            .on_press(move || press())
+            .child(text("+").text_size(px(13.0)).text_color(|| theme().muted_foreground))
     };
-    let (columns, rows) = (kids(layout::TABLE_COLUMNS), kids(layout::TABLE_ROWS));
-    let rows: Vec<AnyElement> = rows
-        .iter()
-        .map(|row| {
-            let head = held
-                .iter()
-                .find(|b| b.id == *row)
-                .and_then(|b| b.content.table_row.as_ref()?.is_header)
-                .unwrap_or(false);
-            let cells: Vec<AnyElement> = columns
-                .iter()
-                .map(|column| {
-                    let id = format!("{row}-{column}");
-                    let line = held
-                        .iter()
-                        .find(|b| b.id == id)
-                        .and_then(|b| b.content.text.as_ref())
-                        .map(|t| t.text.clone())
-                        .unwrap_or_default();
-                    let weight = if head { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
-                    view()
-                        .flex_1()
-                        .px(px(10.0))
-                        .py(px(7.0))
-                        .border_r_1()
-                        .border_b_1()
-                        .border_color(|| theme().border)
-                        .child(text(line).text_size(px(14.0)).font_weight(weight))
-                        .into_element()
-                })
-                .collect();
-            let row = view().flex_row().child(cells);
-            if head { row.bg(|| theme().muted) } else { row }.into_element()
-        })
-        .collect();
-    view().my(px(6.0)).border_l_1().border_t_1().border_color(|| theme().border).child(rows)
+    let add = |f: fn(&mut Vec<Block>, String)| {
+        let change = change.clone();
+        Rc::new(move || change(&|held| f(held, uuid::Uuid::new_v4().to_string()))) as Rc<dyn Fn()>
+    };
+    let (more_rows, more_columns) = (add(insert::add_row), add(insert::add_column));
+    let cells = change.clone();
+    view()
+        .my(px(6.0))
+        .on_mouse_enter(move |_: &MouseEvent| over.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| over.set(false))
+        .child(
+            view()
+                .flex_row()
+                .child(view().flex_1().min_w(px(0.0)).border_l_1().border_t_1().border_color(|| theme().border).child(each(
+                    rows,
+                    Clone::clone,
+                    move |row, _| table_row(row.get_untracked(), columns, held, cells.clone()),
+                )))
+                .child(edge("Add column", more_columns).w(px(18.0)).ml(px(2.0))),
+        )
+        .child(edge("Add row", more_rows).h(px(18.0)).mt(px(2.0)).mr(px(20.0)))
+}
+
+type Change = Rc<dyn Fn(&dyn Fn(&mut Vec<Block>))>;
+
+fn table_row(row: String, columns: Memo<Vec<String>>, held: Memo<Vec<Block>>, change: Change) -> impl IntoElement {
+    let of = row.clone();
+    let head = computed(move || {
+        let is = |b: &Block| b.id == of && b.content.table_row.as_ref().is_some_and(|r| r.is_header == Some(true));
+        held.with(|h| h.iter().any(is))
+    });
+    view()
+        .flex_row()
+        .bg(move || if head.get() { theme().muted } else { theme().background })
+        .child(each(columns, Clone::clone, move |column, _| {
+            table_cell(row.clone(), column.get_untracked(), held, change.clone())
+        }))
+}
+
+fn table_cell(row: String, column: String, held: Memo<Vec<Block>>, change: Change) -> impl IntoElement {
+    let (r, c) = (row.clone(), column.clone());
+    let stored = computed(move || held.with(|h| insert::cell_text(h, &r, &c).to_owned()));
+    let height = signal(px(20.0));
+    let (write, r, c) = (change.clone(), row.clone(), column.clone());
+    let item = |name: &'static str, f: Rc<dyn Fn(&mut Vec<Block>)>| {
+        let change = change.clone();
+        menu_item()
+            .on_select(move || change(&|held| f(held)))
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(6.0))
+            .hover(|s| s.bg(|| theme().accent))
+            .child(text(name).text_size(px(13.0)))
+    };
+    let (by_row, by_row2, by_column) = (row.clone(), row, column);
+    context_menu()
+        .popup_class("min-w-40 rounded-lg border border-border bg-popover p-1 shadow-lg")
+        .flex_1()
+        .min_w(px(60.0))
+        .trigger(
+            view().px(px(9.0)).py(px(6.0)).border_r_1().border_b_1().border_color(|| theme().border).child(
+                input()
+                    .multiline(true)
+                    .submit_behavior(SubmitBehavior::BlurAndSubmit)
+                    .value(move || stored.get())
+                    .on_change(move |t: &str| write(&|held| insert::set_cell(held, &r, &c, t)))
+                    .on_content_size_change(move |size: &Size<Points>| height.set(px(size.height.0.max(20.0))))
+                    .label("Cell")
+                    .text_size(px(14.0))
+                    .line_height(px(20.0))
+                    .h(move || height.get())
+                    .text_color(|| theme().foreground),
+            ),
+        )
+        .child(item("Header row", Rc::new(move |h| insert::flip_header(h, &by_row))))
+        .child(item("Delete row", Rc::new(move |h| insert::remove_row(h, &by_row2))))
+        .child(item("Delete column", Rc::new(move |h| insert::remove_column(h, &by_column))))
 }

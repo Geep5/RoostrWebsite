@@ -15,7 +15,7 @@ mod block_menu;
 mod codelint;
 use roostr_doc as doc;
 mod editor;
-mod embed;
+use roostr_doc::embed;
 mod embed_view;
 mod file_block;
 mod file_view;

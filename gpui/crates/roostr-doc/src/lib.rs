@@ -10,6 +10,8 @@
 //! Tree rules mirror the engine: a block's children are its `children_ids`
 //! in order; roots are blocks no one lists, in `blocks` order.
 
+pub mod embed;
+
 use std::collections::{HashMap, HashSet};
 
 use roostr_core::types::{Block, BlockContent, pos, style};

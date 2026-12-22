@@ -172,6 +172,11 @@ fn row(cell: Cell) -> impl IntoElement {
         }))
 }
 
+/// A property as a row of a page.
+pub(crate) fn inline(object: Rc<str>, rel: RelationDef) -> impl IntoElement {
+    view().max_w(px(520.0)).child(row(Cell { object, rel: Rc::new(rel), locked: false }))
+}
+
 pub(crate) fn plain(line: impl IntoReactive<SharedString>) -> Text {
     text(line).text_size(px(13.0)).text_color(|| theme().foreground)
 }

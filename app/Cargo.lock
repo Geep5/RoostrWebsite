@@ -3830,7 +3830,11 @@ dependencies = [
 name = "roostr-doc"
 version = "0.1.0"
 dependencies = [
+ "percent-encoding",
+ "regex",
  "roostr-core",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
