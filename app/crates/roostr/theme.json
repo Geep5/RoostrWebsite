@@ -1,0 +1,50 @@
+{
+  "name": "Roostr",
+  "cssVars": {
+    "theme": {
+      "radius": "0.5rem"
+    },
+    "light": {
+      "background": "#ffffff",
+      "foreground": "#1d1d1f",
+      "card": "#f5f5f7",
+      "popover": "#ffffff",
+      "primary": "#007aff",
+      "secondary": "#f5f5f7",
+      "muted": "#f5f5f7",
+      "accent": "#e8e8ed",
+      "destructive": "#ff3b30",
+      "border": "#d2d2d7",
+      "input": "#d2d2d7",
+      "ring": "#007aff",
+      "gutter": "#ececef",
+      "card-foreground": "#1d1d1f",
+      "popover-foreground": "#1d1d1f",
+      "secondary-foreground": "#1d1d1f",
+      "accent-foreground": "#1d1d1f",
+      "muted-foreground": "#6e6e73",
+      "primary-foreground": "#ffffff"
+    },
+    "dark": {
+      "background": "#1e1e20",
+      "foreground": "#f5f5f7",
+      "card": "#2b2b2e",
+      "popover": "#2b2b2e",
+      "primary": "#0a84ff",
+      "secondary": "#2b2b2e",
+      "muted": "#2b2b2e",
+      "accent": "#3a3a3e",
+      "destructive": "#ff453a",
+      "border": "#45454a",
+      "input": "#45454a",
+      "ring": "#0a84ff",
+      "gutter": "#141416",
+      "card-foreground": "#f5f5f7",
+      "popover-foreground": "#f5f5f7",
+      "secondary-foreground": "#f5f5f7",
+      "accent-foreground": "#f5f5f7",
+      "muted-foreground": "#98989d",
+      "primary-foreground": "#ffffff"
+    }
+  }
+}

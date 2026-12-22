@@ -1,0 +1,20 @@
+{
+  "name": "Roostr",
+  "id": "space.roostr.next",
+  "version": "0.1.0",
+  "build": 1,
+  "nsh": "=0.10.1",
+  "rust": ".",
+  "root": "App",
+  "theme": "theme.json",
+  "window": {
+    "title": "Roostr",
+    "defaultSize": {
+      "width": 1440,
+      "height": 900
+    },
+    "titleBar": {
+      "style": "hidden"
+    }
+  }
+}

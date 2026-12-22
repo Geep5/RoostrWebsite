@@ -1,0 +1,21 @@
+//! Roostr on NSH. `roostr-core`'s state is the app's; [`live`] runs it on NSH's engine thread
+//! and tells the views when it changed.
+
+pub mod boot;
+mod chat;
+pub mod live;
+mod page;
+mod shell;
+
+use nsh_core::{element::desktop::window as app_window, prelude::*};
+
+#[native_module("roostr/native")]
+fn native(registry: &mut Registry) {
+    registry.register::<App>();
+}
+
+#[component]
+pub fn App() -> impl IntoElement {
+    live::start(boot::state());
+    app_window().id("main").content(shell::shell)
+}
