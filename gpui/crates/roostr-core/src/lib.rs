@@ -43,6 +43,7 @@ pub mod protected;
 pub mod recent;
 pub mod relations;
 pub mod repeat;
+pub mod search;
 pub mod serving;
 mod state;
 pub mod store;

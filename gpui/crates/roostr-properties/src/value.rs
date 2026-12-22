@@ -22,6 +22,8 @@ use roostr_ui::{
 };
 use rune::{Cx, El, Key, KeyEvent, Tx, col, el, row, text};
 
+pub(crate) use roostr_props::rows::*;
+
 use crate::calendar::{CalendarEvent, CalendarPickerState, calendar_picker};
 use crate::option_picker::{OptionHooks, OptionPickerState, option_picker, rename};
 use crate::widgets::{
@@ -326,14 +328,6 @@ fn number_of(value: Option<&Value>) -> Option<f64> {
     v.int_value.map(|n| n as f64).or(v.float_value)
 }
 
-/// JS `String(number)` for the values we store.
-pub(crate) fn number_text(n: f64) -> String {
-    if n.fract() == 0. && n.abs() < 1e15 {
-        format!("{}", n as i64)
-    } else {
-        format!("{n}")
-    }
-}
 
 /// `items`: the values' strings (tag/status lists).
 fn items_of(value: Option<&Value>) -> Vec<String> {
@@ -348,49 +342,12 @@ fn items_of(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Object-format values: link lists (relation-stamped); legacy rows may be plain strings.
-pub(crate) fn object_ids(value: Option<&Value>) -> Vec<String> {
-    let Some(v) = value else { return vec![] };
-    if let Some(link) = &v.link_value
-        && !link.target_id.is_empty()
-    {
-        return vec![link.target_id.clone()];
-    }
-    if let Some(s) = &v.string_value
-        && !s.is_empty()
-    {
-        return vec![s.clone()];
-    }
-    v.items()
-        .iter()
-        .map(|i| {
-            i.link_value
-                .as_ref()
-                .map(|l| l.target_id.clone())
-                .or_else(|| i.string_value.clone())
-                .unwrap_or_default()
-        })
-        .filter(|s| !s.is_empty())
-        .collect()
-}
 
 fn list_value(xs: &[String]) -> Value {
     Value::values(xs.iter().map(|s| Value::string(s.clone())).collect())
 }
 
-/// `showDate(ms, {year: numeric, month: short, day: numeric})` → "Oct 18, 2026".
-pub(crate) fn date_label(ms: i64) -> String {
-    roostr_core::dates::show_date_with(ms, roostr_core::dates::DateStyle::MonthDayYear)
-}
 
-/// `Number(raw)` for a typed number ("" is not a value here: onchange of an emptied box is ignored).
-fn parse_js_number(raw: &str) -> Option<f64> {
-    let t = raw.trim();
-    if t.is_empty() {
-        return Some(0.);
-    }
-    t.parse::<f64>().ok().filter(|n| n.is_finite())
-}
 
 fn is_longtext(rel: &RelationDef) -> bool {
     rel.key != "chat_color" && (rel.format == "longtext" || rel.key == "error")
@@ -630,21 +587,6 @@ struct Candidate {
     done: Option<bool>,
 }
 
-/// Type keys the relation is limited to (Anytype relationFormatObjectTypes).
-fn allowed_type_keys(s: &State, rel: &RelationDef) -> Vec<String> {
-    rel.object_types
-        .iter()
-        .flatten()
-        .filter_map(|id| {
-            s.store
-                .types
-                .iter()
-                .find(|t| &t.id == id)
-                .map(|t| t.key.clone())
-        })
-        .filter(|k| !k.is_empty())
-        .collect()
-}
 
 fn candidates(s: &State, p: &Props, ed: &ValueEditor) -> Vec<Candidate> {
     let store = &s.store;
@@ -708,14 +650,6 @@ fn new_kind(s: &State, rel: &RelationDef) -> &'static str {
     }
 }
 
-/// The type a typed name becomes (relations other than agent / prompt):
-/// the first type the relation is limited to, else a page.
-fn create_type(s: &State, rel: &RelationDef) -> String {
-    allowed_type_keys(s, rel)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| "page".into())
-}
 
 /// `(name, type label)` when the picker should offer to create an object
 /// named after the query: a non-empty query that names no candidate, on a

@@ -8,13 +8,14 @@ use roostr_core::nav::{Route, navigate};
 
 use crate::live::{act, read};
 use crate::shell::{icon, listed, token};
-use crate::{chat, page};
+use crate::{chat, page, props};
 
 /// A page over the spaces.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum Screen {
     Home(String),
     Object(String),
+    Properties(String),
     Chat(String),
 }
 
@@ -39,7 +40,7 @@ fn leave(depth: usize) {
     stack().update(|s| s.0.truncate(depth));
     let shown = stack().with_untracked(|s| s.0.last().cloned());
     act(|s| match shown {
-        Some(Screen::Object(id)) => navigate(Route::Object(id), s),
+        Some(Screen::Object(id) | Screen::Properties(id)) => navigate(Route::Object(id), s),
         Some(Screen::Chat(id)) => navigate(Route::Chat(id), s),
         Some(Screen::Home(_)) | None => navigate(Route::Home, s),
     });
@@ -75,6 +76,7 @@ pub(crate) fn phone() -> impl IntoElement {
             let made = match screen.get_untracked() {
                 Screen::Home(space) => home(space),
                 Screen::Object(id) => object(id),
+                Screen::Properties(id) => properties_page(id),
                 Screen::Chat(id) => chat_page(id),
             };
             made.on_dismiss(move || leave(depth.get_untracked()))
@@ -177,20 +179,40 @@ fn name_of(id: &str) -> impl Fn() -> String + Clone + 'static {
 
 fn object(id: String) -> NavPage {
     let name = name_of(&id);
-    let (titled, talk) = (name.clone(), id.clone());
+    let (titled, talk, about) = (name.clone(), id.clone(), id.clone());
     nav_page()
         .title(move || SharedString::from(titled()))
         .header(header(name))
         .header_right(
-            button()
-                .accessibility_label("Chat")
-                .on_press(move || {
-                    let id = talk.clone();
-                    act(|s| navigate(Route::Chat(id), s));
-                })
-                .child(text("💬").text_size(px(18.0))),
+            view()
+                .flex_row()
+                .gap(px(16.0))
+                .child(
+                    button()
+                        .accessibility_label("Properties")
+                        .on_press(move || push(Screen::Properties(about.clone())))
+                        .child(text("⚙︎").text_size(px(18.0)).text_color(|| theme().primary)),
+                )
+                .child(
+                    button()
+                        .accessibility_label("Chat")
+                        .on_press(move || {
+                            let id = talk.clone();
+                            act(|s| navigate(Route::Chat(id), s));
+                        })
+                        .child(text("💬").text_size(px(18.0))),
+                ),
         )
         .child(view().flex_1().bg(|| theme().background).child(page::page(id)))
+}
+
+fn properties_page(id: String) -> NavPage {
+    nav_page().title("Properties").header(header(|| "Properties".to_owned())).child(
+        scroll()
+            .flex_1()
+            .bg(|| theme().background)
+            .child(view().pt(px(10.0)).pb_safe_area().child(props::properties(id))),
+    )
 }
 
 fn chat_page(id: String) -> NavPage {

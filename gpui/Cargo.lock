@@ -5180,12 +5180,22 @@ dependencies = [
  "regex",
  "roostr-core",
  "roostr-host",
+ "roostr-props",
  "roostr-rt",
  "roostr-ui",
  "rune",
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "roostr-props"
+version = "0.1.0"
+dependencies = [
+ "roostr-core",
+ "roostr-rt",
+ "serde_json",
 ]
 
 [[package]]

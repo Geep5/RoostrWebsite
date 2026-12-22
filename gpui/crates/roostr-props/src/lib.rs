@@ -1,0 +1,5 @@
+//! An object's properties as data: which ones show, where, and what their values say. Nothing
+//! here draws.
+
+pub mod role;
+pub mod rows;

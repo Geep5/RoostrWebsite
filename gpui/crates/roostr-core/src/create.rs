@@ -326,6 +326,52 @@ pub fn new_agent(
     })
 }
 
+/// Copies an object: same fields (name + " copy"), the whole block tree in
+/// DFS order (roots appended, children INNER-appended), then open it.
+pub fn duplicate(object_id: &str, s: &mut State) {
+    let fetch = s.store.fetch_object(object_id);
+    s.rt.spawn(async move |cx| {
+        let Ok(src) = fetch.await else { return };
+        let base = if src.name().is_empty() {
+            "Untitled"
+        } else {
+            src.name()
+        };
+        let name = format!("{base} copy");
+        let mut fields: Fields = src.fields.clone();
+        fields.insert("name".into(), Value::string(name.clone()));
+        let type_key = src.type_key.clone();
+        let task = cx.update(|s| api::note::create(&name, Some(&type_key), Some(fields), s));
+        let Ok(id) = task.await else { return };
+        let mut parent_of = std::collections::HashMap::new();
+        for b in &src.blocks {
+            for c in &b.children_ids {
+                parent_of.insert(c.clone(), b.id.clone());
+            }
+        }
+        for b in &src.blocks {
+            let parent = parent_of.get(&b.id).cloned();
+            let block = Block {
+                children_ids: Vec::new(),
+                ..b.clone()
+            };
+            let position = if parent.is_some() {
+                crate::types::pos::INNER
+            } else {
+                crate::types::pos::NONE
+            };
+            let task = cx.update(|s| {
+                api::note::block_add(&id, &block, parent.as_deref().unwrap_or(""), position, s)
+            });
+            if task.await.is_err() {
+                return;
+            }
+        }
+        cx.update(|s| navigate(Route::Object(id), s));
+    })
+    .detach();
+}
+
 /// `createTyped`: make an object of `type_key` in `channel_id` and open it.
 /// Resolves to its id, or "" when nothing was created (no machine object for
 /// this computer yet; a cancelled file pick). Errors carry the sentence to

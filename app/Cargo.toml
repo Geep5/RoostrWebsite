@@ -16,6 +16,7 @@ roostr-nostr = { path = "../gpui/crates/roostr-nostr" }
 roostr-engine = { path = "../gpui/crates/roostr-engine" }
 roostr-chat = { path = "../gpui/crates/roostr-chat" }
 roostr-doc = { path = "../gpui/crates/roostr-doc" }
+roostr-props = { path = "../gpui/crates/roostr-props" }
 roostr-files = { path = "../gpui/crates/roostr-files" }
 roostr-views = { path = "../gpui/crates/roostr-views" }
 roostr-rt = { path = "../gpui/crates/roostr-rt" }

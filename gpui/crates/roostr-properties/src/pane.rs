@@ -12,11 +12,11 @@ use std::rc::Rc;
 use roostr_core::objects::{object_icon, relation_emoji};
 use roostr_core::options::status_icon;
 use roostr_core::page_find;
-use roostr_core::relations::{current_space_id, is_reserved_key, object_space_id, space_relations};
+use roostr_core::relations::{current_space_id, object_space_id, space_relations};
 use roostr_core::serving::{
     MachineRow, machine_name, resolve_serving, served_by_machine_id, serving_copy,
 };
-use roostr_core::types::{field_str, guest_agents, is_builtin_tool, is_locked_tool, repeat_of};
+use roostr_core::types::{field_str, is_builtin_tool, is_locked_tool, repeat_of};
 use roostr_core::{
     Fields, Object, QueryRow, RelationDef, Route, State, StoreEvent, Value, api, nav,
 };
@@ -31,156 +31,25 @@ use crate::capability::{
 };
 use crate::credential_ui::{credential_status, open_credential_status};
 use crate::credentials::{
-    CONNECT_TIMEOUT_MS, CONNECT_TIMEOUT_TEXT, COOKIE_META, COOKIE_PREFIX, POLL,
-    credential_status_badge, credential_status_text, is_secret_field, now_ms, read_fields,
+    CONNECT_TIMEOUT_MS, CONNECT_TIMEOUT_TEXT, POLL, credential_status_badge,
+    credential_status_text, now_ms, read_fields,
 };
 use crate::project_folder::{open_project_folder, project_folder};
 use crate::repeat_view::{repeat_is_open, repeat_view};
-use crate::role::{ROLES, Role, SETUP_TYPES, role_of};
+use crate::role::*;
+use roostr_props::rows::*;
 use crate::suggest::{PropertyPick, PropertySuggest, PropertySuggestState, SuggestEvent};
-use crate::value::{PropertyValue, commit_pending, date_label, number_text, object_ids};
+use crate::value::{PropertyValue, commit_pending};
 use crate::widgets::{below, enter, icon_text_el, placeholder, pop_shadow, prefix, tip, ui_glyph};
 
-/// Types that never have an agent of their own (`AGENTLESS_TYPES`).
-const AGENTLESS_TYPES: &[&str] = &[
-    "agent",
-    "channel",
-    "relation",
-    "skill",
-    "tool",
-    "credential",
-    "program",
-    "typescript",
-    "json",
-    "proto",
-    "pinned_fact",
-    "milestone",
-    "machine",
-];
-const AGENT_PRIORITY: &[&str] = &[
-    "served_by",
-    "repo_path",
-    "agent",
-    "model",
-    "prompt",
-    "skills",
-    "tools",
-    "credentials",
-    "capability",
-    "chat_color",
-];
-const CREDENTIAL_PROPS: &[(&str, &str, &str, &str)] = &[
-    ("status", "Status", "status", ""),
-    ("served_by", "Served by", "object", ""),
-    ("account", "Account", "shorttext", "🪪"),
-    ("service", "Service", "shorttext", "🧩"),
-    ("description", "Description", "longtext", ""),
-    ("login_url", "Login page", "url", "🔗"),
-    ("session_host", "Signed-in host", "shorttext", "🌐"),
-    ("session_cookie", "Signed-in cookie", "shorttext", "🍪"),
-];
-const CAPABILITY_PROPS: &[(&str, &str, &str, &str)] = &[
-    ("status", "Status", "status", ""),
-    ("served_by", "Served by", "object", ""),
-    ("key", "Key", "shorttext", "🧩"),
-    ("checked_at", "Checked", "date", ""),
-    ("description", "Description", "longtext", ""),
-];
-/// The serving computer's harness writes these on a capability: they show, never edit.
-const OWN_READONLY: &[&str] = &["served_by", "key", "checked_at"];
-const JEV_KEYS: &[&str] = &["jev_answer", "jev_writes"];
-const SYSTEM_KEYS: &[&str] = &[
-    "done",
-    "due_date",
-    "status",
-    "tag",
-    "description",
-    "url",
-    "email",
-    "phone",
-    "created_date",
-    "modified_date",
-    "createdDate",
-    "modifiedDate",
-];
-const TOOL_KEYS: &[&str] = &["tool_inputs", "tool_builtin", "tool_version"];
 /// Types with no Repeat. Queries, collections and types repeat: their run
 /// hands the agent what they hold.
 const NO_REPEAT: &[&str] = &["channel", "chat", "relation", "template", "agent", "tool"];
 const REPEAT_KEY: &str = "__repeat__";
 const SKILL_HELP: &str = "Give this Skill an **Answer** to make it a Jev Skill: its page becomes the question (a numbered list of levels for a Score, bullets for a Choice, `Yes:` / `No:` lines for Yes or no), and agents that have it in their Skills run it with `jev_score`, filling **Writes to** (default: this Skill's name). They need a TypeSafe credential.";
 
-fn prop_rank(key: &str) -> u8 {
-    // The Error leads its section: it says what to fix.
-    if key == "error" {
-        0
-    } else if SYSTEM_KEYS.contains(&key) {
-        1
-    } else if TOOL_KEYS.contains(&key) {
-        2
-    } else if JEV_KEYS.contains(&key) {
-        3
-    } else {
-        4
-    }
-}
 
-/// `plain(v, format)` for list formats: the ids/texts a value holds.
-fn plain_list(v: Option<&Value>) -> Vec<String> {
-    let Some(v) = v else { return vec![] };
-    if let Some(s) = &v.string_value {
-        return if s.is_empty() {
-            vec![]
-        } else {
-            vec![s.clone()]
-        };
-    }
-    if v.values_value.is_some() {
-        return v
-            .items()
-            .iter()
-            .map(|i| {
-                i.string_value
-                    .clone()
-                    .or_else(|| i.link_value.as_ref().map(|l| l.target_id.clone()))
-                    .unwrap_or_default()
-            })
-            .filter(|s| !s.is_empty())
-            .collect();
-    }
-    if let Some(l) = &v.link_value {
-        return if l.target_id.is_empty() {
-            vec![]
-        } else {
-            vec![l.target_id.clone()]
-        };
-    }
-    if let Some(l) = &v.list_value {
-        return l.values.clone();
-    }
-    vec![]
-}
 
-/// `String(plain(v))` for scalar formats.
-fn plain_text(v: Option<&Value>) -> String {
-    let Some(v) = v else { return String::new() };
-    if let Some(s) = &v.string_value {
-        return s.clone();
-    }
-    if let Some(n) = v.int_value {
-        return n.to_string();
-    }
-    if let Some(f) = v.float_value {
-        return number_text(f);
-    }
-    if let Some(b) = v.bool_value {
-        return b.to_string();
-    }
-    if v.values_value.is_some() || v.link_value.is_some() || v.list_value.is_some() {
-        return plain_list(Some(v)).join(", ");
-    }
-    String::new()
-}
 
 /// A Jev note on a value: text, tooltip, the Skill that set it.
 struct Judged {
@@ -263,17 +132,6 @@ fn on_store(s: &mut State, ev: &StoreEvent) {
     }
 }
 
-fn type_key_of(object: &Object, s: &State) -> String {
-    if object.type_key != "template" {
-        return object.type_key.clone();
-    }
-    let target = object.field_str("target_type");
-    s.store
-        .types
-        .iter()
-        .find(|t| t.id == target)
-        .map_or_else(|| object.type_key.clone(), |t| t.key.clone())
-}
 
 /// Re-run the lookups that depend on the object (views, serving, skills, tools, credentials, agents).
 fn refresh_lookups(s: &mut State, id: &str) {
@@ -286,68 +144,11 @@ fn refresh_lookups(s: &mut State, id: &str) {
         return;
     }
     pane.loaded_for = Some(key);
-    let space = object_space_id(&s.store, &object.fields);
 
-    // Columns and filters of the views this object belongs to count as its
-    // properties: a query filtering on Priority shows Priority on its objects.
-    let views = api::query_all(
-        json!({ "filters": [{ "key": "typeKey", "condition": "in", "value": ["query", "set", "collection"] }, { "key": "channel", "condition": "equal", "value": space }] }),
-        s,
-    );
-    let (oid, type_key) = (object.id.clone(), object.type_key.clone());
+    let keys = view_keys(&object, s);
+    let oid = object.id.clone();
     s.rt.spawn(async move |cx| {
-        let mut keys = HashSet::new();
-        if let Ok(views) = views.await {
-            for v in views {
-                if v.id == oid {
-                    continue;
-                }
-                let items = |k: &str| {
-                    v.fields
-                        .get(k)
-                        .map(|x| x.items().to_vec())
-                        .unwrap_or_default()
-                };
-                let member = if v.type_key == "collection" {
-                    items("collectionIds")
-                        .iter()
-                        .any(|i| i.as_str() == Some(oid.as_str()))
-                } else {
-                    items("setOf")
-                        .iter()
-                        .any(|i| i.as_str() == Some(type_key.as_str()))
-                };
-                if !member {
-                    continue;
-                }
-                for i in items("viewRelations") {
-                    let k = i
-                        .string_value
-                        .clone()
-                        .or_else(|| {
-                            i.entries()
-                                .and_then(|e| e.get("key"))
-                                .and_then(|k| k.string_value.clone())
-                        })
-                        .unwrap_or_default();
-                    if !k.is_empty() {
-                        keys.insert(k);
-                    }
-                }
-                // A filter's property (only real properties make rows: `serving`
-                // and the like match none).
-                for rule in items("viewFilters") {
-                    if let Some(k) = rule
-                        .entries()
-                        .and_then(|e| e.get("key"))
-                        .and_then(|k| k.string_value.clone())
-                        .filter(|k| !k.is_empty())
-                    {
-                        keys.insert(k);
-                    }
-                }
-            }
-        }
+        let keys = keys.await;
         cx.update(|s| {
             if let Some(p) = pane_mut(s, &oid) {
                 p.view_keys = keys;
@@ -580,206 +381,9 @@ fn refresh_lookups(s: &mut State, id: &str) {
     }
 }
 
-/// The credential's / capability's own rows (stand-in defs until the harness seeds them).
-fn own_rows(object: &Object, type_key: &str, relations: &[RelationDef]) -> Vec<RelationDef> {
-    let is_capability = type_key == "capability";
-    if type_key != "credential" && !is_capability {
-        return vec![];
-    }
-    let def = |key: &str, name: &str, format: &str, emoji: &str| {
-        let mut rel = relations
-            .iter()
-            .find(|r| r.key == key)
-            .cloned()
-            .unwrap_or_else(|| RelationDef {
-                id: format!("{type_key}-{key}"),
-                key: key.into(),
-                format: format.into(),
-                name: name.into(),
-                icon_emoji: (!emoji.is_empty()).then(|| emoji.to_string()),
-                max_count: if format == "status" { 1 } else { 0 },
-                ..Default::default()
-            });
-        if is_capability && OWN_READONLY.contains(&key) {
-            rel.read_only = true;
-        }
-        rel
-    };
-    if is_capability {
-        return CAPABILITY_PROPS
-            .iter()
-            .map(|(k, n, f, e)| def(k, n, f, e))
-            .collect();
-    }
-    let mut rows: Vec<RelationDef> = CREDENTIAL_PROPS
-        .iter()
-        .map(|(k, n, f, e)| def(k, n, f, e))
-        .collect();
-    for key in object
-        .fields
-        .keys()
-        .filter(|k| k.starts_with("key_") && *k != "key_fields")
-    {
-        let words = key["key_".len()..].replace('_', " ");
-        let mut chars = words.chars();
-        let name = chars
-            .next()
-            .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
-            .unwrap_or_default();
-        rows.push(def(key, &name, "shorttext", "🔑"));
-    }
-    for key in object
-        .fields
-        .keys()
-        .filter(|k| k.starts_with(COOKIE_PREFIX) && *k != COOKIE_META)
-    {
-        rows.push(def(
-            key,
-            &format!("Cookie {}", &key[COOKIE_PREFIX.len()..]),
-            "shorttext",
-            "🍪",
-        ));
-    }
-    if object.fields.contains_key(COOKIE_META) {
-        rows.push(def(COOKIE_META, "Cookie details", "longtext", "🍪"));
-    }
-    rows
-}
 
-/// Featured order first, then the agent block, then the rest.
-fn shown(
-    pane: &PaneState,
-    object: &Object,
-    type_key: &str,
-    relations: &[RelationDef],
-    own_keys: &HashSet<String>,
-) -> Vec<RelationDef> {
-    let fields = &object.fields;
-    let is_credential = type_key == "credential";
-    let machine_bound = ["agent", "capability", "credential"].contains(&type_key);
-    let agent_config: &[&str] = if type_key == "agent" {
-        &[
-            "prompt",
-            "model",
-            "skills",
-            "tools",
-            "credentials",
-            "served_by",
-            "repo_path",
-            "chat_color",
-        ]
-    } else {
-        &[]
-    };
-    let tool_config: &[&str] = if type_key == "tool" {
-        &["description", "tool_inputs", "tool_builtin", "tool_version"]
-    } else {
-        &[]
-    };
-    let skill_config: &[&str] = if type_key == "skill" && field_str(fields, "key").is_empty() {
-        JEV_KEYS
-    } else {
-        &[]
-    };
-    let repeating = repeat_of(fields).is_some();
-    let has = |k: &str| fields.contains_key(k);
-    let mut present: Vec<RelationDef> = relations
-        .iter()
-        .filter(|r| {
-            let k = r.key.as_str();
-            if own_keys.contains(k) || (is_credential && (k == "key_fields" || k == "secret")) {
-                return false;
-            }
-            if is_reserved_key(k) {
-                return false;
-            }
-            if agent_config.contains(&k) || tool_config.contains(&k) || skill_config.contains(&k) {
-                return true;
-            }
-            match k {
-                // The Error property: a row while it holds something (State).
-                "error" => has(k),
-                _ if type_key == "channel" => k == "agent",
-                "keep_all_files" | "autostart" => type_key == "machine" || has(k),
-                // Where its agents work on it: shown once it has an agent.
-                "repo_path" => !guest_agents(fields).is_empty() || has(k),
-                "served_by" => machine_bound || has(k),
-                "credentials" | "skills" | "tools" => has(k),
-                "check_first" => repeating || has(k),
-                // What each run asks of the agent: wherever runs happen
-                // (a Repeat, or pushes into a Check first).
-                "repeat_instructions" => repeating || has("check_first") || has(k),
-                "agent" => !AGENTLESS_TYPES.contains(&type_key) || has(k),
-                "model" => type_key == "agent" || has(k),
-                _ => !r.hidden && (has(k) || pane.view_keys.contains(k)),
-            }
-        })
-        .cloned()
-        .collect();
-    let featured: Vec<String> = fields
-        .get("featuredRelations")
-        .map(|v| {
-            v.items()
-                .iter()
-                .filter_map(|i| i.string_value.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    let rank = |k: &str| featured.iter().position(|f| f == k).unwrap_or(999);
-    let agent_rank = |k: &str| AGENT_PRIORITY.iter().position(|f| *f == k).unwrap_or(999);
-    present.sort_by_key(|r| (rank(&r.key), agent_rank(&r.key)));
-    present
-}
 
-/// Whether `key` holds something to show: a checked box, a non-empty text, list or number.
-fn is_set(fields: &Fields, key: &str) -> bool {
-    match fields.get(key) {
-        None => false,
-        Some(v) => match v.bool_value {
-            Some(b) => b,
-            None => !plain_text(Some(v)).is_empty(),
-        },
-    }
-}
 
-/// The pane's sections in [`ROLES`] order: the type's own rows, then the shown rows, each
-/// under its role (Setup rows sit under Details on types without a Setup section; a
-/// credential's / capability's own rows are its Setup). State and Details rows show only
-/// once set (Add property offers the rest); Who and When keep offering theirs empty. Within
-/// a section the system properties come first; within a rank they keep the space's
-/// relation order (the backend's list order), as GPUI's pane did.
-fn sections(
-    own: &[RelationDef],
-    shown: &[RelationDef],
-    type_key: &str,
-    set: impl Fn(&str) -> bool,
-) -> Vec<(Role, Vec<RelationDef>)> {
-    let setup_here = SETUP_TYPES.contains(&type_key);
-    let place = |r: &RelationDef, own: bool| match role_of(r) {
-        Role::Setup if !setup_here => Role::Details,
-        Role::Details if own && r.role.is_empty() && r.key != "description" => Role::Setup,
-        role => role,
-    };
-    ROLES
-        .into_iter()
-        .map(|role| {
-            let mut rows: Vec<RelationDef> = own
-                .iter()
-                .filter(|r| place(r, true) == role)
-                .cloned()
-                .collect();
-            let only_set = matches!(role, Role::State | Role::Details);
-            let mut rest: Vec<RelationDef> = shown
-                .iter()
-                .filter(|r| place(r, false) == role && (!only_set || set(&r.key)))
-                .cloned()
-                .collect();
-            rest.sort_by_key(|r| prop_rank(&r.key));
-            rows.extend(rest);
-            (role, rows)
-        })
-        .collect()
-}
 
 fn judged(s: &State, object: &Object, key: &str) -> Option<Judged> {
     let e = object.field("judged")?.entries()?.get(key)?.entries()?;
@@ -1291,7 +895,7 @@ fn pane_sections(
 ) -> Vec<(Role, Vec<RelationDef>)> {
     let own = own_rows(object, type_key, relations);
     let own_keys: HashSet<String> = own.iter().map(|r| r.key.clone()).collect();
-    let shown = shown(pane, object, type_key, relations, &own_keys);
+    let shown = shown(&pane.view_keys, object, type_key, relations, &own_keys);
     let can_repeat = !NO_REPEAT.contains(&object.type_key.as_str());
 
     // A row being edited or just added stays while it is still empty.
@@ -1385,14 +989,6 @@ pub fn find_texts(s: &State, object_id: &str) -> Vec<(String, String)> {
     out
 }
 
-/// A row's name: the property's, else its key.
-fn row_label(rel: &RelationDef) -> String {
-    if rel.name.is_empty() {
-        rel.key.clone()
-    } else {
-        rel.name.clone()
-    }
-}
 
 /// The texts a row's value shows, in order (what [`render_row`] draws): a
 /// list's chips one each, else its one value; none for a checkbox, an
@@ -2295,7 +1891,7 @@ mod tests {
                 .into(),
             ..PaneState::default()
         };
-        let shown = shown(&pane, &o, "task", &relations, &HashSet::new());
+        let shown = shown(&pane.view_keys, &o, "task", &relations, &HashSet::new());
         let keys = |role: Role, rel: &[RelationDef]| -> Vec<String> {
             sections(&[], rel, "task", |k| is_set(&o.fields, k))
                 .into_iter()

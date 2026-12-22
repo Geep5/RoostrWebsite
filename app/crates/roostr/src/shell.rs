@@ -1,6 +1,7 @@
 //! The window: spaces, the open space's pins, its tabs, and the page shown.
 
 use nsh_base::{button, theme};
+use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use roostr_core::nav::Route;
 use roostr_core::objects::{is_image_icon, object_icon};
@@ -8,7 +9,8 @@ use roostr_core::{Connection, State};
 
 use crate::boot::Stage;
 use crate::live::{act, read};
-use crate::{chat, page};
+use crate::palette::{self, Palette};
+use crate::{chat, page, props};
 
 pub(crate) fn shell() -> impl IntoElement {
     let ready = computed(|| read(|s| s.store.loaded && !s.nav.space().is_empty()));
@@ -24,6 +26,7 @@ pub(crate) fn shell() -> impl IntoElement {
             })
             .otherwise(opening),
         )
+        .child(palette::palette())
 }
 
 /// A phone, or a window as narrow as one (Roostr Ext's side panel).
@@ -58,7 +61,21 @@ fn chat_alone() -> impl IntoElement {
     }))
 }
 
+/// The window's shortcuts, wherever the caret is.
+fn shortcuts() {
+    let keys = KeyOptions { when: When::Always, ..Default::default() };
+    on_key_with("mod+k", keys, |_| palette::open(Palette::Find));
+    on_key_with("mod+n", keys, |_| palette::open(Palette::Make));
+    on_key_with("mod+w", keys, |_| {
+        act(|s| {
+            let at = s.nav.active_index();
+            s.nav.close(at, &mut s.ui);
+        });
+    });
+}
+
 fn workspace() -> impl IntoElement {
+    shortcuts();
     view()
         .flex_1()
         .flex_row()
@@ -138,6 +155,19 @@ pub(crate) fn listed(id: &str, s: &State) -> (String, String) {
     }
 }
 
+/// A small button of the shell.
+pub(crate) fn tool(sign: &'static str, name: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
+    button()
+        .size(px(28.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(7.0))
+        .hover(|s| s.bg(|| theme().accent))
+        .accessibility_label(name)
+        .on_press(press)
+        .child(text(sign).text_size(px(18.0)).text_color(|| theme().muted_foreground))
+}
+
 fn sidebar() -> impl IntoElement {
     let pins = computed(|| {
         read(|s| {
@@ -150,10 +180,21 @@ fn sidebar() -> impl IntoElement {
     card()
         .w(px(220.0))
         .child(
-            text(|| read(|s| s.store.space(s.nav.space()).map(|c| c.name.clone()).unwrap_or_default()))
-                .font_weight(FontWeight::BOLD)
-                .px(px(14.0))
-                .py(px(14.0)),
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(2.0))
+                .pl(px(14.0))
+                .pr(px(8.0))
+                .py(px(9.0))
+                .child(
+                    text(|| read(|s| s.store.space(s.nav.space()).map(|c| c.name.clone()).unwrap_or_default()))
+                        .font_weight(FontWeight::BOLD)
+                        .number_of_lines(1)
+                        .flex_1(),
+                )
+                .child(tool("⌕", "Search", || palette::open(Palette::Find)))
+                .child(tool("+", "Create", || palette::open(Palette::Make))),
         )
         .child(scroll().flex_1().child(view().gap(px(2.0)).px(px(8.0)).pb(px(8.0)).child(each(
             pins,
@@ -232,6 +273,34 @@ fn tabs() -> impl IntoElement {
     )))
 }
 
+/// A section beside the page, folded by a press on its name and kept so on this device.
+fn folding<C: IntoElement>(name: &'static str, key: &'static str, body: impl Fn() -> C + 'static) -> (Signal<bool>, View) {
+    let open = signal(crate::live::peek(|s| s.ui.get(key)).unwrap_or(true));
+    let head = button()
+        .p(px(12.0))
+        .on_press(move || {
+            open.set(!open.get_untracked());
+            act(|s| s.ui.set(key, &open.get_untracked()));
+        })
+        .child(text(name).font_weight(FontWeight::BOLD).text_size(px(13.0)));
+    (open, card().child(head).child(when(open, body)))
+}
+
+/// An object's properties over its chat.
+fn aside(id: String) -> impl IntoElement {
+    let of = id.clone();
+    let (_, properties) = folding("Properties", "pane-props-open", move || {
+        scroll().flex_shrink(1.0).child(props::properties(of.clone()))
+    });
+    let (talking, talk) = folding("Chat", "pane-chat-open", move || chat::chat(id.clone()));
+    view()
+        .w(px(340.0))
+        .min_h(px(0.0))
+        .gap(px(6.0))
+        .child(properties.max_h(move || if talking.get() { relative(0.5) } else { relative(0.9) }))
+        .child(talk.flex_grow(move || if talking.get() { 1.0_f32 } else { 0.0 }).flex_shrink(1.0).min_h(px(44.0)))
+}
+
 /// The page shown and its chat, made again for another object.
 fn main() -> impl IntoElement {
     let shown = computed(|| read(|s| s.nav.route().object_id().map(str::to_owned)));
@@ -243,12 +312,7 @@ fn main() -> impl IntoElement {
                 .flex_row()
                 .gap(px(6.0))
                 .child(card().flex_1().min_w(px(0.0)).child(page::page(id.clone())))
-                .child(
-                    card()
-                        .w(px(340.0))
-                        .child(text("Chat").font_weight(FontWeight::BOLD).text_size(px(13.0)).p(px(14.0)))
-                        .child(chat::chat(id)),
-                )
+                .child(aside(id))
         }))
     }))
 }

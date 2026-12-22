@@ -10,6 +10,7 @@ roostr-core.workspace = true
 roostr-chat.workspace = true
 roostr-doc.workspace = true
 roostr-files.workspace = true
+roostr-props.workspace = true
 roostr-views.workspace = true
 roostr-page.workspace = true
 roostr-rt.workspace = true

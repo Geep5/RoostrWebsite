@@ -13,8 +13,8 @@ use std::time::Duration;
 use roostr_core::create::{FALLBACK_TYPE, create_typed, default_type_key};
 use roostr_core::lite_ui::{self, Notice};
 use roostr_core::nav::{Route, navigate};
-use roostr_core::objects::{kind_name, object_icon, type_icon};
-use roostr_core::types::{QueryRow, SYSTEM_TYPE_KEYS, field_str};
+use roostr_core::objects::{object_icon, type_icon};
+use roostr_core::types::{QueryRow, field_str};
 use roostr_core::{State, StoreEvent, TypeDef};
 use roostr_rt::Task;
 use roostr_ui::color::rgba;
@@ -25,12 +25,11 @@ use rune::{
     Color, Cursor, Cx, Drag, Effect, El, GesturePhase, Key, KeyEvent, Mods, Phase, ScrollPos,
     ScrollSpec, Span, Spring, Tx, WheelEvent, col, el, rich, row, text,
 };
-use serde_json::{Value as Json, json};
+
+use roostr_core::search::{asks, grouped, type_name};
 
 use crate::shell::{icon_text, space_id};
 
-const RECENT_LIMIT: u64 = 20;
-const SEARCH_LIMIT: u64 = 200;
 /// A typed query waits this long for the next key before it asks the store.
 const DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -80,11 +79,6 @@ struct SheetDrag {
     dragging: bool,
 }
 
-struct Group {
-    key: String,
-    name: String,
-    rows: Vec<QueryRow>,
-}
 
 /// Open the search modal (nothing when it is open): an empty query lists the space's
 /// recently edited objects.
@@ -147,46 +141,16 @@ fn store_event(s: &mut State, event: &StoreEvent) {
     }
 }
 
-/// Space scope (+ the system-type exclusion, + picked chips).
-fn scope_filters(channel: &str, is_default: bool, chips: &[String]) -> Vec<Json> {
-    let scope = if is_default {
-        json!({ "operator": "or", "nested": [
-            { "key": "channel", "condition": "equal", "value": channel },
-            { "key": "channel", "condition": "empty" },
-        ] })
-    } else {
-        json!({ "key": "channel", "condition": "equal", "value": channel })
-    };
-    let mut filters = vec![
-        scope,
-        json!({ "key": "type", "condition": "notIn", "value": SYSTEM_TYPE_KEYS }),
-    ];
-    if !chips.is_empty() {
-        filters.push(json!({ "key": "type", "condition": "in", "value": chips }));
-    }
-    filters
-}
 
 /// Ask the store: recents (picked chips filter them) for an empty query, else a
 /// full-text search after [`DEBOUNCE`].
 fn search(s: &mut State) {
-    let channel = space_id(s);
-    let is_default = s.store.channels.first().is_some_and(|c| c.id == channel);
     let m = s.slot::<Search>();
     let q = m.query.trim().to_string();
-    let chips = if q.is_empty() {
-        m.chips.clone()
-    } else {
-        Vec::new()
-    };
+    let chips = m.chips.clone();
     m.seq += 1;
     let mine = m.seq;
-    let filters = scope_filters(&channel, is_default, &chips);
-    let body = if q.is_empty() {
-        json!({ "filters": filters, "sorts": [{ "key": "updatedAt", "type": "desc" }], "limit": RECENT_LIMIT })
-    } else {
-        json!({ "textQuery": q, "filters": filters, "limit": SEARCH_LIMIT })
-    };
+    let body = asks(&q, &chips, s);
     let delay = if q.is_empty() {
         Duration::ZERO
     } else {
@@ -216,15 +180,6 @@ fn search(s: &mut State) {
     s.slot::<Search>().pending = Some(task);
 }
 
-fn type_name(s: &State, key: &str) -> String {
-    s.store
-        .types
-        .iter()
-        .find(|t| t.key == key)
-        .map(|t| t.name.clone())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| kind_name(key))
-}
 
 /// The rows shown: with a query, the picked chips filter the results here.
 fn shown(m: &Search) -> Vec<QueryRow> {
@@ -239,70 +194,7 @@ fn shown(m: &Search) -> Vec<QueryRow> {
     }
 }
 
-/// How well a title answers the (lowercased) query, as the store ranks rows
-/// (core/query.odin `text_rank`): 0 the whole title, 1 its start, 2 the start
-/// of a word in it, 3 anywhere in it, 4 not in it.
-fn title_rank(name: Option<&str>, q: &str) -> u8 {
-    let name = name.unwrap_or("").trim().to_lowercase();
-    if q.is_empty() || !name.contains(q) {
-        return 4;
-    }
-    if name == q {
-        return 0;
-    }
-    if name.starts_with(q) {
-        return 1;
-    }
-    let bytes = name.as_bytes();
-    let word_start = name
-        .match_indices(q)
-        .any(|(at, _)| at == 0 || !bytes[at - 1].is_ascii_alphanumeric());
-    if word_start { 2 } else { 3 }
-}
 
-/// Recents in one "Recently edited" group; results grouped by type.
-fn groups(s: &State, m: &Search) -> Vec<Group> {
-    let shown = shown(m);
-    if m.query.trim().is_empty() {
-        return if shown.is_empty() {
-            vec![]
-        } else {
-            vec![Group {
-                key: String::new(),
-                name: "Recently edited".into(),
-                rows: shown,
-            }]
-        };
-    }
-    let mut groups: Vec<Group> = Vec::new();
-    for r in shown {
-        match groups.iter_mut().find(|g| g.key == r.type_key) {
-            Some(g) => g.rows.push(r),
-            None => groups.push(Group {
-                key: r.type_key.clone(),
-                name: type_name(s, &r.type_key),
-                rows: vec![r],
-            }),
-        }
-    }
-    // The type holding the best title match leads (the store ranks rows the same
-    // way: core/query.odin `text_rank`), then most matches.
-    let q = m.query.trim().to_lowercase();
-    let best = |g: &Group| {
-        g.rows
-            .iter()
-            .map(|r| title_rank(r.name.as_deref(), &q))
-            .min()
-            .unwrap_or(4)
-    };
-    groups.sort_by(|a, b| {
-        best(a)
-            .cmp(&best(b))
-            .then_with(|| b.rows.len().cmp(&a.rows.len()))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    groups
-}
 
 /// The space's types whose name (or key) holds the query, at most five; none while
 /// chips are picked.
@@ -330,7 +222,7 @@ fn type_matches(s: &State, m: &Search) -> Vec<TypeDef> {
 fn ordered(s: &State, m: &Search) -> Vec<String> {
     let mut out: Vec<String> = type_matches(s, m).into_iter().map(|t| t.id).collect();
     out.extend(
-        groups(s, m)
+        grouped(shown(m), &m.query, s)
             .into_iter()
             .flat_map(|g| g.rows.into_iter().map(|r| r.id)),
     );
@@ -385,7 +277,7 @@ fn row_key(s: &State, m: &Search, i: usize) -> String {
     if let Some(t) = types.get(i) {
         return format!("search-type:{}", t.id);
     }
-    let rows = groups(s, m).into_iter().flat_map(|g| g.rows);
+    let rows = grouped(shown(m), &m.query, s).into_iter().flat_map(|g| g.rows);
     match rows.into_iter().nth(i - types.len()) {
         Some(r) => format!("search-row:{}", r.id),
         None => "search-create".into(),
@@ -1107,7 +999,7 @@ fn chip_row(s: &State, m: &Search, t: &Theme, mobile: bool, q: &str, active: &st
 /// (once the search settled); "Nothing here yet." when there is nothing at all.
 fn result_list(s: &State, m: &Search, t: &Theme, mobile: bool, q: &str, active: &str) -> El {
     let types = type_matches(s, m);
-    let groups = groups(s, m);
+    let groups = grouped(shown(m), &m.query, s);
     let ordered_len = types.len() + groups.iter().map(|g| g.rows.len()).sum::<usize>();
     let can_create = !q.is_empty();
     let mut list = col().key("search-list").items_stretch().pb(6.0);
@@ -1256,7 +1148,8 @@ fn result_list(s: &State, m: &Search, t: &Theme, mobile: bool, q: &str, active: 
 
 #[cfg(test)]
 mod tests {
-    use super::{capitalize, find_ci, title_rank};
+    use super::{capitalize, find_ci};
+    use roostr_core::search::title_rank;
 
     #[test]
     fn finds_case_insensitively() {

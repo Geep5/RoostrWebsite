@@ -7,8 +7,11 @@ mod chat;
 mod composer;
 mod files;
 pub mod live;
+mod more;
 mod page;
+mod palette;
 mod phone;
+mod props;
 mod shell;
 mod table;
 

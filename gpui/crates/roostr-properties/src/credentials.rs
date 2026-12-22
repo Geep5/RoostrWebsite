@@ -9,6 +9,7 @@
 //! it writes `check_requested` and the computer serving the credential
 //! stamps `checked_at` (a window on that computer asks it straight).
 
+pub(crate) use roostr_props::rows::*;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -30,8 +31,6 @@ const CHECK_REQUEST_KEY: &str = "check_requested";
 const CHECK_POLL: Duration = Duration::from_millis(2_500);
 const CHECK_TIMEOUT_MS: i64 = 60_000;
 pub(crate) const GOOGLE_ACCOUNT: &str = "google-account";
-pub(crate) const COOKIE_PREFIX: &str = "cookie_";
-pub(crate) const COOKIE_META: &str = "cookie_meta";
 /// The harness's Error badge on an object whose run hit a dead login.
 const SIGNED_OUT_PREFIX: &str = "credential signed out: ";
 
@@ -84,13 +83,6 @@ pub(crate) fn browser_login(fields: &Fields) -> bool {
             .all(|k| !field_str(fields, k).trim().is_empty())
 }
 
-/// A pasted key (`key_*`, not `key_fields`) or a saved cookie value (`cookie_*`, not `cookie_meta`).
-pub(crate) fn is_secret_field(key: &str) -> bool {
-    if let Some(rest) = key.strip_prefix("key_") {
-        return !rest.is_empty() && key != "key_fields";
-    }
-    key.starts_with(COOKIE_PREFIX) && key.len() > COOKIE_PREFIX.len() && key != COOKIE_META
-}
 
 pub(crate) fn connect_label(status: &str) -> &'static str {
     if status == "active" || status == "needs_auth" {

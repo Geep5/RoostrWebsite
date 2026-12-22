@@ -120,7 +120,7 @@ pub(crate) fn strip(attached: Signal<Vec<Attached>>) -> impl IntoElement {
                     .p(px(5.0))
                     .rounded(px(8.0))
                     .bg(|| theme().card)
-                    .opacity(move || if file.with(|a| a.file_id.is_empty()) { 0.5 } else { 1.0 })
+                    .opacity(move || if file.with(|a| a.file_id.is_empty()) { 0.5_f32 } else { 1.0 })
                     .child(match picture {
                         Some(data) => image(data).size(px(44.0)).rounded(px(5.0)).into_element(),
                         None => text(move || SharedString::from(format!("📎 {}", file.with(|a| a.name.clone()))))

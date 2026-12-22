@@ -3739,6 +3739,7 @@ dependencies = [
  "roostr-files",
  "roostr-nostr",
  "roostr-page",
+ "roostr-props",
  "roostr-replica",
  "roostr-rt",
  "roostr-views",
@@ -3908,6 +3909,15 @@ dependencies = [
  "roostr-core",
  "roostr-doc",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "roostr-props"
+version = "0.1.0"
+dependencies = [
+ "roostr-core",
+ "roostr-rt",
  "serde_json",
 ]
 

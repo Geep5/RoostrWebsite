@@ -453,7 +453,7 @@ fn cell(held: &Held, at: &DataTableCell) -> AnyElement {
 }
 
 /// An option in its own colour.
-fn pill(label: String, color: &str) -> AnyElement {
+pub(crate) fn pill(label: String, color: &str) -> AnyElement {
     let hue = options::TAG_COLORS.iter().find(|c| c.name == color).map(|c| hue(c.hue));
     let ink = move || match hue {
         Some(hue) => AdaptiveColor::new(hue.shade(600), hue.shade(300)),
@@ -527,17 +527,18 @@ fn tick(id: String, key: String, value: Option<&Value>, editable: bool) -> impl 
             let value = Value::bool(on.get_untracked());
             act(|s| api::note::set_field(&id, &key, value, s).detach_and_log_err(&s.rt));
         })
-        .child(
-            view()
-                .size(px(16.0))
-                .rounded(px(4.0))
-                .border_1()
-                .items_center()
-                .justify_center()
-                .border_color(move || if on.get() { theme().primary } else { theme().muted_foreground })
-                .bg(move || if on.get() { theme().primary } else { theme().background })
-                .child(when(on, || {
-                    text("✓").text_size(px(11.0)).text_color(|| theme().primary_foreground)
-                })),
-        )
+        .child(tick_box(move || on.get()))
+}
+
+/// A checkbox, as it looks.
+pub(crate) fn tick_box(on: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+    view()
+        .size(px(16.0))
+        .rounded(px(4.0))
+        .border_1()
+        .items_center()
+        .justify_center()
+        .border_color(move || if on() { theme().primary } else { theme().muted_foreground })
+        .bg(move || if on() { theme().primary } else { theme().background })
+        .child(when(on, || text("✓").text_size(px(11.0)).text_color(|| theme().primary_foreground)))
 }

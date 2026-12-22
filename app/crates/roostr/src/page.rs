@@ -30,6 +30,7 @@ use roostr_rt::Task;
 use crate::blocks::{Toggles, views};
 use crate::live::{act, later, read};
 use crate::shell::icon;
+use crate::more::more;
 use crate::table;
 
 /// How long typing pauses before it is saved.
@@ -93,7 +94,8 @@ fn body(id: &str) -> impl IntoElement {
                             let name = Value::string(name.to_owned());
                             act(|s| api::note::set_field(&named, "name", name, s).detach_and_log_err(&s.rt));
                         }),
-                ),
+                )
+                .child(more(id.to_owned())),
         )
         .child(match object(id).and_then(|o| table::kind(&o.type_key)) {
             Some(kind) => table::table(id.to_owned(), kind).into_element(),

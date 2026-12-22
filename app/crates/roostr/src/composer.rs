@@ -238,11 +238,10 @@ pub(crate) fn composer(chat: Chat, attached: Signal<Vec<Attached>>) -> impl Into
         if guests.get().is_none() {
             return;
         }
-        let Some(object) = untracked(|| seeded.chat.object()) else { return };
-        let asked = act(|s| load_object_agents(&object, s));
         let draft = seeded.clone();
         spawn(async move {
-            if let Ok(agents) = asked.await {
+            let Some(object) = untracked(|| draft.chat.object()) else { return };
+            if let Ok(agents) = act(|s| load_object_agents(&object, s)).await {
                 draft.agents.set(agents);
                 draft.seed(Vec::new());
             }
