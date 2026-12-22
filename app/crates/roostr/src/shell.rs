@@ -18,7 +18,9 @@ pub(crate) fn shell() -> impl IntoElement {
         .text_color(|| theme().foreground)
         .child(
             when(ready, || {
-                when(is_phone, crate::phone::phone).otherwise(workspace)
+                // Roostr Ext's side panel has its own header over the chat it frames.
+                when(|| read(roostr_core::launch::chat_alone), chat_alone)
+                    .otherwise(|| when(is_phone, crate::phone::phone).otherwise(workspace))
             })
             .otherwise(opening),
         )
@@ -46,6 +48,14 @@ fn opening() -> impl IntoElement {
         })
         .text_color(|| theme().muted_foreground),
     )
+}
+
+fn chat_alone() -> impl IntoElement {
+    let shown = computed(|| read(|s| s.nav.route().object_id().map(str::to_owned)));
+    view().flex_1().bg(|| theme().background).child(dynamic(move || {
+        let id = shown.get()?;
+        Some(untracked(|| chat::chat(id)))
+    }))
 }
 
 fn workspace() -> impl IntoElement {
@@ -233,7 +243,12 @@ fn main() -> impl IntoElement {
                 .flex_row()
                 .gap(px(6.0))
                 .child(card().flex_1().min_w(px(0.0)).child(page::page(id.clone())))
-                .child(card().w(px(340.0)).child(chat::chat(id)))
+                .child(
+                    card()
+                        .w(px(340.0))
+                        .child(text("Chat").font_weight(FontWeight::BOLD).text_size(px(13.0)).p(px(14.0)))
+                        .child(chat::chat(id)),
+                )
         }))
     }))
 }

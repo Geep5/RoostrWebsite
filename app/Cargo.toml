@@ -16,6 +16,7 @@ roostr-nostr = { path = "../gpui/crates/roostr-nostr" }
 roostr-engine = { path = "../gpui/crates/roostr-engine" }
 roostr-chat = { path = "../gpui/crates/roostr-chat" }
 roostr-doc = { path = "../gpui/crates/roostr-doc" }
+roostr-files = { path = "../gpui/crates/roostr-files" }
 roostr-views = { path = "../gpui/crates/roostr-views" }
 roostr-rt = { path = "../gpui/crates/roostr-rt" }
 # NSH is pre-1.0: every crate pinned to one exact version.
@@ -29,6 +30,9 @@ futures = "0.3"
 log = "0.4"
 uuid = { version = "1", features = ["v4"] }
 anyhow = "1"
+chrono = "0.4"
+url = "2"
+base64 = "0.22"
 
 [profile.dev]
 debug = "line-tables-only"

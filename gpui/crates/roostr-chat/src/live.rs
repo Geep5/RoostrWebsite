@@ -278,6 +278,11 @@ impl LiveRuns {
             .filter(move |r| !r.ended && r.belongs(object_id, thread))
     }
 
+    /// The run `id`, while it is live.
+    pub fn get(&self, id: &str) -> Option<&Run> {
+        self.runs.iter().find(|r| r.id == id && !r.ended)
+    }
+
     fn any_live(&self) -> bool {
         self.runs.iter().any(|r| !r.ended)
     }

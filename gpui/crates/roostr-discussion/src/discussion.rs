@@ -18,7 +18,6 @@ use roostr_rt::Task;
 use roostr_ui::Theme;
 use roostr_ui::tags::{TagPaint, object_pill_paint, tint_paint};
 use rune::{KeyEvent, Live, TextEdit};
-use serde::Deserialize;
 
 use crate::attachments::{Attachment, ChatFile};
 use crate::chat::{
@@ -26,8 +25,11 @@ use crate::chat::{
     reply_recipients, unique_endpoints,
 };
 use crate::drafts::{load_draft, save_draft};
+pub(crate) use roostr_chat::compose::*;
+pub(crate) use roostr_chat::presence::*;
+use roostr_chat::reactions::PendingReaction;
 use crate::live::LiveRuns;
-use crate::reactions::{Hold, PendingReaction, ReactBar};
+use crate::reactions::{Hold, ReactBar};
 use crate::threads::{ObjectAgentOption, endpoint_name, load_object_agents, seed_tags};
 
 /// The green that object links and `!object` tags are tinted with.
@@ -117,46 +119,10 @@ pub(crate) fn instance_key(object_id: &str, place: Place) -> String {
     format!("disc-{}-{object_id}", place.name())
 }
 
-/// The paired harness's live turn state for one agent (`/agent/status`).
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub(crate) struct AgentPresence {
-    pub id: String,
-    pub name: String,
-    pub icon: String,
-    /// "idle" | "working" | "error"
-    pub state: String,
-    pub surface: String,
-    pub detail: String,
-    pub ts: i64,
-}
 
-/// Whether an agent's live state belongs in the chat of `object_id`.
-fn presence_belongs(p: &AgentPresence, object_id: &str, guests: &[String]) -> bool {
-    !object_id.is_empty() && (p.surface == object_id || p.id == object_id || guests.contains(&p.id))
-}
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct StatusBody {
-    agents: Option<Vec<AgentPresence>>,
-}
 
-/// An object linked into the next message with `!Name`.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ObjectTag {
-    pub id: String,
-    pub name: String,
-    pub icon: String,
-    pub type_key: String,
-}
 
-/// An open `@…` / `!…` menu: the byte offset of its sigil and the text typed after it.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TagQuery {
-    pub start: usize,
-    pub query: String,
-}
 
 const PRESENCE_POLL: Duration = Duration::from_millis(2500);
 /// How long a sent @-mention shows its agent typing without a reply.
@@ -1404,41 +1370,8 @@ impl Disc {
         let Some(object) = &self.object else {
             return Vec::new();
         };
-        let q = tag.query.trim().to_lowercase();
-        let fallback = store
-            .channels
-            .first()
-            .map(|c| c.id.clone())
-            .unwrap_or_default();
         let space = roostr_core::relations::object_space_id(store, &object.fields);
-        let mut rows: Vec<&roostr_core::ObjectSummary> = store
-            .summaries
-            .iter()
-            .filter(|s| {
-                !s.name.trim().is_empty()
-                    && (if s.channel_id.is_empty() {
-                        &fallback
-                    } else {
-                        &s.channel_id
-                    }) == &space
-            })
-            .filter(|s| !self.tagged_objects.iter().any(|t| t.id == s.id))
-            .filter(|s| q.is_empty() || s.name.to_lowercase().contains(&q))
-            .collect();
-        rows.sort_by(|a, b| {
-            let ra = self.opened_rank.get(&a.id).copied().unwrap_or(usize::MAX);
-            let rb = self.opened_rank.get(&b.id).copied().unwrap_or(usize::MAX);
-            ra.cmp(&rb).then(b.updated_at.cmp(&a.updated_at))
-        });
-        rows.into_iter()
-            .take(50)
-            .map(|s| ObjectTag {
-                id: s.id.clone(),
-                name: s.name.trim().to_string(),
-                icon: s.icon.clone(),
-                type_key: s.type_key.clone(),
-            })
-            .collect()
+        objects_for(&tag.query, &space, &self.tagged_objects, &self.opened_rank, store)
     }
 
     pub(crate) fn pick_object(&mut self, option: ObjectTag, s: &mut State) {
@@ -1462,51 +1395,6 @@ impl Disc {
         self.set_draft(text, Some(pos), s);
     }
 
-    /// The message as sent: every live `!Name` becomes a link to its object.
-    fn link_object_tags(&self, text: &str) -> String {
-        if self.tagged_objects.is_empty() {
-            return text.to_string();
-        }
-        let mut names: Vec<&str> = self
-            .tagged_objects
-            .iter()
-            .map(|t| t.name.as_str())
-            .collect();
-        names.sort_by_key(|n| std::cmp::Reverse(n.len()));
-        names.dedup();
-        let mut out = String::new();
-        let mut i = 0;
-        let mut copied = 0;
-        let bytes = text.as_bytes();
-        while i < text.len() {
-            let at_boundary = i == 0
-                || text[..i]
-                    .chars()
-                    .next_back()
-                    .is_some_and(char::is_whitespace);
-            if bytes[i] == b'!' && at_boundary {
-                let after = &text[i + 1..];
-                if let Some(name) = names
-                    .iter()
-                    .find(|n| after.starts_with(**n) && !after[n.len()..].starts_with(is_word_char))
-                    && let Some(tag) = self.tagged_objects.iter().find(|t| t.name == *name)
-                {
-                    out.push_str(&text[copied..i]);
-                    out.push_str(&format!(
-                        "[{}](/app/object/{})",
-                        tag.name.replace(['[', ']'], ""),
-                        tag.id
-                    ));
-                    i += 1 + name.len();
-                    copied = i;
-                    continue;
-                }
-            }
-            i += text[i..].chars().next().map_or(1, char::len_utf8);
-        }
-        out.push_str(&text[copied..]);
-        out
-    }
 
     /// The composer opens already addressed: `@Name `, tagged, caret after (`seed_tags`:
     /// what was just sent, else the agents a person last @-tagged here, else the object's
@@ -1628,7 +1516,7 @@ impl Disc {
     pub(crate) fn send(&mut self, s: &mut State) {
         let raw = self.draft.trim().to_string();
         let mentions = self.live_tags(&raw);
-        let text = self.link_object_tags(&raw);
+        let text = linked(&raw, &self.tagged_objects);
         let files: Vec<String> = self.attachments.iter().map(|a| a.file_id.clone()).collect();
         if self.sending
             || self.read_only
@@ -2032,87 +1920,10 @@ pub(crate) fn decompose(edit: &TextEdit, tags: &[PillTag]) -> (String, usize) {
     (out, caret)
 }
 
-/// `(?:^|\s)<sigil>([^<forbid>]*)$` over the text before the caret.
-fn tag_query(before: &str, sigil: char, forbid: &[char]) -> Option<TagQuery> {
-    let at = before.rfind(sigil)?;
-    let query = &before[at + sigil.len_utf8()..];
-    if query.contains(forbid) {
-        return None;
-    }
-    if at > 0
-        && !before[..at]
-            .chars()
-            .next_back()
-            .is_some_and(char::is_whitespace)
-    {
-        return None;
-    }
-    Some(TagQuery {
-        start: at,
-        query: query.to_string(),
-    })
-}
 
-/// JS `\w` (no unicode flag).
-pub(crate) fn is_word_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
 
-/// `name.replace(/\(.*?\)/g, "")`, then the first and last words' first letters, uppercase.
-fn initials_of(name: &str) -> String {
-    let mut stripped = String::new();
-    let mut rest = name;
-    while let Some(open) = rest.find('(') {
-        match rest[open..].find(')') {
-            Some(close) => {
-                stripped.push_str(&rest[..open]);
-                rest = &rest[open + close + 1..];
-            }
-            None => break,
-        }
-    }
-    stripped.push_str(rest);
-    let words: Vec<&str> = stripped.split_whitespace().collect();
-    let first = words.first().and_then(|w| w.chars().next());
-    let last = if words.len() > 1 {
-        words.last().and_then(|w| w.chars().next())
-    } else {
-        None
-    };
-    first
-        .into_iter()
-        .chain(last)
-        .collect::<String>()
-        .to_uppercase()
-}
 
-fn presence_failure(error: &anyhow::Error) -> String {
-    if let Some(e) = error.downcast_ref::<roostr_core::harness::HarnessError>() {
-        return format!("Agent status unavailable (HTTP {}).", e.status);
-    }
-    let message = error.to_string();
-    if message.is_empty() {
-        "The paired harness is unreachable.".into()
-    } else {
-        message
-    }
-}
 
-/// The tag a message's origin shows: that object's name, or none when the object is gone or
-/// is this chat's own object (a repeat posting in its own chat would only link to the page
-/// already open).
-pub(crate) fn origin_label(id: &str, here: &str, store: &Store) -> Option<String> {
-    if id == here {
-        return None;
-    }
-    store.summary(id).map(|s| {
-        if s.name.is_empty() {
-            "Untitled".to_string()
-        } else {
-            s.name.clone()
-        }
-    })
-}
 
 #[cfg(test)]
 mod tests {

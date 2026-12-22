@@ -5015,6 +5015,7 @@ dependencies = [
  "regex",
  "roostr-core",
  "roostr-doc",
+ "roostr-files",
  "roostr-host",
  "roostr-properties",
  "roostr-rt",
@@ -5045,6 +5046,23 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
+]
+
+[[package]]
+name = "roostr-files"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dirs",
+ "hex",
+ "log",
+ "percent-encoding",
+ "roostr-core",
+ "roostr-rt",
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

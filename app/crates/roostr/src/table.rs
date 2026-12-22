@@ -168,7 +168,8 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
     let asked = load.clone();
     effect(move || {
         ask.with(|_| ());
-        untracked(|| asked(false, false));
+        let asked = asked.clone();
+        table.run(|| spawn(async move { asked(false, false) }));
     });
     follow_commits(load.clone());
 

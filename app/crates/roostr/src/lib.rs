@@ -4,6 +4,8 @@
 mod blocks;
 pub mod boot;
 mod chat;
+mod composer;
+mod files;
 pub mod live;
 mod page;
 mod phone;

@@ -37,10 +37,8 @@ mod toggles;
 mod touch;
 mod write_queue;
 
-use std::rc::Rc;
 
 use roostr_core::State;
-use roostr_core::create::{AddFile, FileBytes};
 
 pub use editor::Editors;
 pub use file_view::{FileViews, close_file, file_view, open_file};
@@ -58,17 +56,7 @@ pub use render::view;
 pub fn register(s: &mut State) {
     s.on_store(editor::on_store);
     s.on_poll(keys::on_poll);
-    s.add_file = Some(AddFile(Rc::new(|name, mime, bytes, space, s| {
-        let upload = upload_file(PickedFile { name, mime, bytes }, space, s);
-        s.rt.spawn(async move |_| Ok(upload.await?.id))
-    })));
-    s.file_bytes = Some(FileBytes(Rc::new(|fields, s| {
-        let relays = files::relays(s);
-        let harness = s.harness.clone();
-        s.rt.background(async move {
-            files::fetch_file_blob(&fields, &relays, harness.as_deref()).await
-        })
-    })));
+    roostr_files::register(s);
     spellcheck::ensure_loaded(s);
 }
 

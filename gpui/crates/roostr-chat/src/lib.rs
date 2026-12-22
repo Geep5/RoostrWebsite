@@ -3,6 +3,9 @@
 //! agent's live progress on a reply. Nothing here draws.
 
 pub mod chat;
+pub mod compose;
 pub mod drafts;
 pub mod live;
+pub mod presence;
+pub mod reactions;
 pub mod threads;
