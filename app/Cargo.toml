@@ -20,6 +20,7 @@ roostr-doc = { path = "../gpui/crates/roostr-doc" }
 roostr-map = { path = "../gpui/crates/roostr-map" }
 roostr-props = { path = "../gpui/crates/roostr-props" }
 roostr-files = { path = "../gpui/crates/roostr-files" }
+roostr-finder = { path = "../gpui/crates/roostr-finder" }
 roostr-phone = { path = "../gpui/crates/roostr-phone" }
 roostr-sheets = { path = "../gpui/crates/roostr-sheets" }
 roostr-views = { path = "../gpui/crates/roostr-views" }

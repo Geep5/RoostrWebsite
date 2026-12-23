@@ -61,13 +61,14 @@ pub enum Stage {
 #[derive(Default)]
 struct Asked(Option<Route>);
 
-fn register(s: &mut State, path: Option<String>) {
+pub(crate) fn register(s: &mut State, path: Option<String>) {
     s.slot::<Asked>().0 = path.map(|p| Route::parse(&p));
     s.on_poll(settle);
     roostr_files::register(s);
     crate::files::register(s);
     crate::table::register(s);
     crate::chat::register(s);
+    roostr_finder::register(s);
 }
 
 /// Once the vault loaded: the space shown last (or the first), the page asked for at launch, a

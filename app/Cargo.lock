@@ -316,14 +316,18 @@ version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6ab5b7664abf9ccae07576888c72bc93750c7090c1ff4ffee9317cc05d11618"
 dependencies = [
+ "async-net",
  "atomic-waker",
  "futures-core",
  "futures-io",
+ "futures-rustls",
  "futures-task",
  "futures-util",
  "log",
  "pin-project-lite",
+ "rustls-pki-types",
  "tungstenite 0.30.0",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -3864,6 +3868,7 @@ dependencies = [
  "roostr-doc",
  "roostr-engine",
  "roostr-files",
+ "roostr-finder",
  "roostr-map",
  "roostr-nostr",
  "roostr-page",
@@ -3917,24 +3922,15 @@ dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
  "async-io",
- "async-net",
- "async-tungstenite",
  "base64 0.22.1",
- "block2",
  "chrono",
- "cpal",
  "dirs",
  "fancy-regex",
  "futures",
- "futures-rustls",
  "getrandom 0.2.17",
  "hex",
  "js-sys",
  "log",
- "objc2",
- "objc2-av-foundation",
- "objc2-avf-audio",
- "objc2-foundation",
  "parking_lot",
  "percent-encoding",
  "regex",
@@ -3952,7 +3948,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
- "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -4016,6 +4011,34 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "roostr-finder"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-io",
+ "async-net",
+ "async-tungstenite",
+ "base64 0.22.1",
+ "block2",
+ "cpal",
+ "futures",
+ "futures-rustls",
+ "log",
+ "objc2",
+ "objc2-av-foundation",
+ "objc2-avf-audio",
+ "objc2-foundation",
+ "parking_lot",
+ "roostr-chat",
+ "roostr-core",
+ "roostr-rt",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-time",
 ]
 
 [[package]]
@@ -5304,6 +5327,8 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.10.5",
+ "rustls",
+ "rustls-pki-types",
  "sha1 0.11.0",
  "thiserror 2.0.21",
 ]

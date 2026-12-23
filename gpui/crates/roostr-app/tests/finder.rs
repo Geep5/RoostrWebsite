@@ -237,6 +237,12 @@ impl Backend for OfflineHandle {
                         ..Default::default()
                     });
                 }
+                // A chat hangs under its discussion, as the store writes it.
+                blocks.push(roostr_core::types::Block {
+                    id: "__discussion__".into(),
+                    children_ids: ids,
+                    ..Default::default()
+                });
                 Object {
                     id: SESSION.into(),
                     type_key: "finder_session".into(),

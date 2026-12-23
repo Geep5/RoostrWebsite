@@ -26,7 +26,7 @@
     "infoPlist": {
       "MinimumOSVersion": "17.0",
       "NSCameraUsageDescription": "Roostr uses the camera when you choose Camera to add a photo or video.",
-      "NSMicrophoneUsageDescription": "Roostr uses the microphone when you record a video, or talk to it."
+      "NSMicrophoneUsageDescription": "Roostr listens while you hold the talk button, to send what you say to Finder."
     },
     "launchScreen": {
       "background": "#141416"
@@ -56,5 +56,13 @@
   "web": {
     "base": "/",
     "history": false
+  },
+  "macos": {
+    "infoPlist": {
+      "NSMicrophoneUsageDescription": "Roostr listens while you hold the talk button, to send what you say to Finder."
+    },
+    "entitlements": {
+      "com.apple.security.device.audio-input": true
+    }
   }
 }

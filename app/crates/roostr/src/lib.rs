@@ -12,6 +12,7 @@ mod cover;
 mod emoji;
 mod file;
 mod files;
+mod finder;
 mod gate;
 mod graph;
 mod handle;

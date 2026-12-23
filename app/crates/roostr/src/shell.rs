@@ -12,7 +12,7 @@ use crate::boot::Stage;
 use crate::live::{act, read};
 use crate::palette::{self, Palette};
 use crate::sidebar::{Carried, dropping, ghost};
-use crate::{chat, gate, page, props, settings, sidebar, tabs};
+use crate::{chat, finder, gate, page, props, settings, sidebar, tabs};
 
 pub(crate) fn shell() -> impl IntoElement {
     let ready = computed(|| read(|s| s.store.loaded && !s.nav.space().is_empty()));
@@ -24,7 +24,7 @@ pub(crate) fn shell() -> impl IntoElement {
             when(ready, || {
                 // Roostr Ext's side panel has its own header over the chat it frames.
                 when(|| read(roostr_core::launch::chat_alone), chat_alone)
-                    .otherwise(|| when(is_phone, crate::phone::phone).otherwise(workspace))
+                    .otherwise(|| view().flex_1().child(when(is_phone, crate::phone::phone).otherwise(workspace)).child(finder::finder()))
             })
             .otherwise(|| when(unpaired, gate::pair).otherwise(|| when(no_space, looking).otherwise(opening)))
         }))
@@ -199,6 +199,7 @@ fn rail() -> impl IntoElement {
         view()
             .items_center()
             .py(px(8.0))
+            .child(tool("🧭", "Finder", finder::toggle))
             .child(tool("⌬", "Graph", || act(|s| navigate(Route::Graph { focus: None }, s))))
             .child(tool("⚙", "Settings", settings::open)),
     )

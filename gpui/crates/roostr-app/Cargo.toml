@@ -12,6 +12,7 @@ roostr-ui.workspace = true
 roostr-properties.workspace = true
 roostr-props.workspace = true
 roostr-editor.workspace = true
+roostr-finder.workspace = true
 roostr-sets.workspace = true
 roostr-discussion.workspace = true
 roostr-graph.workspace = true

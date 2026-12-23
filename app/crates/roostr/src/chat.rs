@@ -296,14 +296,23 @@ pub(crate) fn chat(id: String) -> impl IntoElement {
     view().flex_1().min_h(px(0.0)).child(dynamic(move || {
         let at = place.get();
         let id = id.clone();
-        Some(untracked(move || thread(Chat::open(id, at, place))))
+        Some(untracked(move || {
+            let chat = Chat::open(id, at, place);
+            if *chat.thread == *DISCUSSION {
+                ask_harness(&chat);
+            }
+            thread(chat, view())
+        }))
     }))
 }
 
-fn thread(chat: Chat) -> impl IntoElement {
-    if *chat.thread == *DISCUSSION {
-        ask_harness(&chat);
-    }
+/// A chat this app answers itself, with `between` its messages and the composer.
+pub(crate) fn chat_over(id: String, between: impl IntoElement) -> impl IntoElement {
+    let place = signal(Place::thread(DISCUSSION));
+    thread(Chat::open(id, Place::thread(DISCUSSION), place), between)
+}
+
+fn thread(chat: Chat, between: impl IntoElement) -> impl IntoElement {
     finish_runs(&chat);
     let messages = chat.messages;
     let rows = chat.clone();
@@ -338,6 +347,7 @@ fn thread(chat: Chat) -> impl IntoElement {
             .estimated_item_size(px(72.0))
             .flex_1()),
         )
+        .child(between)
         .child(when(move || about.with(|a| !a.read_only), move || composer(chat.clone(), attached)))
 }
 
