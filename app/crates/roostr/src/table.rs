@@ -40,16 +40,6 @@ const PICK: &str = "__pick";
 /// Commits come in bursts; the rows are asked for once per burst.
 const SETTLE: Duration = Duration::from_millis(400);
 
-/// The kind of view an object is, if it is one.
-pub(crate) fn kind(type_key: &str) -> Option<DataViewKind> {
-    match type_key {
-        "query" | "set" => Some(DataViewKind::Query),
-        "collection" => Some(DataViewKind::Collection),
-        "type" => Some(DataViewKind::Type),
-        _ => None,
-    }
-}
-
 /// Counts what was written, here or on another device.
 #[derive(Default)]
 struct Commits(u64);

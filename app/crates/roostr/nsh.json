@@ -9,13 +9,24 @@
   "icon": {
     "ios": "icons/ios.png"
   },
-  "schemes": ["roostr"],
+  "schemes": [
+    "roostr"
+  ],
   "links": [
-    { "host": "roostr.space", "paths": ["/app", "/app/*", "/j"] }
+    {
+      "host": "roostr.space",
+      "paths": [
+        "/app",
+        "/app/*",
+        "/j"
+      ]
+    }
   ],
   "ios": {
     "infoPlist": {
-      "MinimumOSVersion": "17.0"
+      "MinimumOSVersion": "17.0",
+      "NSCameraUsageDescription": "Roostr uses the camera when you choose Camera to add a photo or video.",
+      "NSMicrophoneUsageDescription": "Roostr uses the microphone when you record a video, or talk to it."
     },
     "launchScreen": {
       "background": "#141416"
@@ -25,7 +36,9 @@
       "NSPrivacyAccessedAPITypes": [
         {
           "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
-          "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]
+          "NSPrivacyAccessedAPITypeReasons": [
+            "CA92.1"
+          ]
         }
       ]
     }

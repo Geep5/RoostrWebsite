@@ -27,6 +27,7 @@ roostr-discussion = { path = "crates/roostr-discussion" }
 roostr-graph = { path = "crates/roostr-graph" }
 roostr-settings = { path = "crates/roostr-settings" }
 roostr-site = { path = "crates/roostr-site" }
+roostr-sheets = { path = "crates/roostr-sheets" }
 roostr-shell = { path = "crates/roostr-shell" }
 roostr-app = { path = "crates/roostr-app" }
 roostr-nostr = { path = "crates/roostr-nostr" }

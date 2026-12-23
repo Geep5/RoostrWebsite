@@ -6,6 +6,8 @@
 //! the harness (`POST /files`), which also uploads them to Blossom; this
 //! device's own replica encrypts and uploads them itself.
 
+pub mod preview;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 #[cfg(not(target_family = "wasm"))]
@@ -399,13 +401,18 @@ pub fn open_externally(bytes: Arc<Vec<u8>>, name: &str, _s: &State) -> Task<Resu
 /// Write bytes to a temp file named like the file and open it in its default app.
 #[cfg(not(target_family = "wasm"))]
 pub fn open_externally(bytes: Arc<Vec<u8>>, name: &str, s: &State) -> Task<Result<()>> {
+    let name = name.to_owned();
+    s.rt.background(async move { open_with_system(&temp_copy(&bytes, &name)?) })
+}
+
+/// The bytes in a temp file named like the file, to hand to another app.
+#[cfg(not(target_family = "wasm"))]
+pub fn temp_copy(bytes: &[u8], name: &str) -> Result<PathBuf> {
     let dir = std::env::temp_dir().join("roostr-files");
     let path = dir.join(sanitize(name));
-    s.rt.background(async move {
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(&path, bytes.as_slice())?;
-        open_with_system(&path)
-    })
+    std::fs::create_dir_all(&dir)?;
+    write_file(&path, bytes)?;
+    Ok(path)
 }
 
 /// Open `path` in the system's default app for it (Rune's `open_url` takes

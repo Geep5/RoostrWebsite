@@ -20,6 +20,8 @@ roostr-host.workspace = true
 roostr-app.workspace = true
 roostr-shell.workspace = true
 roostr-phone.workspace = true
+roostr-sheets.workspace = true
+roostr-engine.workspace = true
 roostr-replica.workspace = true
 rune.workspace = true
 futures.workspace = true
@@ -32,10 +34,8 @@ dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
-objc2-photos-ui = { version = "0.3.2", default-features = false, features = ["std", "PHPicker"] }
 objc2-quartz-core = "0.3.2"
-objc2-ui-kit = { version = "0.3.2", features = ["objc2-uniform-type-identifiers"] }
-objc2-uniform-type-identifiers = "0.3.2"
+objc2-ui-kit = "0.3.2"
 objc2-user-notifications = "0.3.2"
 
 [dev-dependencies]

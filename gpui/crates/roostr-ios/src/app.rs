@@ -36,7 +36,7 @@ use objc2_ui_kit::{
     UISceneWillConnectNotification, UIWindow, UIWindowScene, UIWindowSceneDelegate,
 };
 use roostr_core::State;
-use roostr_core::create::{PickFile, PickSource};
+
 use roostr_core::layout::SyncNow;
 use roostr_core::nav::Route;
 use roostr_phone::{links::link_path, network};
@@ -48,7 +48,7 @@ use rune::{AppSpec, Cx, El, KeyEvent, Tx, col, text};
 use crate::host::{Shell, shell};
 use crate::text_view::TextInputView;
 use crate::views::{MetalView, ViewController};
-use crate::{picker, reduce_motion, reminders};
+use crate::{reduce_motion, reminders};
 
 /// The window's size before UIKit lays it out (an iPhone's, in points).
 const SIZE: (f32, f32) = (390., 844.);
@@ -91,10 +91,7 @@ fn start(signals: Option<Signals>) -> (State, Option<ReplicaBackend>) {
         let backend = backend.clone();
         move |_| backend.resume()
     })));
-    s.pick_file = Some(PickFile {
-        pick: Rc::new(picker::pick),
-        sources: &[PickSource::Photos, PickSource::Camera, PickSource::Files],
-    });
+    s.pick_file = Some(roostr_sheets::pickers());
     roostr_app::register(&mut s);
     roostr_phone::reminders::follow(backend.clone(), &mut s);
     if let Some(Signals {

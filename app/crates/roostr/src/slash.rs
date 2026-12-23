@@ -11,7 +11,6 @@ use nsh_base::rich_editor::extensions::suggestion::{
 use nsh_base::rich_editor::state::{Plugin, Transaction};
 use nsh_base::rich_editor::view::{EditorSession, SessionEventKind};
 use nsh_base::{button, theme};
-use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
 use roostr_core::objects::{object_icon, relation_emoji};
 use roostr_core::relations::{empty_value_for, object_space_id, space_relations};
@@ -21,7 +20,7 @@ use roostr_page::insert;
 use roostr_props::rows::row_label;
 
 use crate::chat::panel;
-use crate::files::upload;
+use crate::files::{Want, choose as choose_files, upload};
 use crate::live::{act, peek, read};
 use crate::props::{Pick, picks, plain};
 
@@ -234,12 +233,9 @@ fn put_here(session: &EditorSession, held: &[Block]) {
 /// The picked files as File objects, each a block; what fails says so.
 fn add_files(page: String, session: EditorSession, typed: Range<usize>, trouble: Signal<String>) {
     change(&session, |tr| tr.delete(typed.start, typed.end).is_ok());
-    let mut request = FilePickRequest::default();
-    request.limit = 20;
-    let picked = pick_files(request);
     spawn(async move {
-        for file in picked.await {
-            put_file(&page, &session, file.name, file.mime, file.data.bytes().to_vec(), trouble).await;
+        for file in choose_files(Want::Files).await {
+            put_file(&page, &session, file.name, file.mime, file.bytes, trouble).await;
         }
     });
 }
