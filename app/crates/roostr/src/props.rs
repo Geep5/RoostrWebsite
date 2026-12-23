@@ -12,6 +12,7 @@ use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, object_icon, relation_emoji};
 use roostr_core::options::add_option;
+use roostr_core::page_find;
 use roostr_core::relations::{
     FORMAT_NAMES, create_relation, empty_value_for, format_glyph, object_space_id, space_relations,
 };
@@ -187,6 +188,28 @@ fn rows(object: &Object, viewed: &HashSet<String>, added: &HashSet<String>, s: &
     out
 }
 
+/// What finding text in the page reads of its properties: their names and what they say.
+pub(crate) fn texts(id: &str, s: &State) -> Vec<(String, String)> {
+    let Some(object) = s.store.object(id) else { return Vec::new() };
+    let mut out = Vec::new();
+    for rel in rows(&object, &HashSet::new(), &HashSet::new(), s).into_iter().flat_map(|s| s.1) {
+        out.push((page_find::prop_name(&rel.key), row_label(&rel)));
+        let value = object.field(&rel.key);
+        let line = match rel.format.as_str() {
+            _ if is_secret_field(&rel.key) || rel.key == "served_by" => String::new(),
+            "checkbox" => String::new(),
+            "object" => object_ids(value).iter().map(|id| link_name(&s.store, id)).collect::<Vec<_>>().join(", "),
+            "tag" | "status" => string_items(value).join(", "),
+            "date" => value.and_then(|v| v.int_value).filter(|ms| *ms != 0).map(date_label).unwrap_or_default(),
+            _ => plain_text(value),
+        };
+        if !line.is_empty() {
+            out.push((page_find::prop_value(&rel.key, 0), line));
+        }
+    }
+    out
+}
+
 fn named(icon: String, name: String) -> View {
     view().flex_row().items_start().gap(px(8.0)).py(px(3.0)).child(
         view()
@@ -205,7 +228,16 @@ fn row(cell: Cell) -> impl IntoElement {
     let gone = cell.clone();
     named(icon, row_label(&cell.rel))
         .group()
-        .child(view().flex_1().min_w(px(0.0)).min_h(px(24.0)).justify_center().child(editor(cell.clone())))
+        .bg(crate::find::wash(page_find::prop_name(&cell.rel.key)))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(24.0))
+                .justify_center()
+                .bg(crate::find::wash(page_find::prop_value(&cell.rel.key, 0)))
+                .child(editor(cell.clone())),
+        )
         .child((!cell.rel.read_only && !cell.locked).then(|| {
             button()
                 .accessibility_label(format!("Remove {}", row_label(&cell.rel)))

@@ -14,6 +14,7 @@ use nsh_core::element::palette::{self, Hue};
 use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, type_icon};
+use roostr_core::page_find::{self, cell_of};
 use roostr_core::relations::object_space_id;
 use roostr_core::types::{QueryRow, RelationDef, Value};
 use roostr_core::{State, StoreEvent, api, options};
@@ -221,6 +222,16 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
             (true, n) => format!("{n} objects"),
         })
     };
+    let scroller = component_ref::<nsh_base::DataTable>();
+    let grid_shown = computed(move || layout.with(|l| !matches!(l.as_str(), "kanban" | "calendar" | "gallery")));
+    crate::find::source(&id, 1, move || spots(&shown.get().0, spec, grid_shown.get()), move |hit| {
+        let Some((row, key)) = cell_of(&hit.spot) else { return };
+        let at = shown.with_untracked(|r| r.0.loaded.rows.iter().position(|r| r.id == row));
+        if let (Some(at), Some(table)) = (at, scroller.api::<nsh_base::DataTableApi>()) {
+            table.scroll_to_row(at as u32, None);
+            table.scroll_to_column(key.to_owned(), None);
+        }
+    });
     view()
         .flex_1()
         .min_h(px(0.0))
@@ -256,7 +267,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
                 "kanban" => board(spec, shown).into_element(),
                 "calendar" => month(spec, shown).into_element(),
                 "gallery" => gallery(spec, shown).into_element(),
-                _ => grid(id, Look { spec, shown, chosen, picked, holds: kind == DataViewKind::Collection }, loading, move || load(true, true)).into_element(),
+                _ => grid(id, Look { spec, shown, chosen, picked, holds: kind == DataViewKind::Collection, scroller }, loading, move || load(true, true)).into_element(),
             }))
         }))
 }
@@ -291,10 +302,11 @@ struct Look {
     picked: Picked,
     /// A collection: its rows can be taken out of it.
     holds: bool,
+    scroller: ComponentRef<nsh_base::DataTable>,
 }
 
 fn grid(id: String, with: Look, loading: Signal<bool>, more: impl Fn() + 'static) -> impl IntoElement {
-    let Look { spec, shown, chosen, picked, holds } = with;
+    let Look { spec, shown, chosen, picked, holds, scroller } = with;
     // The cell being changed: its row and its property.
     let editing = signal(None::<(String, String)>);
     let at = signal(None::<Point<Points>>);
@@ -316,6 +328,7 @@ fn grid(id: String, with: Look, loading: Signal<bool>, more: impl Fn() + 'static
     let layout = Rc::new(Layout { id, widths: RefCell::default(), order: RefCell::default(), turn: Cell::new(0) });
     let moved = layout.clone();
     let table = data_table()
+        .component_ref(&scroller)
         .flex_1()
         .columns(columns)
         .data(rows)
@@ -411,6 +424,24 @@ fn texts(held: &Held, spec: Memo<Option<Spec>>) -> DataTableRows {
     out
 }
 
+/// The cells as finding text reads them, row by row; cards show their names.
+fn spots(held: &Held, spec: Memo<Option<Spec>>, cells: bool) -> Vec<(String, String)> {
+    let cols = spec.with(|s| s.as_ref().filter(|_| cells).map(|s| s.cols.clone()).unwrap_or_default());
+    let mut out = Vec::new();
+    peek(|s| {
+        for row in &held.loaded.rows {
+            out.push((page_find::cell(&row.id, "name"), row_name(row)));
+            for col in cols.iter().filter(|c| format_of(&held.relations, &c.key) != "checkbox") {
+                let text = one_line(&cell_value(s, row, &col.key, &held.relations, &held.loaded.serving));
+                if !text.is_empty() {
+                    out.push((page_find::cell(&row.id, &col.key), text));
+                }
+            }
+        }
+    });
+    out
+}
+
 pub(crate) fn one_line(line: &str) -> String {
     line.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -480,6 +511,8 @@ fn cell(held: &Held, at: &DataTableCell, picked: Picked, editing: Signal<Option<
     let Some(row) = held.loaded.rows.get(at.row as usize) else {
         return boxed.into_element();
     };
+    let found = crate::find::wash(page_find::cell(&row.id, &at.key));
+    let boxed = boxed.bg(found);
     let key = at.key.as_ref();
     if key == PICK {
         return rows::pick_box(row.id.clone(), row_name(row), picked);
@@ -487,6 +520,7 @@ fn cell(held: &Held, at: &DataTableCell, picked: Picked, editing: Signal<Option<
     if key == "name" {
         let id = row.id.clone();
         return button()
+            .bg(found)
             .flex_1()
             .h_full()
             .flex_row()

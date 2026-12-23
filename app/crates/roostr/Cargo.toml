@@ -14,6 +14,7 @@ roostr-files.workspace = true
 roostr-nostr.workspace = true
 roostr-map.workspace = true
 roostr-props.workspace = true
+roostr-replica.workspace = true
 roostr-views.workspace = true
 roostr-page.workspace = true
 roostr-rt.workspace = true
@@ -37,11 +38,9 @@ env_logger = "0.11"
 [target.'cfg(target_os = "ios")'.dependencies]
 nsh-platform-apple.workspace = true
 roostr-phone.workspace = true
-roostr-replica.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 roostr-engine.workspace = true
-roostr-replica.workspace = true
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = [
@@ -53,6 +52,9 @@ web-sys = { version = "0.3", features = [
     "VisibilityState",
     "Window",
 ] }
+
+[build-dependencies]
+chrono.workspace = true
 
 [dev-dependencies]
 nsh-engine.workspace = true

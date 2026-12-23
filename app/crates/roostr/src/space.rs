@@ -6,13 +6,14 @@ use nsh_core::prelude::*;
 use roostr_account::local::{JoinRequest, clear_join_request, list_join_requests};
 use roostr_account::space::{self, binned_name, default_type, default_types, is_owner};
 use roostr_core::objects::object_icon;
+use roostr_props::rows::date_label;
 use roostr_core::types::{QueryRow, Value, field_str};
 use roostr_core::{State, api};
 use roostr_rt::Task;
 
 use crate::live::{act, peek, read};
 use crate::props::{Pick, picks, popped};
-use crate::settings::{copied, field, heading, hint, line, quiet, says, sure};
+use crate::settings::{copied, face, field, heading, hint, line, quiet, says, sure};
 use crate::shell::icon;
 
 /// Tells `why` when `task` fails; what it wrote comes back with the store.
@@ -51,6 +52,7 @@ pub(crate) fn page(id: String) -> impl IntoElement {
             .px(px(48.0))
             .pt(px(36.0))
             .pb(px(60.0))
+            .child(crate::install::card())
             .child(
                 view().flex_row().items_center().gap(px(12.0)).child(icon(move || head.get(), 38.0)).child(
                     input()
@@ -110,14 +112,23 @@ fn makes(id: String, why: Signal<String>) -> impl IntoElement {
 fn people(id: String, own: Memo<bool>, why: Signal<String>) -> impl IntoElement {
     let of = id.clone();
     let members = computed(move || read(|s| s.store.space(&of).map(|c| c.members.clone()).unwrap_or_default()));
+    let key = {
+        let of = id.clone();
+        computed(move || read(|s| s.store.space(&of).map(|c| c.key_id).unwrap_or_default()))
+    };
     let asks = signal(Vec::<JoinRequest>::new());
+    // Why the requests to join can't be shown.
+    let unheard = signal(String::new());
     let of = id.clone();
     let load = move || {
         let (asked, of) = (peek(list_join_requests), of.clone());
         spawn(async move {
-            // Nothing here holds requests: there are none to show.
-            if let Ok(all) = asked.await {
-                asks.set(all.into_iter().filter(|r| r.space == of).collect());
+            match asked.await {
+                Ok(all) => {
+                    asks.set(all.into_iter().filter(|r| r.space == of).collect());
+                    unheard.set(String::new());
+                }
+                Err(error) => unheard.set(format!("Requests to join can't be shown: {error}")),
             }
         });
     };
@@ -158,7 +169,7 @@ fn people(id: String, own: Memo<bool>, why: Signal<String>) -> impl IntoElement 
             .into_iter()
             .map(|m| {
                 let (id, npub) = (takes.clone(), m.npub.clone());
-                let row = line().child(text(short(&m.npub)).text_size(px(13.5)).flex_1()).child(hint(m.role));
+                let row = line().child(whole_key(&m.npub, 13.5).flex_1()).child(hint(m.role));
                 match own {
                     true => row.child(sure("Remove", "Remove them?", move || tell(act(|s| api::space::member_remove(&id, &npub, s)), why))),
                     false => row,
@@ -178,9 +189,21 @@ fn people(id: String, own: Memo<bool>, why: Signal<String>) -> impl IntoElement 
             .map(|ask| {
                 let (yes, no) = (ask.clone(), ask.clone());
                 let (let_in, turn_down) = (answer.clone(), answer.clone());
-                let name = ask.name.filter(|n| !n.is_empty()).unwrap_or_else(|| short(&ask.requester_npub));
+                let name = ask.name.filter(|n| !n.is_empty());
+                let when = date_label(ask.at as i64);
+                let known = name.is_some();
+                let who = view()
+                    .flex_1()
+                    .min_w(px(160.0))
+                    .child(match name {
+                        Some(name) => text(format!("{name} asks to join")).text_size(px(13.5)).into_element(),
+                        None => whole_key(&ask.requester_npub, 13.5).into_element(),
+                    })
+                    .child(known.then(|| whole_key(&ask.requester_npub, 12.0).opacity(0.7)));
                 line()
-                    .child(text(format!("{name} asks to join")).text_size(px(13.5)).flex_1())
+                    .child(face(ask.picture.unwrap_or_default(), 30.0))
+                    .child(who)
+                    .child(hint(when))
                     .child(quiet("Let in", move || let_in(yes.clone(), true)))
                     .child(quiet("No", move || turn_down(no.clone(), false)))
                     .into_element()
@@ -193,6 +216,10 @@ fn people(id: String, own: Memo<bool>, why: Signal<String>) -> impl IntoElement 
         .child(heading("People"))
         .child(list)
         .child(asking)
+        .child(when(move || own.get() && unheard.with(|u| !u.is_empty()), move || {
+            let load = load.clone();
+            line().child(says(unheard, true)).child(quiet("Try again", load))
+        }))
         .child(when(move || own.get(), move || {
             let (add, press, link, turns) = (add.clone(), add.clone(), link.clone(), turns.clone());
             view()
@@ -207,8 +234,16 @@ fn people(id: String, own: Memo<bool>, why: Signal<String>) -> impl IntoElement 
                     "Change it for everyone?",
                     move || tell(act(|s| api::space::key_rotate(&turns, s)), why),
                 )))
-                .child(hint("Someone removed can't read what is written after; the key changes by itself then."))
+                .child(hint(move || {
+                    SharedString::from(format!("This is key {}. It changes by itself when someone is removed: they can't read what is written after.", key.get()))
+                }))
         }))
+}
+
+/// Someone's public key, cut short; whole when the pointer rests on it.
+fn whole_key(npub: &str, size: f32) -> View {
+    let whole = npub.to_owned();
+    view().tooltip(crate::tips::says(move || whole.clone())).child(text(short(npub)).text_size(px(size)))
 }
 
 fn short(npub: &str) -> String {
@@ -265,7 +300,13 @@ fn binned(id: String, why: Signal<String>) -> impl IntoElement {
     view().gap(px(10.0)).child(heading("Bin")).child(list)
 }
 
+/// Deleting or leaving the space; the last space of an account stays.
 fn end(id: String, own: Memo<bool>, why: Signal<String>) -> impl IntoElement {
+    let last = computed(|| read(|s| s.store.channels.len() < 2));
+    when(move || own.get() && last.get(), || hint("This is your only space, so it can't be deleted.")).otherwise(move || parting(id.clone(), own, why))
+}
+
+fn parting(id: String, own: Memo<bool>, why: Signal<String>) -> impl IntoElement {
     let typed = signal(String::new());
     let busy = signal(false);
     let of = id.clone();

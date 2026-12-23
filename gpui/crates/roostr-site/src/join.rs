@@ -6,10 +6,8 @@
 use std::collections::HashMap;
 
 use roostr_core::State;
-use roostr_core::harness::HarnessError;
-use roostr_core::invite::{SpaceJoinLink, decode_join_link};
+use roostr_core::invite::{SpaceJoinLink, ask, can_ask, decode_join_link};
 use roostr_core::nav::{self, Route};
-use roostr_rt::BoxFuture;
 use roostr_ui::color::rgb;
 use roostr_ui::ty::Weights as _;
 use roostr_ui::{ScrollArea, Theme, ty};
@@ -22,8 +20,6 @@ use crate::{JOIN_SCROLL, scroll_root, track_scroll};
 
 /// The page's root element: its size is the page's viewport.
 const ROOT: &str = "site-join";
-
-const SEND_PATH: &str = "/join-requests/send";
 
 fn muted() -> Color {
     rgb(0x98989d)
@@ -45,15 +41,7 @@ fn request_of<'a>(s: &'a State, blob: &str) -> Option<&'a Request> {
     s.get::<JoinPages>()?.0.get(blob)
 }
 
-/// The web page's `hasKey`: this app reaches the daemon's identity through the harness (the
-/// service token stands in for browser pairing), or, in replica mode, this device holds a key.
-fn has_key(s: &State) -> bool {
-    s.harness.is_some()
-        || (roostr_core::account::account(s).is_some()
-            && s.store.settings.as_ref().is_some_and(|x| x.has_key))
-}
-
-/// `request()`: only offered when this app holds an identity ([`has_key`]): the replica's
+/// `request()`: only offered when this app holds an identity ([`can_ask`]): the replica's
 /// own, or the harness's.
 pub(crate) fn request(s: &mut State, blob: &str) {
     let Some(link) = decode_join_link(blob) else {
@@ -62,19 +50,13 @@ pub(crate) fn request(s: &mut State, blob: &str) {
     if request_of(s, blob).is_some_and(|r| r.busy) {
         return;
     }
-    let send: BoxFuture<anyhow::Result<()>> =
-        if let Some(account) = roostr_core::account::account(s) {
-            account.send_join_request(&link)
-        } else if let Some(harness) = s.harness.clone() {
-            let body = serde_json::to_value(&link).expect("join link serializes");
-            Box::pin(async move { harness.post_json(SEND_PATH, &body).await.map(|_| ()) })
-        } else {
-            return;
-        };
+    if !can_ask(s) {
+        return;
+    }
+    let sending = ask(&link, s);
     let entry = s.slot::<JoinPages>().0.entry(blob.to_string()).or_default();
     entry.busy = true;
     entry.error.clear();
-    let sending = s.rt.background(send);
     let blob = blob.to_string();
     s.rt.spawn(async move |cx| {
         let result = sending.await;
@@ -82,23 +64,12 @@ pub(crate) fn request(s: &mut State, blob: &str) {
             let entry = s.slot::<JoinPages>().0.entry(blob).or_default();
             match result {
                 Ok(()) => entry.sent = true,
-                Err(error) => entry.error = error_message(&error),
+                Err(error) => entry.error = error.to_string(),
             }
             entry.busy = false;
         });
     })
     .detach();
-}
-
-/// The web shows the harness's answer text, or `Cannot send join request (status)`.
-fn error_message(error: &anyhow::Error) -> String {
-    match error.downcast_ref::<HarnessError>() {
-        Some(e) if e.message == format!("{SEND_PATH}: HTTP {}", e.status) => {
-            format!("Cannot send join request ({})", e.status)
-        }
-        Some(e) => e.message.clone(),
-        None => error.to_string(),
-    }
 }
 
 fn heading(s: String) -> El {
@@ -217,7 +188,7 @@ fn card(s: &State, blob: &str, max_width: f32) -> El {
     card = card.child(muted_text(
         "This link grants nothing by itself — the owner approves each request.".into(),
     ));
-    card = if has_key(s) {
+    card = if can_ask(s) {
         let blob = blob.to_string();
         let label = if state.busy {
             "Sending…"

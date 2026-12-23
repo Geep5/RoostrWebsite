@@ -20,6 +20,7 @@ use nsh_base::rich_editor::view::{
 };
 use nsh_base::{input, theme};
 use nsh_core::prelude::*;
+use roostr_core::page_find::TITLE as TITLE_SPOT;
 use roostr_core::store::ObjectSlot;
 use roostr_core::types::{Block, Object, Value, pos};
 use roostr_core::{JsonMap, State, api};
@@ -107,6 +108,7 @@ fn title(id: String) -> impl IntoElement {
         })
     });
     let (now, left, done) = (typed.clone(), typed.clone(), typed.clone());
+    crate::find::source(&id, 0, move || vec![(TITLE_SPOT.to_owned(), stored.get())], |_| {});
     view()
         .flex_row()
         .items_center()
@@ -120,6 +122,8 @@ fn title(id: String) -> impl IntoElement {
                 .value(move || now.get().unwrap_or_else(|| stored.get()))
                 .on_change(move |t: &str| typed.set(t.replace('\n', " ")))
                 .on_blur(move || left.done())
+                .bg(crate::find::wash(TITLE_SPOT.to_owned()))
+                .rounded(px(6.0))
                 .placeholder("Untitled")
                 .label("Name")
                 .text_size(px(30.0))
@@ -223,13 +227,16 @@ impl Body {
         let mut plugins = roostr_page::keys::plugins(Arc::new(move |block| open.is_open(block)));
         plugins.push(history(Default::default()));
         plugins.push(toggles.plugin());
+        let marks = crate::find::Marks::default();
+        plugins.push(marks.plugin());
         // Before the page's keys: Return picks from an open menu.
         plugins.insert(0, crate::slash::plugin());
         let config = EditorStateConfig::new(schema().clone())
             .doc(to_doc(blocks))
             .plugins(plugins);
         let state = EditorState::create(config).expect("a page's document is valid");
-        let session = EditorSession::new(state, views(id, toggles));
+        let session = EditorSession::new(state, views(id, toggles.clone()));
+        crate::find::body(id, &session, &toggles, marks);
         let body = Rc::new(Body {
             id: id.to_owned(),
             session: session.clone(),

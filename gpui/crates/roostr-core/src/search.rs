@@ -2,7 +2,7 @@
 
 use serde_json::{Value as Json, json};
 
-use crate::State;
+use crate::{State, TypeDef};
 use crate::objects::kind_name;
 use crate::relations::current_space_id;
 use crate::types::{QueryRow, SYSTEM_TYPE_KEYS};
@@ -121,4 +121,90 @@ pub fn asks(query: &str, chips: &[String], s: &State) -> Json {
         return json!({ "filters": filters, "sorts": [{ "key": "updatedAt", "type": "desc" }], "limit": RECENT_LIMIT });
     }
     json!({ "textQuery": q, "filters": scope_filters(&space, first, &[]), "limit": SEARCH_LIMIT })
+}
+
+/// A type to narrow a search to, and how many results are of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chip {
+    pub key: String,
+    pub name: String,
+    /// Unknown while nothing is asked.
+    pub count: Option<usize>,
+}
+
+/// The types a search can be narrowed to: the space's while nothing is asked, else those of
+/// the results, most first.
+pub fn chips(query: &str, results: &[QueryRow], s: &State) -> Vec<Chip> {
+    if query.trim().is_empty() {
+        let space = current_space_id(s);
+        let types = s.store.types.iter().filter(|t| t.space == space);
+        return types
+            .map(|t| Chip {
+                key: t.key.clone(),
+                name: type_name(s, &t.key),
+                count: None,
+            })
+            .collect();
+    }
+    let mut out: Vec<Chip> = Vec::new();
+    for r in results {
+        match out.iter_mut().find(|c| c.key == r.type_key) {
+            Some(chip) => chip.count = chip.count.map(|n| n + 1),
+            None => out.push(Chip {
+                key: r.type_key.clone(),
+                name: type_name(s, &r.type_key),
+                count: Some(1),
+            }),
+        }
+    }
+    out.sort_by_key(|c| (std::cmp::Reverse(c.count), c.name.to_lowercase()));
+    out
+}
+
+/// The results shown: with a query, the picked chips narrow them here (without one, the store
+/// did).
+pub fn narrowed(results: &[QueryRow], query: &str, chips: &[String]) -> Vec<QueryRow> {
+    let keep = |r: &&QueryRow| {
+        query.trim().is_empty() || chips.is_empty() || chips.contains(&r.type_key)
+    };
+    results.iter().filter(keep).cloned().collect()
+}
+
+/// The space's types whose name holds the query, at most five; none while chips are picked.
+pub fn matching_types(query: &str, chips: &[String], s: &State) -> Vec<TypeDef> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() || !chips.is_empty() {
+        return Vec::new();
+    }
+    let space = current_space_id(s);
+    let named = |t: &&TypeDef| {
+        let name = if t.name.is_empty() { &t.key } else { &t.name };
+        t.space == space && name.to_lowercase().contains(&q)
+    };
+    s.store.types.iter().filter(named).take(5).cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(kind: &str) -> QueryRow {
+        QueryRow {
+            type_key: kind.into(),
+            ..QueryRow::default()
+        }
+    }
+
+    #[test]
+    fn results_are_narrowed_to_the_types_picked_and_counted_whole() {
+        let s = State::unopened();
+        let found = [row("task"), row("page"), row("task")];
+        let all = chips("x", &found, &s);
+        let counted: Vec<_> = all.iter().map(|c| (c.key.as_str(), c.count)).collect();
+        assert_eq!(counted, [("task", Some(2)), ("page", Some(1))]);
+        assert_eq!(narrowed(&found, "x", &["page".into()]).len(), 1);
+        assert_eq!(narrowed(&found, "x", &[]).len(), 3);
+        // Nothing asked: the store already narrowed them.
+        assert_eq!(narrowed(&found, "", &["page".into()]).len(), 3);
+    }
 }

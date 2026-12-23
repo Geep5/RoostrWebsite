@@ -1,31 +1,20 @@
 //! What vault the app opens with.
 
+#[cfg(not(target_family = "wasm"))]
+mod desktop;
 #[cfg(target_family = "wasm")]
 mod router;
 #[cfg(target_family = "wasm")]
 mod web;
 
-#[cfg(not(target_family = "wasm"))]
-use std::sync::Arc;
-
 use roostr_core::State;
-use roostr_core::nav::Route;
+use roostr_core::nav::{Route, SitePage};
 
-/// The state over this computer's store (`GLON_DATA`, `ROOSTR_API`).
+/// The state over this computer's store (`GLON_DATA`, `ROOSTR_API`) or this app's own copy.
 #[cfg(not(target_family = "wasm"))]
 pub fn state() -> State {
-    use roostr_core::daemon::{DaemonBackend, DaemonConfig};
-    use roostr_core::harness::Harness;
-    let mut s = match DaemonConfig::from_env() {
-        Ok(config) => {
-            let harness = Arc::new(Harness::new(config.clone()));
-            State::new(Arc::new(DaemonBackend::new(config)), Some(harness))
-        }
-        Err(error) => {
-            log::error!("no store: {error:#}");
-            State::unopened()
-        }
-    };
+    let mut s = State::unopened();
+    desktop::open(&mut s);
     // A test run: the account's shared tabs stay as they are.
     if std::env::var_os("ROOSTR_ALONE").is_some() {
         s.nav.set_alone();
@@ -35,8 +24,26 @@ pub fn state() -> State {
     s
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use desktop::chosen;
+#[cfg(target_family = "wasm")]
+pub(crate) use web::chosen;
 #[cfg(target_family = "wasm")]
 pub use web::state;
+
+/// Tries to open the vault once more.
+pub(crate) fn again() {
+    crate::live::act(|s| {
+        if !matches!(s.get::<Stage>(), Some(Stage::Failed(_))) {
+            return s.store.reconnect();
+        }
+        #[cfg(not(target_family = "wasm"))]
+        desktop::open(s);
+        // A page that could not open starts over whole.
+        #[cfg(target_family = "wasm")]
+        web::reload();
+    });
+}
 
 /// Where opening the vault stands, before its store has anything to show.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,6 +64,13 @@ struct Asked(Option<Route>);
 fn register(s: &mut State, path: Option<String>) {
     s.slot::<Asked>().0 = path.map(|p| Route::parse(&p));
     s.on_poll(settle);
+    // What was opened lately comes first where objects are looked up.
+    s.on_nav(|s, _| {
+        if let Route::Object(id) = s.nav.route().clone() {
+            roostr_core::recent::mark_opened(&id, s);
+        }
+    });
+    crate::moves::register(s);
     roostr_files::register(s);
     crate::table::register(s);
     crate::chat::register(s);
@@ -65,6 +79,13 @@ fn register(s: &mut State, path: Option<String>) {
 /// Once the vault loaded: the space shown last (or the first), the page asked for at launch, a
 /// space's top pin where nothing is open, and no tab of another space.
 fn settle(s: &mut State) -> bool {
+    // A link to join a space shows whatever the vault holds, or does not hold yet.
+    if let Some(Route::Site(SitePage::Join(blob))) = &s.slot::<Asked>().0 {
+        let blob = blob.clone();
+        s.slot::<Asked>().0 = None;
+        crate::join::ask(s, blob);
+        return true;
+    }
     if !s.store.loaded || s.store.channels.is_empty() {
         return false;
     }
