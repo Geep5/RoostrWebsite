@@ -1,6 +1,7 @@
 //! Files going with a message and files a message shows.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use anyhow::anyhow;
 use base64::prelude::*;
@@ -47,8 +48,14 @@ struct Loaded {
 struct Known(HashMap<String, Signal<Option<Loaded>>>);
 
 /// A picture's bytes as the image element takes them.
-fn data_url(mime: &str, bytes: &[u8]) -> SharedString {
+pub(crate) fn data_url(mime: &str, bytes: &[u8]) -> SharedString {
     format!("data:{mime};base64,{}", BASE64_STANDARD.encode(bytes)).into()
+}
+
+/// The iPhone's own pickers. NSH's have no camera, and leave out videos.
+#[cfg(target_os = "ios")]
+pub(crate) fn register(s: &mut State) {
+    s.pick_file = Some(roostr_sheets::pickers());
 }
 
 /// The system's dialog for files, for whatever asks the state for one.
@@ -172,6 +179,68 @@ pub(crate) async fn upload(name: String, mime: String, bytes: Vec<u8>, space: St
         Ok(id) if !id.is_empty() => Ok(id),
         failed => Err(add_failure_text(&failed.err().unwrap_or_else(|| anyhow!("no File was made")), &name)),
     }
+}
+
+/// The picture that was copied, as a file; none when it is something else.
+pub(crate) async fn copied() -> Option<PickedFile> {
+    let picture = clipboard_image().await?;
+    let (about, data) = picture.url.strip_prefix("data:")?.split_once(";base64,")?;
+    let kind = about.strip_prefix("image/")?;
+    Some(PickedFile {
+        name: roostr_core::create::pasted_name(kind),
+        mime: about.to_owned(),
+        bytes: BASE64_STANDARD.decode(data).ok()?,
+    })
+}
+
+/// What the button that saves a file says: an iPhone's sheet also hands it to other apps.
+pub(crate) const SAVE: &str = if cfg!(target_os = "ios") { "Share or save" } else { "Save a copy" };
+
+/// Says in `trouble` why `done` failed, whether or not the view that asked is still there.
+fn tell(done: impl Future<Output = anyhow::Result<()>> + 'static, trouble: Signal<String>) {
+    trouble.set(String::new());
+    Owner::detached().run(|| {
+        spawn(async move {
+            if let Err(why) = done.await {
+                trouble.try_set(why.to_string());
+            }
+        })
+    });
+}
+
+/// Shows a file in the app this device has for it.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn open(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    tell(peek(|s| roostr_files::open_externally(bytes, &name, s)), trouble);
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn open(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    let copy = peek(|s| s.rt.background(async move { roostr_files::temp_copy(&bytes, &name) }));
+    tell(async move { Ok(roostr_sheets::open(&copy.await?)) }, trouble);
+}
+
+/// Saves a file where the person says.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub(crate) fn save(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    let asked = pick_save_path(nsh_core::file_dialog::SaveDialog::new().file_name(name));
+    let save = async move {
+        let Some(path) = asked.await.map_err(anyhow::Error::msg)? else { return Ok(()) };
+        peek(|s| s.rt.background(async move { roostr_files::write_file(&path, &bytes) })).await
+    };
+    tell(save, trouble);
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn save(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    let copy = peek(|s| s.rt.background(async move { roostr_files::temp_copy(&bytes, &name) }));
+    tell(async move { Ok(roostr_sheets::share(&copy.await?)) }, trouble);
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn save(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    let saved = roostr_core::web::download(&bytes, &name, &roostr_files::download_mime(&name));
+    tell(async move { saved }, trouble);
 }
 
 /// The files going with the next message.

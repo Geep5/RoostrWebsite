@@ -7,12 +7,13 @@ use nsh_testing::Headless;
 use serde_json::{Value, json};
 
 pub struct Store {
+    at: String,
     token: String,
 }
 
 impl Store {
     pub fn call(&self, path: &str, body: Option<Value>) -> Value {
-        let url = format!("http://127.0.0.1:7333{path}");
+        let url = format!("{}{path}", self.at);
         let auth = format!("Bearer {}", self.token);
         let reply = match body {
             Some(body) => ureq::post(url).header("Authorization", auth).send_json(body),
@@ -25,11 +26,13 @@ impl Store {
         self.call("/api/mutate", Some(body))
     }
 
-    /// A store with the token of this computer's, and the first space in it.
+    /// This computer's store, or the one the app is told to use (`ROOSTR_API`, `GLON_DATA`),
+    /// and the first space in it.
     pub fn open() -> (Self, Value) {
-        let home = std::env::var("HOME").unwrap();
-        let token = std::fs::read_to_string(format!("{home}/.glon/api-token")).unwrap();
-        let store = Store { token: token.trim().to_owned() };
+        let at = std::env::var("ROOSTR_API").unwrap_or_else(|_| "http://127.0.0.1:7333".to_owned());
+        let data = std::env::var("GLON_DATA").unwrap_or_else(|_| format!("{}/.glon", std::env::var("HOME").unwrap()));
+        let token = std::fs::read_to_string(format!("{data}/api-token")).unwrap();
+        let store = Store { at, token: token.trim().to_owned() };
         let spaces = store.call("/api/channels", None);
         let space = spaces.as_array().or(spaces["channels"].as_array()).unwrap()[0]["id"].clone();
         (store, space)
