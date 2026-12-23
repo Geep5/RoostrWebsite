@@ -488,6 +488,39 @@ fn a_part_of_the_account_gets_what_a_view_shows() {
     let vault = Arc::new(lite);
     let mut shown = app(&vault, "view");
     until(&mut shown, "the members asked for", |_| got(&vault).contains(&"far".to_owned()));
+    // What can be added is the whole space's.
+    assert!(!got(&vault).contains(&SPACE.to_owned()));
+    shown.press("text:+ Add object").unwrap();
+    until(&mut shown, "the space asked for", |_| got(&vault).contains(&SPACE.to_owned()));
+}
+
+#[test]
+fn a_link_s_menu_gets_the_whole_space() {
+    let mut objects = tasks(1);
+    objects.push(collection(&["t0"], &[("viewRelations", list(&["about"]))]));
+    let mut lite = Vault::holding(objects);
+    lite.lite = Some(Mutex::default());
+    let vault = Arc::new(lite);
+    let mut app = app(&vault, "view");
+    until(&mut app, "the row", |app| app.shows("Task 0"));
+    app.press("label:About of Task 0").unwrap();
+    until(&mut app, "the space asked for", |_| vault.lite.as_ref().unwrap().lock().unwrap().contains(&SPACE.to_owned()));
+}
+
+#[test]
+fn a_name_typed_and_left_is_an_object_too() {
+    let mut objects = tasks(1);
+    objects.push(collection(&["t0"], &[]));
+    let vault = Arc::new(Vault::holding(objects));
+    let mut app = app(&vault, "view");
+    until(&mut app, "the row", |app| app.shows("Task 0"));
+    app.press("text:+ New object").unwrap();
+    app.type_text("label:New object's name", "Left").unwrap();
+    app.press("text:+ Add object").unwrap();
+    until(&mut app, "made", |_| vault.objects.lock().unwrap().iter().any(|o| o.field_str("name") == "Left"));
+    until(&mut app, "in the collection", |_| vault.field("view", "collectionIds").is_some_and(|v| v.items().len() == 2));
+    app.wait(Duration::from_millis(500)).unwrap();
+    assert_eq!(vault.objects.lock().unwrap().iter().filter(|o| o.field_str("name") == "Left").count(), 1);
 }
 
 #[test]
@@ -528,8 +561,9 @@ fn cards_have_a_menu_and_a_signed_out_login_its_repair() {
     app.wait_for("Open in new tab").unwrap();
     app.press("text:Remove from this collection").unwrap();
     until(&mut app, "taken out", |_| vault.field("view", "collectionIds") == Some(list(&["t0", "login"])));
+    until(&mut app, "its card gone", |app| !app.shows("Task 1"));
     app.press("text:Signed out of Shop").unwrap();
-    app.wait_for("Shop · needs login").unwrap();
+    until(&mut app, "its repair", |app| app.shows("Shop · needs login"));
 }
 
 #[test]
@@ -671,6 +705,7 @@ fn a_filter_offers_what_its_property_links_and_a_link_opens_beside() {
     app.press("text:Filter").unwrap();
     app.press("text:+ Add filter").unwrap();
     app.type_text("label:Search", "About\n").unwrap();
+    until(&mut app, "the filter", |app| app.shows("Choose…"));
     app.press("text:Choose…").unwrap();
     app.type_text("label:Search", "t").unwrap();
     app.wait(Duration::from_millis(200)).unwrap();

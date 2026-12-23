@@ -58,6 +58,24 @@ fn lines_are_held_and_worked_on() {
         app.wait_for("Select all").unwrap();
         app.press("Duplicate").unwrap();
         saved(&mut app, &store, &id, &["Hens", "Eggs", "Feed", "Feed", "Water"]);
+        // The rest a block's menu has is there too.
+        app.wait(Duration::from_millis(500)).unwrap();
+        app.press("text:More").unwrap();
+        app.wait_for("label:Find an action").unwrap();
+        app.type_text("label:Find an action", "bulleted").unwrap();
+        app.press_keys(&["enter"]).unwrap();
+        let bullets = || {
+            let object = store.call(&format!("/api/objects/{id}"), None);
+            object["blocks"].as_array().unwrap().iter().filter(|b| b["content"]["text"]["style"] == 6).count()
+        };
+        for _ in 0..80 {
+            if bullets() == 1 {
+                break;
+            }
+            app.wait(Duration::from_millis(100)).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(bullets(), 1);
         app.press("Done").unwrap();
         app.wait_for_gone("Select all", Duration::from_secs(5)).unwrap();
         app.long_press_at("Water", Point::new(px(20.0), px(10.0))).unwrap();

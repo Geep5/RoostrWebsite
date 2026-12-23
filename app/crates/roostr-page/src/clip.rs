@@ -11,7 +11,7 @@ use nsh_base::rich_editor::formats::{DomParser, DomSerializer, ParseOptions, sli
 use nsh_base::rich_editor::model::{
     Attrs, DomElement, DomNode, DomOutputSpec, DomSource, Fragment, Mark, Node, ParseRule, ResolvedPos, SchemaSpec, Slice,
 };
-use nsh_base::rich_editor::state::{EditorState, Plugin, PluginSpec, TextSelection, Transaction};
+use nsh_base::rich_editor::state::{EditorState, Plugin, PluginSpec, Selection, TextSelection, Transaction};
 use nsh_base::rich_editor::tables::is_in_table;
 use roostr_core::types::{Block, style};
 use serde_json::{Value, json};
@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::columns::flat;
 use crate::insert;
 use crate::keys::{Caret, LISTS, TEXT, children, line, put};
+use crate::picks;
 use crate::schema;
 use crate::write::make;
 
@@ -603,10 +604,11 @@ impl PluginSpec for Clip {
     }
 
     /// Lines of text are blocks, items of the list they are pasted in.
-    fn clipboard_text_parser(&self, _: &EditorState, text: &str, at: &ResolvedPos, _: bool) -> Option<Slice> {
+    fn clipboard_text_parser(&self, state: &EditorState, text: &str, at: &ResolvedPos, _: bool) -> Option<Slice> {
         let text = text.replace("\r\n", "\n");
         let of = at.parent();
-        if !text.contains('\n') || of.ty().name() != "line" {
+        let picked = !picks::picked(state).is_empty();
+        if !picked && (!text.contains('\n') || of.ty().name() != "line") {
             return None;
         }
         let of = Some(kind(of)).filter(|k| LISTS.contains(k)).unwrap_or(style::PARAGRAPH);
@@ -638,8 +640,35 @@ impl PluginSpec for Clip {
 
 struct PasteBlocks;
 
+/// Whether the block starting at `at` is right in a column.
+fn in_column(doc: &Node, at: usize) -> bool {
+    doc.resolve(at).is_ok_and(|at| at.parent().ty().name() == "column")
+}
+
 impl PluginSpec for PasteBlocks {
     fn handle_paste(&self, state: &EditorState, slice: &Slice, dispatch: &mut dyn FnMut(Transaction)) -> bool {
+        // Under the picked blocks, not in their place: they may be what was copied.
+        if let Some(last) = picks::picked(state).last() {
+            let end = last + state.doc().node_at(*last).map_or(0, |n| n.node_size());
+            let nodes = match slice.content.maybe_child(0) {
+                None => return false,
+                Some(first) if first.is_inline() => vec![crate::keys::fresh(line(0, slice.content.clone(), false, None))],
+                Some(_) if in_column(state.doc(), *last) => flat(slice.content.children().to_vec()),
+                Some(_) => slice.content.children().to_vec(),
+            };
+            let size: usize = nodes.iter().map(|n| n.node_size()).sum();
+            let mut tr = state.tr();
+            if !nodes.iter().all(|n| matches!(n.ty().name(), "block" | "row")) || tr.insert(end, Fragment::from(nodes)).is_err() {
+                return false;
+            }
+            // The caret behind it.
+            if let Some(caret) = tr.doc().resolve(end + size).ok().and_then(|at| Selection::find_from(&at, -1, true)) {
+                tr.set_selection(caret);
+            }
+            tr.scroll_into_view();
+            dispatch(tr);
+            return true;
+        }
         let whole = slice.open_start == 0 && slice.content.iter().all(|n| matches!(n.ty().name(), "block" | "row"));
         if !whole || slice.content.child_count() == 0 {
             return false;

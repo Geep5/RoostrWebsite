@@ -335,16 +335,27 @@ pub(crate) fn gallery(id: String, holds: bool, with: Cards) -> impl IntoElement 
     let width = signal(px(800.0));
     let across = computed(move || ((width.get().0 - 96.0) / LEAST).floor().max(1.0) as usize);
     let count = move || shown.with(|h| h.0.loaded.rows.len());
+    let relations = computed(move || shown.with(|h| h.0.relations.clone()));
     view()
         .flex_1()
         .min_h(px(0.0))
         .on_layout(move |e: &Bounds<Points>| width.set(e.size.width))
         .child(
             list(move || count().div_ceil(across.get()), move |at| {
+                // Drawn again only when its own records change: a login's repair open on one stays.
+                let held = computed(move || {
+                    let n = across.get();
+                    shown.with(|h| {
+                        let rows = h.0.loaded.rows.iter().skip(at.index() * n).take(n);
+                        rows.map(|r| (r.clone(), h.0.loaded.serving.get(&r.id).cloned())).collect::<Vec<_>>()
+                    })
+                });
                 dynamic(move || {
+                    held.with(|_| ());
+                    relations.with(|_| ());
                     let (n, keys) = (across.get(), with.keys());
                     let first = at.index() * n;
-                    shown.with(|h| {
+                    shown.with_untracked(|h| {
                         let row = |i: usize| match h.0.loaded.rows.get(i) {
                             Some(row) => record(card(), &row.id, menu)
                                 .flex_1()

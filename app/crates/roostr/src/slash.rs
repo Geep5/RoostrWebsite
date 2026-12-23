@@ -1,6 +1,7 @@
 //! The `/` menu of a page: what a line can become, and what can go under it.
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use futures::StreamExt as _;
@@ -24,7 +25,8 @@ use crate::chat::panel;
 use crate::editor::{Paper, change};
 use crate::files::{Want, choose as choose_files};
 use crate::live::{act, read};
-use crate::props::{Pick, menu_row, picks, plain};
+use crate::props::{Pick, formats, menu_row, picks, plain};
+use crate::table::getting;
 use crate::uploads;
 
 const KEY: &str = "slash";
@@ -71,6 +73,12 @@ pub(crate) fn plugin() -> Plugin {
     let mut options = SuggestionOptions::default();
     options.key = KEY.to_owned();
     options.trigger = trigger;
+    // A table's cell and code hold text only.
+    options.allow = Some(Arc::new(|state, range, _| {
+        state.doc().resolve(range.from).is_ok_and(|at| {
+            at.parent().ty().name() == "line" && at.node(at.depth - 1).ty().name() == "block"
+        })
+    }));
     options.capture_keys = ["ArrowUp", "ArrowDown", "Enter", "Tab"].map(str::to_owned).to_vec();
     suggestion(options)
 }
@@ -319,17 +327,28 @@ fn choose(
 ) -> impl IntoElement {
     let property = now.what == What::Property;
     let of = id.clone();
-    let all = move |q: &str| read(|s| if property { properties(&space, q, s) } else { objects(&of, &space, q, s) });
-    let pick = move |p: Pick| {
+    let put = Rc::new(move |key: &str| {
         choosing.set(None);
         if property {
-            give(&id, &p.id);
-            put_here(&session, &insert::property(&p.id));
+            give(&id, key);
+            put_here(&session, &insert::property(key));
         } else {
-            put_here(&session, &insert::object_link(&p.id));
+            put_here(&session, &insert::object_link(key));
         }
         session.focus();
-    };
+    });
+    // A property that isn't there yet: its name, then what it holds.
+    let naming = signal(None::<String>);
+    let list = dynamic(move || {
+        let (put, made, of, home) = (put.clone(), put.clone(), of.clone(), space.clone());
+        if let Some(name) = naming.get() {
+            return Some(formats(name, home, move |rel| made(&rel.key)).into_element());
+        }
+        let new = property.then(|| ("property".to_owned(), Rc::new(move |name| naming.set(Some(name))) as Rc<dyn Fn(String)>));
+        let getting = (!property).then(|| getting(space.clone()));
+        let all = move |q: &str| read(|s| if property { properties(&home, q, s) } else { objects(&of, &home, q, s) });
+        Some(untracked(|| view().child(picks(all, move |p| put(&p.id), new)).child(getting)).into_element())
+    });
     overlay()
         .anchor_bounds(move || now.place)
         .placement(Placement::Bottom)
@@ -337,7 +356,7 @@ fn choose(
         .offset(px(4.0))
         .on_press_outside(move |_: &Point<Points>| choosing.set(None))
         .on_cancel(move || choosing.set(None))
-        .child(panel().w(px(290.0)).child(picks(all, pick, None)))
+        .child(panel().w(px(290.0)).child(list))
 }
 
 /// A property shown in the page is one the object has.

@@ -92,6 +92,23 @@ fn run(store: &Store, id: &str) {
     app.press_keys(&["enter"]).unwrap();
     until(&mut app, store, id, "a property", |b| custom(b, "relation", "key", "done"));
 
+    // One that isn't there yet is made: its name, then what it holds.
+    let name = format!("Coop {}", std::process::id());
+    let key = name.to_lowercase().replace(' ', "_");
+    app.type_text(PAGE, "/property").unwrap();
+    app.wait_for("text:Property").unwrap();
+    app.press_keys(&["enter"]).unwrap();
+    app.type_text("label:Search", &name).unwrap();
+    app.press_keys(&["enter"]).unwrap();
+    app.wait_for(&format!("{name} holds")).unwrap();
+    app.press("text:Number").unwrap();
+    until(&mut app, store, id, "a new property", |b| custom(b, "relation", "key", &key));
+    let relations = store.call("/api/relations", None);
+    let relations = relations.as_array().or(relations["relations"].as_array()).unwrap();
+    let made = relations.iter().find(|r| r["key"] == key.as_str()).unwrap();
+    assert_eq!(made["format"], "number");
+    store.mutate(json!({ "action": "vanish", "object_ids": [made["id"]] }));
+
     // A link pasted on an empty line is a card; within words it is a link.
     let mut link = PasteEvent::default();
     link.text = "https://roostr.space/guide".to_owned();
