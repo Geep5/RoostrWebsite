@@ -205,7 +205,7 @@ pub(crate) fn editor(id: &str, read_only: bool) -> impl IntoElement + use<> {
         .child(slash::paste_as(paper.clone(), pasted))
         .child(blockmenu::menu(paper.clone(), side))
         .child(crate::grid::menu(paper.clone(), grips))
-        .child(lines::bar(paper))
+        .child(lines::bar(paper, side))
 }
 
 /// Return in the page's name: on to its first line, a new one unless that is empty.
@@ -261,6 +261,8 @@ enum Heard {
     Edited,
     /// The store has another version of the object.
     Stored,
+    /// The page closed, with these edits still to be written.
+    Closed(Vec<Op>),
 }
 
 /// An open page's body.
@@ -308,6 +310,7 @@ impl Body {
         });
         let (tell, heard) = unbounded();
         let edited: UnboundedSender<Heard> = tell.clone();
+        let close = tell.clone();
         session.on(
             SessionEventKind::Update,
             Arc::new(move |_| {
@@ -321,23 +324,24 @@ impl Body {
             version.get();
             let _ = tell.unbounded_send(Heard::Stored);
         });
-        // Typing that waits to be saved goes out when the page closes.
+        // Typing that waits to be saved goes out when the page closes, after what is on its way.
         let closing = body.clone();
         cleanup(move || {
             OPEN.with_borrow_mut(|open| open.retain(|s| *s != closing.session));
-            let ops = closing.changes();
-            if !ops.is_empty() {
-                later_writes(closing.id.clone(), ops);
-            }
+            let _ = close.unbounded_send(Heard::Closed(closing.changes()));
         });
-        spawn(body.run(heard));
+        // It writes to the end, also when the page is gone.
+        Owner::detached().run(|| spawn(body.run(heard)));
         session
     }
 
     async fn run(self: Rc<Self>, mut heard: UnboundedReceiver<Heard>) {
         while let Some(first) = heard.next().await {
             let mut stored = matches!(first, Heard::Stored);
-            if !stored {
+            let mut closed = None;
+            if let Heard::Closed(ops) = first {
+                closed = Some(ops);
+            } else if !stored {
                 // Until typing pauses.
                 loop {
                     timer(SAVE_AFTER).await;
@@ -346,12 +350,21 @@ impl Body {
                         match next {
                             Heard::Edited => more = true,
                             Heard::Stored => stored = true,
+                            Heard::Closed(ops) => closed = Some(ops),
                         }
                     }
-                    if !more {
+                    if !more || closed.is_some() {
                         break;
                     }
                 }
+            }
+            if let Some(ops) = closed {
+                for op in ops {
+                    if let Err(error) = act(|s| write(&self.id, op, s)).await {
+                        return log::error!("a closed page's edit was not saved: {error:#}");
+                    }
+                }
+                return;
             }
             let ops = self.changes();
             let aside = |op: &Op| match op {
@@ -363,7 +376,9 @@ impl Body {
                 let written = act(|s| write(&self.id, op, s)).await;
                 if let Err(error) = written {
                     log::error!("a page edit was not saved, showing the stored page: {error:#}");
-                    if let Ok(object) = act(|s| s.store.fetch_object(&self.id)).await {
+                    if let Ok(object) = act(|s| s.store.fetch_object(&self.id)).await
+                        && is_open(&self.session)
+                    {
                         self.show(&object.blocks);
                     }
                     break;
@@ -458,21 +473,6 @@ impl Body {
         *self.saved.borrow_mut() = (baseline(blocks), blocks.iter().map(|b| b.id.clone()).collect());
         let _ = self.session.dispatch(tr);
     }
-}
-
-/// Writes of a page that closed: the app's executor finishes them.
-fn later_writes(id: String, ops: Vec<Op>) {
-    act(|s| {
-        s.rt.spawn(async move |cx| {
-            for op in ops {
-                if let Err(error) = cx.update(|s| write(&id, op, s)).await {
-                    log::error!("a closed page's edit was not saved: {error:#}");
-                    return;
-                }
-            }
-        })
-        .detach();
-    });
 }
 
 pub(crate) fn write(id: &str, op: Op, s: &mut State) -> Task<anyhow::Result<JsonMap>> {

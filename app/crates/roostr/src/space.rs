@@ -22,7 +22,9 @@ fn tell<T: 'static>(task: Task<anyhow::Result<T>>, why: Signal<String>) {
         spawn(async move {
             match task.await {
                 Ok(_) => act(|s| s.store.refresh_all()),
-                Err(error) => why.set(error.to_string()),
+                Err(error) => {
+                    why.try_set(error.to_string());
+                }
             }
         })
     });
@@ -339,9 +341,10 @@ fn parting(id: String, own: Memo<bool>, why: Signal<String>) -> impl IntoElement
         Owner::detached().run(|| {
             spawn(async move {
                 if let Err(error) = task.await {
-                    why.set(error.to_string());
+                    why.try_set(error.to_string());
                 }
-                busy.set(false);
+                // The space's page can be gone by now.
+                busy.try_set(false);
             })
         });
     };

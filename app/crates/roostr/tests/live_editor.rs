@@ -277,6 +277,12 @@ fn links(page: &mut Page, friend: &str) {
     page.app.wait_for_within(link, Duration::from_secs(20)).unwrap();
     page.menu(link, "card");
     page.has("a card", |b| b["content"]["custom"]["meta"]["style"] == "card");
+    let starts = |page: &Page| page.app.screen().layout(link).unwrap().unwrap().bounds.origin.x.0;
+    let left = starts(page);
+    page.menu(link, "center");
+    page.has("in the middle", |b| b["content"]["custom"]["contentType"] == "link" && b["align"] == 1);
+    page.app.wait(Duration::from_millis(300)).unwrap();
+    assert!(starts(page) > left + 20.0, "{left} then {}", starts(page));
     // ⌘-click: a tab of its own, this page stays.
     let tabs = page.app.screen().count("Editor friend (throwaway)").unwrap();
     page.app.hold_keys("cmd", true).unwrap();

@@ -398,7 +398,7 @@ pub(crate) fn body(object: &str, session: &EditorSession, toggles: &Toggles, mar
 }
 
 /// The closed toggles around `at`.
-fn shut_around(doc: &Node, at: usize, toggles: &Toggles) -> Vec<String> {
+pub(crate) fn shut_around(doc: &Node, at: usize, toggles: &Toggles) -> Vec<String> {
     let Ok(at) = doc.resolve(at) else { return Vec::new() };
     let toggle = |block: &Node| {
         block.ty().name() == "block"

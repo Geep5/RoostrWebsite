@@ -46,7 +46,8 @@ impl Picked {
     }
 
     pub(crate) fn none(self) {
-        if untracked(|| self.any()) {
+        // What changed them can end after their table is gone.
+        if self.ids.try_get().is_some_and(|p| !p.is_empty()) {
             self.ids.set(Vec::new());
         }
     }
@@ -142,7 +143,9 @@ impl Menu {
                     .align(Align::Start)
                     .on_press_outside(move |_: &Point<Points>| at.set(None))
                     .on_cancel(move || at.set(None))
-                    .child(panel().min_w(px(230.0)).child(menu(id, picked, holds, Rc::new(move || at.set(None)))))
+                    .child(panel().min_w(px(230.0)).child(menu(id, picked, holds, Rc::new(move || {
+                        at.try_set(None);
+                    }))))
             }))
         })
     }
@@ -212,7 +215,9 @@ pub(crate) fn bar(view_id: Rc<str>, picked: Picked, holds: bool) -> impl IntoEle
         .items_center()
         .gap(px(10.0))
         .child(plain(count))
-        .child(popped(open, sign, move || menu(view_id.clone(), picked, holds, Rc::new(move || open.set(false)))))
+        .child(popped(open, sign, move || menu(view_id.clone(), picked, holds, Rc::new(move || {
+            open.try_set(false);
+        }))))
         .child(
             button()
                 .accessibility_label("Pick none")
@@ -246,7 +251,10 @@ fn menu(view_id: Rc<str>, picked: Picked, holds: bool, close: Rc<dyn Fn()>) -> i
                         picked.none();
                         done();
                     }
-                    Err(why) => trouble.set(why.to_string()),
+                    Err(why) => {
+                        log::error!("a change to several objects: {why:#}");
+                        trouble.try_set(why.to_string());
+                    }
                 }
             })
         });
@@ -376,12 +384,14 @@ fn edit(ids: Rc<Vec<String>>, rel: Rc<RelationDef>, at: Signal<At>, trouble: Sig
         }
     });
     let back = menu_row(move || at.set(At::Properties)).child(plain(format!("‹ {}", row_label(&rel))));
+    let object: Rc<str> = ids[0].as_str().into();
+    let bulk = Bulk::new(ids, rel.clone(), shared, trouble);
     let cell = Cell {
-        object: ids[0].as_str().into(),
+        object,
         rel,
         locked: false,
         opened: false,
-        bulk: Some(Bulk { ids, shared, trouble }),
+        bulk: Some(bulk),
     };
     view().child(back).child(view().px(px(10.0)).py(px(6.0)).child(dynamic(move || {
         Some(if ready.get() { untracked(|| editor(cell.clone())) } else { faint("Loading…").into_element() })

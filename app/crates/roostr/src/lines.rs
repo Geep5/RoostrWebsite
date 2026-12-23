@@ -15,7 +15,7 @@ use roostr_page::insert::{self, Change};
 use roostr_page::{clip, picks, to_doc};
 
 use crate::editor::{Paper, is_open};
-use crate::handle::revisions;
+use crate::handle::{Menu, Side, revisions};
 use crate::links::block_at;
 use crate::shell::touch;
 use crate::uploads;
@@ -57,18 +57,6 @@ pub(crate) fn copy(session: &EditorSession, blocks: &[usize], cut: bool) {
 
 /// Pastes what the clipboard has: files, a picture, a piece of a page, or text.
 pub(crate) fn paste(paper: &Paper) {
-    // Under what is picked, not in its place.
-    let state = paper.session.state();
-    if let Some(last) = picks::picked(&state).last() {
-        let end = last + state.doc().node_at(*last).map_or(0, |n| n.node_size());
-        paper.change(|tr| {
-            let blank = to_doc(&[]).child(0).clone();
-            let done = tr.insert(end, blank.into()).is_ok();
-            let caret = TextSelection::create(tr.doc(), end + 2, None);
-            tr.set_selection(caret);
-            done
-        });
-    }
     let paper = paper.clone();
     // The menu that asked for it is gone by the time the clipboard answers.
     let put = async move {
@@ -283,7 +271,7 @@ async fn hold(session: EditorSession, block: usize, down: Rc<Cell<Option<(Point<
 }
 
 /// On a touch screen, what can be done with the picked lines.
-pub(crate) fn bar(paper: Paper) -> impl IntoElement {
+pub(crate) fn bar(paper: Paper, side: Side) -> impl IntoElement {
     let revision = revisions(&paper.session, || {});
     let of = paper.session.clone();
     let count = computed(move || {
@@ -320,6 +308,12 @@ pub(crate) fn bar(paper: Paper) -> impl IntoElement {
             let state = paper.session.state();
             let _ = paper.session.dispatch(picks::pick(&state, &picks::all(state.doc())));
         };
+        // What a block's menu has, for all of them.
+        let more = move |paper: &Paper| {
+            let blocks = picks::picked(&paper.session.state());
+            let place = blocks.first().and_then(|at| paper.session.page_node_rect(*at)).unwrap_or_default();
+            side.menu.set(Some(Menu { blocks, place, pos: None }));
+        };
         let done = |paper: &Paper| {
             let _ = paper.session.dispatch(picks::pick(&paper.session.state(), &[]));
         };
@@ -353,6 +347,7 @@ pub(crate) fn bar(paper: Paper) -> impl IntoElement {
                                 .child(does("Paste", Rc::new(paste)))
                                 .child(does("Duplicate", change(Change::Duplicate)))
                                 .child(does("Delete", change(Change::Delete)))
+                                .child(does("More", Rc::new(more)))
                                 .child(does("Select all", Rc::new(all))),
                         ),
                     )

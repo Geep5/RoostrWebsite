@@ -300,3 +300,22 @@ fn typing_and_deleting_work_on_picked_blocks() {
     session.dispatch(tr).unwrap();
     assert_eq!(lines(&session), ["0 A", "  0 under", "0 A", "  0 under"]);
 }
+
+#[test]
+fn a_paste_goes_under_the_picked_blocks() {
+    let session = open(json!([text("a", "A", 0, &["a1"]), text("a1", "under", 0, &[]), text("b", "B", 0, &[])]));
+    let all = picks::all(session.state().doc());
+    session.dispatch(picks::pick(&session.state(), &all[..1])).unwrap();
+    let (words, html) = copy(&session);
+    assert!(session.paste_html(&html));
+    assert_eq!(lines(&session), ["0 A", "  0 under", "0 A", "  0 under", "0 B"]);
+    // The caret is behind it. Words go under what is picked too, not in its place.
+    assert!(session.state().selection().cursor().is_some());
+    let again = picks::all(session.state().doc());
+    session.dispatch(picks::pick(&session.state(), &again[2..3])).unwrap();
+    assert!(session.paste_text("one"));
+    assert_eq!(lines(&session), ["0 A", "  0 under", "0 A", "  0 under", "0 one", "0 B"]);
+    session.dispatch(picks::pick(&session.state(), &again[2..3])).unwrap();
+    assert!(session.paste_text(&words));
+    assert_eq!(lines(&session).len(), 8, "{:?}", lines(&session));
+}

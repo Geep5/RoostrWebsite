@@ -323,12 +323,6 @@ fn whole(id: String, kind: DataViewKind) -> impl IntoElement {
             Some(object_space_id(&s.store, &object.fields)).map(|id| if id.is_empty() { current_space_id(s) } else { id })
         })
     });
-    let missing = computed(move || space.get().filter(|space| read(|s| !lite_ui::space_held(space, s))));
-    effect(move || {
-        if let Some(space) = missing.get() {
-            later(move |s| lite_ui::ensure_space(&space, s));
-        }
-    });
     let members = computed(move || {
         read(|s| {
             let object = s.store.object(&id).filter(|_| kind == DataViewKind::Collection && lite::status(s).is_some())?;
@@ -340,7 +334,22 @@ fn whole(id: String, kind: DataViewKind) -> impl IntoElement {
             later(move |s| lite_ui::fetch(ids, s));
         }
     });
-    let notice = computed(move || space.get().and_then(|space| read(|s| lite_ui::space_notice(&space, s))));
+    dynamic(move || Some(getting(space.get()?)))
+}
+
+/// On a device that holds only part of the account: gets the space a list is made from, and says
+/// so until it is here.
+pub(crate) fn getting(space: String) -> impl IntoElement {
+    let of = space.clone();
+    let missing = computed(move || read(|s| !of.is_empty() && !lite_ui::space_held(&of, s)));
+    let of = space.clone();
+    effect(move || {
+        if missing.get() {
+            let of = of.clone();
+            later(move |s| lite_ui::ensure_space(&of, s));
+        }
+    });
+    let notice = computed(move || read(|s| lite_ui::space_notice(&space, s)));
     dynamic(move || {
         let notice = notice.get()?;
         let load = notice.action.map(|action| quiet(action.label(), move || act(|s| action.run(s))));
@@ -759,7 +768,7 @@ fn entry_cell(at: &DataTableCell, entry: Entry, view_id: &Rc<str>, kind: DataVie
                 });
             });
             let typing = move || {
-                let add = add.clone();
+                let (add, left) = (add.clone(), add.clone());
                 input()
                     .value(move || entry.name.get())
                     .on_change(move |t: &str| entry.name.set(t.to_owned()))
@@ -770,10 +779,10 @@ fn entry_cell(at: &DataTableCell, entry: Entry, view_id: &Rc<str>, kind: DataVie
                             entry.end();
                         }
                     })
+                    // What was typed is made also when the line is left.
                     .on_blur(move || {
-                        if entry.name.with_untracked(String::is_empty) {
-                            entry.on.set(false);
-                        }
+                        left(&entry.name.get_untracked());
+                        entry.on.set(false);
                     })
                     .auto_focus(true)
                     .placeholder("Name, then Return")

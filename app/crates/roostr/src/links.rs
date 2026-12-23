@@ -15,7 +15,7 @@ use roostr_page::picks;
 
 use crate::editor::Paper;
 use crate::live::act;
-use crate::shell::is_phone;
+use crate::shell::touch;
 
 /// What the page's plugins ask of the page.
 pub(crate) enum Ask {
@@ -111,7 +111,7 @@ impl PluginSpec for Press {
         let goal = goal_at(state, pos).map(|to| Goal { to, aside: event.mod_key });
         *self.pressed.goal.lock().expect("no panic holds this") = goal.clone();
         let starts = picks::picked(state);
-        let touch = untracked(is_phone);
+        let touch = untracked(touch);
         if let Some(goal) = goal.filter(|_| starts.is_empty() || !touch) {
             // A finger's tap is over by now; a mouse may still go on to select.
             return touch && self.asks.unbounded_send(Ask::Pressed(goal)).is_ok();
@@ -137,7 +137,7 @@ impl PluginSpec for Press {
         dispatch: &mut dyn FnMut(Transaction),
     ) -> bool {
         // While lines are picked, quick taps are taps: they select no words.
-        let picking = untracked(is_phone) && !picks::picked(state).is_empty();
+        let picking = untracked(touch) && !picks::picked(state).is_empty();
         picking && self.handle_click(state, pos, event, dispatch)
     }
 
@@ -180,7 +180,7 @@ pub(crate) fn released(page: View, paper: Paper) -> View {
     page.on_touch(move |e: &TouchEvent| {
         if e.phase == TouchPhase::End
             && let Some(goal) = paper.pressed.goal.lock().expect("no panic holds this").take()
-            && !untracked(is_phone)
+            && !untracked(touch)
             && paper.session.state().selection().empty()
         {
             open(goal);

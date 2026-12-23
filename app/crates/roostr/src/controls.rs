@@ -21,7 +21,7 @@ use crate::live::{act, peek, read};
 use crate::props::{Pick, day_picker, faint, formats, menu_row, picks, plain, popped};
 use crate::rows::finished;
 use crate::settings::{hint, says};
-use crate::table::{Entry, Spec, mark, open, pill};
+use crate::table::{Entry, Spec, getting, mark, open, pill};
 use crate::templates;
 use crate::shell::words;
 
@@ -276,6 +276,7 @@ fn adding(id: Rc<str>) -> impl IntoElement {
     popped(signal(false), label("+ Add object", || false), move || {
         let (of, to) = (id.clone(), id.clone());
         let trouble = signal(String::new());
+        let space = peek(|s| s.store.object(&id).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default());
         let all = move |q: &str| {
             read(|s| {
                 let Some(collection) = s.store.object(&of) else { return Vec::new() };
@@ -294,7 +295,7 @@ fn adding(id: Rc<str>) -> impl IntoElement {
             let added = peek(|s| bulk::add_to(to.to_string(), vec![p.id], s));
             spawn(async move { trouble.set(added.await.err().map(|why| why.to_string()).unwrap_or_default()) });
         };
-        view().child(picks(all, add, None)).child(says(trouble, true))
+        view().child(picks(all, add, None)).child(getting(space)).child(says(trouble, true))
     })
 }
 

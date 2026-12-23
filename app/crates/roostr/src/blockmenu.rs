@@ -242,7 +242,10 @@ fn open(paper: Paper, menu: Menu, side: Side) -> impl IntoElement {
     let take = move |row: Row| {
         close();
         run(&first.0, &first.1, row.act);
-        first.0.session.focus();
+        // Lines still picked on a touch screen have their bar where the keyboard would come.
+        if !untracked(touch) || picks::picked(&first.0.session.state()).is_empty() {
+            first.0.session.focus();
+        }
     };
     let (enter, early) = (take.clone(), take.clone());
     let groups = move || {

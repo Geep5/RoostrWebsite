@@ -1,7 +1,4 @@
-.git
-.DS_Store
-*.log
-**/target
-**/web-dist
-**/.nsh
-gpui/vendor
+*
+!Caddyfile
+!app/web-dist
+**/.DS_Store

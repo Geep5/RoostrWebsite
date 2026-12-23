@@ -26,7 +26,7 @@ pub(crate) fn types(pick: impl Fn(String) + 'static) -> impl IntoElement {
 
 /// A new object of `kind` in the page's space, named by the first words of `text`.
 fn make(paper: &Paper, text: &str, kind: &str) -> impl Future<Output = anyhow::Result<String>> + use<> {
-    let name: String = text.trim().chars().take(120).collect();
+    let name: String = text.trim().chars().take(NAME).collect();
     let name = if name.is_empty() { "Untitled".to_owned() } else { name };
     let fields = Fields::from([("channel".to_owned(), Value::string(paper.space()))]);
     act(|s| from_type(&name, kind, fields, s))
@@ -70,6 +70,7 @@ pub(crate) fn words(paper: &Paper, kind: String) {
 }
 
 /// The block starting at `at` becomes an object: its line the name, what is under it the page.
+/// What a name can't hold, as a picture or a long line, goes into the page too.
 /// A link to the object takes its place.
 pub(crate) fn block(paper: &Paper, at: usize, kind: String) {
     let Some(block) = paper.session.state().doc().node_at(at) else { return };
@@ -81,7 +82,7 @@ pub(crate) fn block(paper: &Paper, at: usize, kind: String) {
                 Ok(id) => id,
                 Err(why) => return say(&paper, format!("“{text}” was not made an object: {why:#}")),
             };
-            let first = if block.child(0).is_textblock() { 1 } else { 0 };
+            let first = if named(block.child(0)) { 1 } else { 0 };
             for op in diff(&Page::default(), &page_of(&block, first)) {
                 if let Err(why) = act(|s| write(&id, op, s)).await {
                     act(|s| s.store.refresh_all());
@@ -104,10 +105,20 @@ pub(crate) fn block(paper: &Paper, at: usize, kind: String) {
     });
 }
 
+/// How much of a text an object's name takes.
+const NAME: usize = 120;
+
+/// Whether an object's name says all that `line` does. A long one, or one with links in it, goes
+/// into the object as well.
+fn named(line: &Node) -> bool {
+    let links = |run: &Node| run.marks().iter().any(|m| matches!(m.ty().name(), "link" | "mention" | "object"));
+    line.is_textblock() && line.text_content().trim().chars().count() <= NAME && !line.content().iter().any(links)
+}
+
 /// The children of `block` from the `first` on as a page of their own.
 fn page_of(block: &Node, first: usize) -> Page {
     let nodes: Vec<Node> = match first {
-        // A picture or a table has no line of its own: it goes in whole.
+        // It goes in whole.
         0 => vec![block.clone()],
         _ => (first..block.child_count()).map(|i| block.child(i).clone()).collect(),
     };
