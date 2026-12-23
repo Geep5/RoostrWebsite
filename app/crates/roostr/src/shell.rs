@@ -84,9 +84,13 @@ fn no_space() -> bool {
     read(|s| s.store.loaded && s.store.channels.is_empty() && matches!(s.store.connection, Connection::Ready))
 }
 
-/// Whether the account is known to have no space: a copy still syncing may just not have them yet.
+/// Whether the account is known to have no space: one still syncing may just not have them yet.
+/// Only a copy of its own knows that it has everything; the store on this computer doesn't say.
 fn surely_empty() -> bool {
-    read(|s| s.harness.is_some() || (s.store.status.phase == SyncPhase::Live && s.store.status.bootstrapped))
+    read(|s| {
+        let whole = roostr_core::account::account(s).is_some() && s.store.status.bootstrapped;
+        s.get::<gate::New>().is_some_and(|n| n.0) || (whole && s.store.status.phase == SyncPhase::Live)
+    })
 }
 
 /// No space here so far: said, with a way on for an account that is new.
@@ -101,7 +105,8 @@ fn looking() -> impl IntoElement {
             .p(px(24.0))
             .child(text("Looking for your spaces…").text_color(|| theme().muted_foreground))
             .child(far())
-            .child(settings::quiet("This account is new", move || new.set(true)).self_center())
+            .child(settings::hint("The first time on a device this can take a minute."))
+            .child(settings::quiet("This account has none yet", move || new.set(true)).self_center())
     })
 }
 

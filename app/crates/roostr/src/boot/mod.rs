@@ -61,6 +61,14 @@ pub(crate) fn again() {
     });
 }
 
+/// The account is another one now, or none: nothing of the one before stays.
+pub(crate) fn start_over() {
+    crate::live::act(State::start_over);
+    // A signed-in tab may ask the serving computer instead: that is chosen as the page starts.
+    #[cfg(target_family = "wasm")]
+    web::reload();
+}
+
 /// Where opening the vault stands, before its store has anything to show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Stage {

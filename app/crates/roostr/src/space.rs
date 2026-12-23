@@ -11,7 +11,7 @@ use roostr_core::types::{QueryRow, Value, field_str};
 use roostr_core::{State, api};
 use roostr_rt::Task;
 
-use crate::live::{act, peek, read};
+use crate::live::{Typed, act, peek, read};
 use crate::props::{Pick, picks, popped};
 use crate::settings::{copied, face, field, heading, hint, line, quiet, says, sure};
 use crate::shell::icon;
@@ -35,6 +35,20 @@ pub(crate) fn page(id: String) -> impl IntoElement {
         move || read(|s| is_owner(&s.store, &id))
     });
     let (of, named) = (id.clone(), id.clone());
+    let named_now = computed({
+        let id = id.clone();
+        move || read(|s| s.store.space(&id).map(|c| c.name.clone()).unwrap_or_default())
+    });
+    // Saved when the field is left, whatever way.
+    let typed = Typed::new(named_now, move |name| {
+        let name = name.trim().to_owned();
+        let changed = !name.is_empty() && named_now.with_untracked(|n| *n != name);
+        if changed {
+            tell(act(|s| api::note::set_field(&named, "name", Value::string(name), s)), why);
+        }
+        changed
+    });
+    let (shown, left, done) = (typed.clone(), typed.clone(), typed.clone());
     let head = computed(move || read(|s| s.store.space(&of).map(|c| (c.icon.clone(), c.name.clone())).unwrap_or_default()));
     let picking = signal(false);
     let signed = id.clone();
@@ -61,16 +75,15 @@ pub(crate) fn page(id: String) -> impl IntoElement {
             .child(
                 view().flex_row().items_center().gap(px(12.0)).child(sign).child(
                     input()
-                        .value(move || head.with(|h| h.1.clone()))
+                        .value(move || shown.get().unwrap_or_else(|| named_now.get()))
+                        .on_change(move |t: &str| typed.set(t.to_owned()))
+                        .on_blur(move || left.done())
                         .label("Space name")
                         .flex_1()
                         .text_size(px(28.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(|| theme().foreground)
-                        .on_submit(move |t: &str| {
-                            let name = Value::string(t.trim().to_owned());
-                            tell(act(|s| api::note::set_field(&named, "name", name, s)), why);
-                        }),
+                        .on_submit(move |_: &str| done.done()),
                 ).child(crate::more::more(id)),
             )
             .child(says(why, true))
