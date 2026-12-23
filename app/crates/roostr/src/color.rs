@@ -21,12 +21,12 @@ pub(crate) fn of(hex: &str) -> Option<Hsla> {
 }
 
 /// A color as it is, `now`; a press opens what changes it. `none` is what it is called while
-/// there is none, and `save` gets `#RRGGBB`, or nothing to go back to that.
-pub(crate) fn picker(now: Memo<String>, none: &'static str, save: impl Fn(String) + 'static) -> impl IntoElement {
+/// there is none and `usual` how it looks then (`""`: like nothing), and `save` gets `#RRGGBB`, or nothing to go back to that.
+pub(crate) fn picker(now: Memo<String>, none: &'static str, usual: &'static str, save: impl Fn(String) + 'static) -> impl IntoElement {
     let shown = dynamic(move || {
         let hex = now.get();
         let round = view().size(px(16.0)).rounded(px(8.0)).border_1().border_color(|| theme().border);
-        let round = match of(&hex) {
+        let round = match of(&hex).or_else(|| of(usual)) {
             Some(color) => round.bg(color),
             None => round,
         };
@@ -34,10 +34,10 @@ pub(crate) fn picker(now: Memo<String>, none: &'static str, save: impl Fn(String
         Some(view().flex_row().items_center().gap(px(7.0)).child(round).child(name))
     });
     let save: Rc<dyn Fn(String)> = Rc::new(save);
-    popped(signal(false), shown, move || choices(now, none, save.clone()))
+    popped(signal(false), shown, move || choices(now, none, usual, save.clone()))
 }
 
-fn choices(now: Memo<String>, none: &'static str, save: Rc<dyn Fn(String)>) -> impl IntoElement {
+fn choices(now: Memo<String>, none: &'static str, usual: &'static str, save: Rc<dyn Fn(String)>) -> impl IntoElement {
     let wrong = signal(String::new());
     let typed = {
         let save = save.clone();
@@ -92,7 +92,7 @@ fn choices(now: Memo<String>, none: &'static str, save: Rc<dyn Fn(String)>) -> i
         .gap(px(10.0))
         .child(
             color_picker()
-                .value(move || Some(now.with(|n| of(n)).unwrap_or(grey())))
+                .value(move || Some(now.with(|n| of(n)).or_else(|| of(usual)).unwrap_or(grey())))
                 .on_change_end(move |e: &ColorPickerEvent| {
                     if let ColorPickerEvent::ChangeEnd(_, hex) = e
                         && let Some(hex) = normalize_hex(hex)

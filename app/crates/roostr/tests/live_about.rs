@@ -72,4 +72,19 @@ fn what_links_here_and_what_the_menu_does() {
         app.wait_for_within("About test (throwaway)", SOON).unwrap();
         app.wait_for_gone("2 backlinks", SOON).unwrap();
     });
+    a_space_s_menu_only_opens_and_copies_it();
+}
+
+fn a_space_s_menu_only_opens_and_copies_it() {
+    let (_, space) = Store::open();
+    let id = space.as_str().unwrap();
+    let mut app = store::app(id);
+    app.wait_for_within("New things are", SOON).unwrap();
+    app.press("id:page >> text:⋯").unwrap();
+    app.wait_for("Copy ID").unwrap();
+    for never in ["Move to bin", "Delete property…", "Change type…", "Duplicate", "Pin to space"] {
+        assert!(!app.screen().shows(never), "{never}");
+    }
+    app.press("text:Copy ID").unwrap();
+    assert_eq!(app.screen().clipboard(), Some(id));
 }

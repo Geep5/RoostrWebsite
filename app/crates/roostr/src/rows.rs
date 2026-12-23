@@ -5,9 +5,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use nsh_base::{button, theme};
+use nsh_core::keymap::Modifiers;
 use nsh_core::prelude::*;
+use nsh_core::{AccessibilityRole, PressEvent};
 use roostr_core::nav::{Route, navigate};
-use roostr_core::objects::{relation_emoji, type_glyph};
+use roostr_core::objects::relation_emoji;
 use roostr_core::protected::blockers_for;
 use roostr_core::relations::{is_reserved_key, object_space_id, space_relations};
 use roostr_core::types::RelationDef;
@@ -18,53 +20,170 @@ use roostr_views::query::{remove_members, row_name};
 
 use crate::chat::panel;
 use crate::live::{act, peek};
-use crate::props::{Bulk, Cell, Pick, editor, faint, menu_row, picks, plain, popped};
+use crate::props::{Bulk, Cell, Pick, editor, faint, menu_row, picks, plain, popped, types_of};
 use crate::settings::says;
-use crate::table::tick_box;
+use crate::table::{Shown, open, tick_box};
 
 /// The rows picked, in the order they were.
 #[derive(Clone, Copy)]
-pub(crate) struct Picked(pub Signal<Vec<String>>);
+pub(crate) struct Picked {
+    ids: Signal<Vec<String>>,
+    /// The row picked last: where a press with Shift reaches from.
+    from: Signal<String>,
+}
 
 impl Picked {
+    pub(crate) fn new() -> Self {
+        Self { ids: signal(Vec::new()), from: signal(String::new()) }
+    }
+
     pub(crate) fn has(self, id: &str) -> bool {
-        self.0.with(|p| p.iter().any(|i| i == id))
+        self.ids.with(|p| p.iter().any(|i| i == id))
+    }
+
+    pub(crate) fn any(self) -> bool {
+        self.ids.with(|p| !p.is_empty())
+    }
+
+    pub(crate) fn none(self) {
+        if untracked(|| self.any()) {
+            self.ids.set(Vec::new());
+        }
+    }
+
+    /// Picks those a box was dragged over: a press with Shift reaches from the first.
+    pub(crate) fn boxed(self, ids: Vec<String>) {
+        self.from.set(ids.first().cloned().unwrap_or_default());
+        self.only(ids);
+    }
+
+    /// Picks these and no others.
+    fn only(self, ids: Vec<String>) {
+        if self.ids.with_untracked(|p| *p != ids) {
+            self.ids.set(ids);
+        }
     }
 
     fn flip(self, id: &str) {
-        self.0.update(|p| match p.iter().position(|i| i == id) {
+        self.from.set(id.to_owned());
+        self.ids.update(|p| match p.iter().position(|i| i == id) {
             Some(at) => drop(p.remove(at)),
             None => p.push(id.to_owned()),
         });
     }
 
-    /// Picks `id` alone, unless it is one of several already.
-    pub(crate) fn aim(self, id: &str) {
-        if !untracked(|| self.has(id)) {
-            self.0.set(vec![id.to_owned()]);
+    /// Picks the rows from the one picked last to `id`.
+    fn reach(self, id: &str, shown: Signal<Shown>) {
+        let ids = shown.with_untracked(|s| {
+            let at = |id: &str| s.0.loaded.rows.iter().position(|r| r.id == id);
+            let (from, to) = (at(&self.from.get_untracked())?, at(id)?);
+            Some(s.0.loaded.rows[from.min(to)..=from.max(to)].iter().map(|r| r.id.clone()).collect())
+        });
+        match ids {
+            Some(ids) => self.only(ids),
+            None => self.flip(id),
+        }
+    }
+
+    /// A press on the row `id` with Command picks it, with Shift those up to it. False for a
+    /// press without: it does what it is on.
+    pub(crate) fn held(self, id: &str, keys: Modifiers, shown: Signal<Shown>) -> bool {
+        if keys.shift {
+            self.reach(id, shown);
+        } else if keys.cmd || keys.ctrl {
+            self.flip(id);
+        }
+        keys.shift || keys.cmd || keys.ctrl
+    }
+
+    /// A press on the row `id` itself: it lets go of the rows picked, or opens this one.
+    pub(crate) fn press(self, id: &str, keys: Modifiers, shown: Signal<Shown>) {
+        if self.held(id, keys, shown) {
+            return;
+        }
+        if untracked(|| self.any()) {
+            self.none();
+        } else {
+            open(id.to_owned());
         }
     }
 }
 
+/// The menu a right-click opens: on the rows picked, or on the one it was on.
+#[derive(Clone, Copy)]
+pub(crate) struct Menu {
+    pub picked: Picked,
+    at: Signal<Option<Point<Points>>>,
+}
+
+impl Menu {
+    pub(crate) fn new(picked: Picked) -> Self {
+        Self { picked, at: signal(None) }
+    }
+
+    pub(crate) fn open(self, id: &str, at: Point<Points>) {
+        if !untracked(|| self.picked.has(id)) {
+            self.picked.only(vec![id.to_owned()]);
+        }
+        self.at.set(Some(at));
+    }
+
+    /// Where it shows. `holds`: the view is a collection, whose rows can be taken out of it.
+    pub(crate) fn shown(self, view_id: Rc<str>, holds: bool) -> impl IntoElement {
+        let Self { picked, at } = self;
+        dynamic(move || {
+            let point = at.get()?;
+            let bounds = Bounds { origin: point, size: Size { width: px(1.0), height: px(1.0) } };
+            let id = view_id.clone();
+            Some(untracked(|| {
+                overlay()
+                    .anchor_bounds(move || bounds)
+                    .placement(Placement::Bottom)
+                    .align(Align::Start)
+                    .on_press_outside(move |_: &Point<Points>| at.set(None))
+                    .on_cancel(move || at.set(None))
+                    .child(panel().min_w(px(230.0)).child(menu(id, picked, holds, Rc::new(move || at.set(None)))))
+            }))
+        })
+    }
+}
+
 /// A row's box: shown on a picked row, and on the one under the pointer.
-pub(crate) fn pick_box(id: String, name: String, picked: Picked) -> AnyElement {
+pub(crate) fn pick_box(id: String, name: String, picked: Picked, shown: Signal<Shown>) -> View {
     let of = id.clone();
     let on = computed(move || picked.has(&of));
-    button()
+    spot(format!("Pick {name}"))
         .group()
-        .flex_1()
-        .h_full()
         .items_center()
         .justify_center()
-        .accessibility_label(format!("Pick {name}"))
-        .on_press(move || picked.flip(&id))
+        .on_press(move |e: &PressEvent| {
+            if !picked.held(&id, e.modifiers, shown) {
+                picked.flip(&id);
+            }
+        })
         .child(
             view()
                 .opacity(move || if on.get() { 1.0_f32 } else { 0.25 })
                 .group_hover(|s| s.opacity(1.0))
                 .child(tick_box(move || on.get())),
         )
-        .into_element()
+}
+
+/// All of a cell, as something to press. A button would not say which keys were held.
+pub(crate) fn spot(label: impl Into<SharedString>) -> View {
+    view().flex_1().h_full().role(AccessibilityRole::Button).label(label.into())
+}
+
+/// Runs `task` to its end whether or not what asked for it stays; its answer comes while it does.
+pub(crate) fn finished<T: 'static>(task: Task<anyhow::Result<T>>) -> impl Future<Output = anyhow::Result<T>> {
+    let (tell, told) = futures::channel::oneshot::channel();
+    act(|s| {
+        s.rt.spawn(async move |_| {
+            let _ = tell.send(task.await);
+        })
+        .detach();
+    });
+    async move { told.await? }
 }
 
 /// Which list of the menu shows.
@@ -80,7 +199,7 @@ enum At {
 /// The bar over the table while rows are picked.
 pub(crate) fn bar(view_id: Rc<str>, picked: Picked, holds: bool) -> impl IntoElement {
     let open = signal(false);
-    let count = move || SharedString::from(format!("{} picked", picked.0.with(Vec::len)));
+    let count = move || SharedString::from(format!("{} picked", picked.ids.with(Vec::len)));
     let sign = view()
         .px(px(10.0))
         .h(px(26.0))
@@ -97,31 +216,14 @@ pub(crate) fn bar(view_id: Rc<str>, picked: Picked, holds: bool) -> impl IntoEle
         .child(
             button()
                 .accessibility_label("Pick none")
-                .on_press(move || picked.0.set(Vec::new()))
+                .tooltip(crate::tips::tip("Pick none"))
+                .on_press(move || picked.none())
                 .child(text("×").text_color(|| theme().muted_foreground)),
         )
 }
 
-/// The same at the point a row was right-clicked at.
-pub(crate) fn at_point(view_id: Rc<str>, picked: Picked, holds: bool, at: Signal<Option<Point<Points>>>) -> impl IntoElement {
-    dynamic(move || {
-        let point = at.get()?;
-        let bounds = Bounds { origin: point, size: Size { width: px(1.0), height: px(1.0) } };
-        let id = view_id.clone();
-        Some(untracked(|| {
-            overlay()
-                .anchor_bounds(move || bounds)
-                .placement(Placement::Bottom)
-                .align(Align::Start)
-                .on_press_outside(move |_: &Point<Points>| at.set(None))
-                .on_cancel(move || at.set(None))
-                .child(panel().min_w(px(230.0)).child(menu(id, picked, holds, Rc::new(move || at.set(None)))))
-        }))
-    })
-}
-
 fn menu(view_id: Rc<str>, picked: Picked, holds: bool, close: Rc<dyn Fn()>) -> impl IntoElement {
-    let ids: Rc<Vec<String>> = Rc::new(picked.0.get_untracked());
+    let ids: Rc<Vec<String>> = Rc::new(picked.ids.get_untracked());
     let space = peek(|s| s.store.object(&view_id).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default());
     let at = signal(At::Top);
     let trouble = signal(String::new());
@@ -141,7 +243,7 @@ fn menu(view_id: Rc<str>, picked: Picked, holds: bool, close: Rc<dyn Fn()>) -> i
             spawn(async move {
                 match task.await {
                     Ok(()) => {
-                        picked.0.set(Vec::new());
+                        picked.none();
                         done();
                     }
                     Err(why) => trouble.set(why.to_string()),
@@ -154,18 +256,7 @@ fn menu(view_id: Rc<str>, picked: Picked, holds: bool, close: Rc<dyn Fn()>) -> i
         Some(match at.get() {
             At::Top => top(view_id.clone(), ids, holds, at, blocked, finish, close.clone()).into_element(),
             At::Types => {
-                let types = move |q: &str| {
-                    peek(|s| {
-                        let here = s.store.types.iter().filter(|t| t.space.is_empty() || t.space == space);
-                        here.filter(|t| t.name.to_lowercase().contains(q)).map(|t| Pick {
-                            id: t.key.clone(),
-                            icon: if t.icon.is_empty() { type_glyph(&s.store, &t.key, &space) } else { t.icon.clone() },
-                            name: if t.name.is_empty() { t.key.clone() } else { t.name.clone() },
-                            color: None,
-                            chosen: false,
-                        }).collect()
-                    })
-                };
+                let types = move |q: &str| types_of(&space, q).into_iter().map(|t| t.2).collect();
                 picks(types, move |p| finish(peek(|s| bulk::retype(ids.to_vec(), p.id, s))), None).into_element()
             }
             At::Properties => {

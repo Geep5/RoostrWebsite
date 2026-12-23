@@ -47,7 +47,7 @@ impl Toggles {
         self.open.lock().expect("no panic holds this").contains(block)
     }
 
-    fn flip(&self, block: &str) {
+    pub(crate) fn flip(&self, block: &str) {
         let kept: BTreeMap<String, bool> = {
             let mut open = self.open.lock().expect("no panic holds this");
             if !open.remove(block) {
@@ -209,14 +209,18 @@ impl NodeView for Line {
                 ),
                 style::TOGGLE => {
                     let id = pos().and_then(|p| block_of(&session, p)).map(|b| b.0).unwrap_or_default();
-                    let open = signal(toggles.is_open(&id));
+                    let (of, kept) = (id.clone(), toggles.clone());
+                    // Finding text opens toggles too.
+                    let open = computed(move || {
+                        read(|_| ());
+                        kept.is_open(&of)
+                    });
                     Some(
                         button()
                             .w(px(24.0))
                             .accessibility_label("Show or hide")
                             .on_press(move || {
                                 toggles.flip(&id);
-                                open.set(toggles.is_open(&id));
                                 // The page is drawn again with the change.
                                 let _ = session.dispatch(session.state().tr());
                             })
@@ -475,6 +479,7 @@ fn table_cell(row: String, column: String, held: Memo<Vec<Block>>, change: Chang
     let (r, c) = (row.clone(), column.clone());
     let stored = computed(move || held.with(|h| insert::cell_text(h, &r, &c).to_owned()));
     let height = signal(px(20.0));
+    let found = crate::find::wash(roostr_core::page_find::block(&format!("{row}-{column}")));
     let (write, r, c) = (change.clone(), row.clone(), column.clone());
     let item = |name: &'static str, f: Rc<dyn Fn(&mut Vec<Block>)>| {
         let change = change.clone();
@@ -492,7 +497,7 @@ fn table_cell(row: String, column: String, held: Memo<Vec<Block>>, change: Chang
         .flex_1()
         .min_w(px(60.0))
         .trigger(
-            view().px(px(9.0)).py(px(6.0)).border_r_1().border_b_1().border_color(|| theme().border).child(
+            view().bg(found).px(px(9.0)).py(px(6.0)).border_r_1().border_b_1().border_color(|| theme().border).child(
                 input()
                     .multiline(true)
                     .submit_behavior(SubmitBehavior::BlurAndSubmit)

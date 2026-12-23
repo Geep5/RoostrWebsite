@@ -2,19 +2,16 @@
 //! pinned object's own `pin_collapsed` field, so it syncs with the vault. A
 //! fold shows at once and holds until the mutation lands and the object is
 //! refetched; a change from elsewhere shows when the object's commit arrives.
-//! The per-device `widget-collapsed` map of earlier builds is written onto
-//! the objects once, then dropped.
+//! The per-device map of earlier builds is moved onto the objects
+//! (`roostr_core::moves`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use roostr_core::moves::Moves;
 use roostr_core::pins::{self, COLLAPSED_KEY};
-use roostr_core::store::ObjectSlot;
 use roostr_core::types::{Object, Value};
 use roostr_core::{State, api};
-
-/// The device-local map earlier builds kept (object id -> folded).
-pub(crate) const LEGACY_KEY: &str = "widget-collapsed";
 
 /// A fold this device asked for, shown until the object reflects it.
 struct PendingFold {
@@ -23,12 +20,10 @@ struct PendingFold {
     landed: Option<Option<Arc<Object>>>,
 }
 
-/// This device's folds and the legacy map still to migrate.
+/// This device's folds.
 #[derive(Default)]
 pub(crate) struct PinFolds {
     pending: HashMap<String, PendingFold>,
-    /// The legacy device-local folds still to migrate (read once).
-    legacy: Option<HashMap<String, bool>>,
 }
 
 fn same_object(a: &Option<Arc<Object>>, b: &Option<Arc<Object>>) -> bool {
@@ -113,10 +108,8 @@ pub(crate) fn toggle(s: &mut State, id: &str) {
 
 /// Keep the folds current (an `on_poll` listener's work): ask for the pinned
 /// objects of `pinned` the store was never asked for, drop settled folds, and
-/// write the legacy device-local folds onto objects with no `pin_collapsed`
-/// yet, once each (the local key goes when all are done; ids the vault no
-/// longer lists are dropped once history has synced). True when anything the
-/// view reads changed.
+/// move what earlier versions kept elsewhere. True when anything the view
+/// reads changed.
 pub(crate) fn sync(s: &mut State, pinned: &[String]) -> bool {
     let mut changed = false;
     for id in pinned {
@@ -141,62 +134,8 @@ pub(crate) fn sync(s: &mut State, pinned: &[String]) -> bool {
         }
         changed = true;
     }
-    migrate(s);
+    let mut moves = std::mem::take(s.slot::<Moves>());
+    moves.step(s);
+    s.put(moves);
     changed
-}
-
-fn migrate(s: &mut State) {
-    if s.slot::<PinFolds>().legacy.is_none() {
-        let legacy: HashMap<String, bool> = s.ui.get(LEGACY_KEY).unwrap_or_default();
-        if legacy.is_empty() {
-            s.ui.remove(LEGACY_KEY);
-        }
-        s.slot::<PinFolds>().legacy = Some(legacy);
-    }
-    let Some(mut legacy) = s.slot::<PinFolds>().legacy.take() else {
-        return;
-    };
-    if legacy.is_empty() {
-        s.slot::<PinFolds>().legacy = Some(legacy);
-        return;
-    }
-    let mut load = Vec::new();
-    let mut writes = Vec::new();
-    let bootstrapped = s.store.status.bootstrapped;
-    legacy.retain(|id, collapsed| {
-        if s.store.summary(id).is_none() {
-            return !bootstrapped;
-        }
-        match s.store.object_slot(id) {
-            None => {
-                load.push(id.clone());
-                true
-            }
-            Some(ObjectSlot::Loading) => true,
-            Some(ObjectSlot::Failed(_)) => false,
-            Some(ObjectSlot::Ready(object)) => {
-                // Open is the default: only a fold needs writing.
-                if *collapsed && pins::collapsed(&object.fields).is_none() {
-                    writes.push(id.clone());
-                }
-                false
-            }
-        }
-    });
-    for id in &load {
-        s.store.ensure_object(id);
-    }
-    for id in writes {
-        let task = api::note::set_field(&id, COLLAPSED_KEY, Value::bool(true), s);
-        s.rt.spawn(async move |_| {
-            if let Err(error) = task.await {
-                log::warn!("migrating the fold of pin {id}: {error:#}");
-            }
-        })
-        .detach();
-    }
-    if legacy.is_empty() {
-        s.ui.remove(LEGACY_KEY);
-    }
-    s.slot::<PinFolds>().legacy = Some(legacy);
 }

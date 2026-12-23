@@ -10,6 +10,7 @@ use roostr_core::State;
 use roostr_core::daemon_api::DaemonApi;
 use roostr_core::harness::Harness;
 use roostr_core::mode::{self, Mode};
+use roostr_core::nav::{Route, SitePage};
 use roostr_core::web::{self as transport, WebDaemonBackend};
 use roostr_replica::ReplicaBackend;
 use roostr_replica::local::{BrowserLocalKv, LocalKv as _};
@@ -17,7 +18,10 @@ use roostr_replica::remote::{self, Remote};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::closure::Closure;
 
-use super::{Stage, register, router};
+use super::{Lapsed, Stage, register, router};
+
+/// Kept for the page that starts next: this one lost its pairing.
+const LAPSED: &str = "roostr-pairing-lapsed";
 
 pub fn state() -> State {
     // What Roostr Ext hands over in the address is taken before the router reads the address.
@@ -33,16 +37,21 @@ pub fn state() -> State {
         s.put(roostr_core::launch::Embedded);
         s.nav.set_alone();
     }
-    register(&mut s, None);
     let base = base();
+    let asked = router::current_path(&base);
+    // A link to join shows at once; anything else once a space is open.
+    let joins = matches!(Route::parse(&asked), Route::Site(SitePage::Join(_)));
+    register(&mut s, joins.then(|| asked.clone()));
     router::start(&mut s, &base);
-    router::open_when_ready(&mut s, router::initial_route(&base));
+    if !joins {
+        router::open_when_ready(&mut s, Route::parse(&asked));
+    }
     open(&mut s, &base);
     s
 }
 
 /// The path the app is served under, "" at the site's root.
-fn base() -> String {
+pub(crate) fn base() -> String {
     let document = web_sys::window().and_then(|w| w.document());
     document
         .and_then(|d| d.query_selector("base").ok().flatten())
@@ -54,7 +63,7 @@ fn base() -> String {
 
 /// A choice made here, else the pairing this tab has, else what the page's server says, else
 /// the browser's own.
-fn chosen_mode() -> Mode {
+pub(crate) fn chosen() -> Mode {
     let page = || {
         let document = web_sys::window()?.document()?;
         let meta = document.query_selector(r#"meta[name="roostr-mode"]"#).ok()??;
@@ -72,11 +81,18 @@ fn open(s: &mut State, base: &str) {
         s.open(Arc::new(DaemonApi::over(transport::open_bridge())), None);
         return;
     }
-    if chosen_mode() == Mode::Daemon {
+    if chosen() == Mode::Daemon {
         watch_pairing();
         if transport::paired_session().is_some() {
             s.open(Arc::new(WebDaemonBackend::default()), Some(Arc::new(Harness::web())));
+            end_with_pairing(s);
         } else {
+            if let Some(kept) = session_storage()
+                && kept.get_item(LAPSED).ok().flatten().is_some()
+            {
+                let _ = kept.remove_item(LAPSED);
+                s.put(Lapsed);
+            }
             s.put(Stage::Pair);
         }
         return;
@@ -153,9 +169,30 @@ fn watch_pairing() {
     transport::on_pairing_change(move || {
         let paired = transport::paired_session().is_some();
         if was.replace(paired) != paired {
+            if let Some(kept) = session_storage().filter(|_| !paired) {
+                let _ = kept.set_item(LAPSED, "1");
+            }
             reload();
         }
     });
+}
+
+fn session_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.session_storage().ok()?
+}
+
+/// A pairing lasts a day: the tab drops it when it ends, not at the first request refused.
+fn end_with_pairing(s: &mut State) {
+    let Some(session) = transport::paired_session() else { return };
+    let left = (session.expires_at - js_sys::Date::now()).max(0.0);
+    s.rt.spawn(async move |cx| {
+        cx.timer(Duration::from_millis(left as u64)).await;
+        // A pairing made since is another one.
+        if transport::paired_session().is_none_or(|now| now.token == session.token) {
+            transport::unpair();
+        }
+    })
+    .detach();
 }
 
 /// Coming back to the tab reconnects the relays and catches up.
@@ -175,7 +212,7 @@ fn watch_visibility(backend: ReplicaBackend) {
     listener.forget();
 }
 
-fn reload() {
+pub(crate) fn reload() {
     if let Some(window) = web_sys::window() {
         let _ = window.location().reload();
     }

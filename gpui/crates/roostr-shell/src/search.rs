@@ -26,7 +26,7 @@ use rune::{
     ScrollSpec, Span, Spring, Tx, WheelEvent, col, el, rich, row, text,
 };
 
-use roostr_core::search::{asks, grouped, type_name};
+use roostr_core::search::{self, asks, grouped, type_name};
 
 use crate::shell::{icon_text, space_id};
 
@@ -181,41 +181,12 @@ fn search(s: &mut State) {
 }
 
 
-/// The rows shown: with a query, the picked chips filter the results here.
 fn shown(m: &Search) -> Vec<QueryRow> {
-    if !m.query.trim().is_empty() && !m.chips.is_empty() {
-        m.results
-            .iter()
-            .filter(|r| m.chips.contains(&r.type_key))
-            .cloned()
-            .collect()
-    } else {
-        m.results.clone()
-    }
+    search::narrowed(&m.results, &m.query, &m.chips)
 }
 
-
-
-/// The space's types whose name (or key) holds the query, at most five; none while
-/// chips are picked.
 fn type_matches(s: &State, m: &Search) -> Vec<TypeDef> {
-    let q = m.query.trim().to_lowercase();
-    if q.is_empty() || !m.chips.is_empty() {
-        return vec![];
-    }
-    let channel = space_id(s);
-    s.store
-        .types
-        .iter()
-        .filter(|t| {
-            t.space == channel
-                && if t.name.is_empty() { &t.key } else { &t.name }
-                    .to_lowercase()
-                    .contains(&q)
-        })
-        .take(5)
-        .cloned()
-        .collect()
+    search::matching_types(&m.query, &m.chips, s)
 }
 
 /// Keyboard order: matching types, then each group's rows (ids).
@@ -889,50 +860,13 @@ fn field_row(t: &Theme, m: &Search, mobile: bool, space_name: String) -> El {
 /// Chips: every space type while the query is empty; else the result types with counts,
 /// most first. `None` when there are none.
 fn chip_row(s: &State, m: &Search, t: &Theme, mobile: bool, q: &str, active: &str) -> Option<El> {
-    let channel = space_id(s);
-    let chips: Vec<(String, String, Option<usize>)> = if q.is_empty() {
-        s.store
-            .types
-            .iter()
-            .filter(|t| t.space == channel)
-            .map(|t| {
-                (
-                    t.key.clone(),
-                    format!(
-                        "{} {}",
-                        t.icon,
-                        if t.name.is_empty() { &t.key } else { &t.name }
-                    ),
-                    None,
-                )
-            })
-            .collect()
-    } else {
-        let mut counts: Vec<(String, usize)> = Vec::new();
-        for r in &m.results {
-            match counts.iter_mut().find(|(k, _)| *k == r.type_key) {
-                Some((_, n)) => *n += 1,
-                None => counts.push((r.type_key.clone(), 1)),
-            }
-        }
-        let mut all: Vec<(String, String, usize)> = counts
-            .into_iter()
-            .map(|(k, n)| {
-                let name = type_name(s, &k);
-                (k, name, n)
-            })
-            .collect();
-        all.sort_by(|a, b| {
-            b.2.cmp(&a.2)
-                .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
-        });
-        all.into_iter()
-            .map(|(k, name, n)| {
-                let label = format!("{} {}", type_icon(&s.store, &k, active), name);
-                (k, label, Some(n))
-            })
-            .collect()
-    };
+    let chips: Vec<(String, String, Option<usize>)> = search::chips(q, &m.results, s)
+        .into_iter()
+        .map(|c| {
+            let label = format!("{} {}", type_icon(&s.store, &c.key, active), c.name);
+            (c.key, label, c.count)
+        })
+        .collect();
     if chips.is_empty() {
         return None;
     }

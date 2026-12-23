@@ -440,7 +440,7 @@ fn press_row(id: String, inset: f32) -> View {
         .pl(px(inset))
         .pr(px(8.0))
         .rounded(px(7.0))
-        .bg(move || if open() { theme().accent } else { theme().background })
+        .bg(move || if open() { crate::shell::here_fill() } else { theme().background })
         .hover(|s| s.bg(|| theme().accent))
         .on_press(move || go(&id))
 }
@@ -596,7 +596,7 @@ fn small_card(entry: Entry, cover: Option<String>) -> impl IntoElement {
         .overflow_hidden()
         .bg(|| theme().muted)
         .border_1()
-        .border_color(move || if open() { theme().primary } else { theme().border })
+        .border_color(move || if open() { crate::shell::mine() } else { theme().border })
         .on_press(move || go(&id))
         .child(match cover {
             Some(file) => {
@@ -726,6 +726,7 @@ fn plus() -> impl IntoElement {
         .justify_center()
         .rounded(px(5.0))
         .hover(|s| s.bg(|| theme().accent))
+        .tooltip(crate::tips::tip("New"))
         .child(text("+").text_size(px(14.0)).text_color(|| theme().muted_foreground))
 }
 

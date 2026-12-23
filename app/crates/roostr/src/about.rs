@@ -13,7 +13,7 @@ use crate::props::{Pick, picks, popped};
 use crate::table::{follow_commits, open};
 
 /// The room the line takes; a page's text leaves it free under the title.
-pub(crate) const TALL: f32 = 32.0;
+pub(crate) const TALL: f32 = 40.0;
 
 /// The line under the title of `id`, [`TALL`] high.
 pub(crate) fn about(id: String) -> impl IntoElement {
@@ -37,7 +37,7 @@ pub(crate) fn about(id: String) -> impl IntoElement {
         .horizontal()
         .h(px(TALL))
         .flex_grow(0.0)
-        .child(view().flex_row().items_center().gap(px(6.0)).px(px(48.0)).child(kind).child(runner).child(backlinks(id.clone())).child(held(id)))
+        .child(view().h(px(28.0)).flex_row().items_center().gap(px(6.0)).px(px(48.0)).child(kind).child(runner).child(backlinks(id.clone())).child(held(id)))
 }
 
 fn look() -> View {

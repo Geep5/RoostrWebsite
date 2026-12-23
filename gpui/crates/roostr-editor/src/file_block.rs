@@ -20,7 +20,8 @@ use roostr_ui::{Alert, Button, Glyph, Images, KitSize, Theme, motion, ty};
 use rune::{Drag, El, Phase, SurfaceFit, Tx, col, el, row, text};
 
 use crate::editor::{Editor, custom_content, update_editor, with_editor};
-use crate::file_view::{drawable_image, loading_card, open_card, window_height};
+use crate::file_view::{loading_card, open_card, window_height};
+use crate::files::preview::drawable_image;
 use crate::files;
 
 const MIN_WIDTH: f32 = 10.;

@@ -6,11 +6,12 @@ use std::collections::HashMap;
 
 use roostr_core::objects::{object_icon, type_glyph};
 use roostr_core::relations::current_space_id;
-use roostr_core::{Fields, Route, State, StoreEvent, Value, api, lite_ui, nav};
+use roostr_core::{Fields, Route, State, StoreEvent, api, lite_ui, nav};
 use roostr_ui::color::brighten;
 use roostr_ui::tags::badge_colors;
 use roostr_ui::ty::Weights as _;
 use roostr_ui::{Button, Glyph, Theme, glyph, motion, radius, ty};
+use roostr_views::config::{sources as source_keys, sources_value};
 use rune::{Cursor, El, ScrollSpec, TextStyle, col, el, row, text};
 use roostr_props::meta::{self, Kind};
 
@@ -143,8 +144,7 @@ fn save_sources(s: &mut State, object_id: &str, keys: Vec<String>) {
     {
         suggest.set_exclude(keys.clone());
     }
-    let v = Value::values(keys.into_iter().map(Value::string).collect());
-    api::note::set_field(object_id, "setOf", v, s).detach_and_log_err(&s.rt);
+    api::note::set_field(object_id, "setOf", sources_value(&keys), s).detach_and_log_err(&s.rt);
 }
 
 fn close(s: &mut State, object_id: &str) {
@@ -152,19 +152,6 @@ fn close(s: &mut State, object_id: &str) {
         me.open = None;
         me.suggest = None;
     }
-}
-
-fn source_keys(fields: &Fields) -> Vec<String> {
-    fields
-        .get("setOf")
-        .map(|v| {
-            v.items()
-                .iter()
-                .filter_map(|i| i.string_value.clone())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// The object's own space, else the open one.
@@ -642,14 +629,5 @@ mod tests {
         app.click("bl-note-a");
         assert!(!app.shown("backlinks-pop"), "picking a backlink closes");
         assert_eq!(*app.s().nav.route(), Route::Object("note-a".into()));
-    }
-
-    #[test]
-    fn source_keys_skip_empty() {
-        let fields = Fields::from([(
-            "setOf".to_string(),
-            Value::values(vec![Value::string("task"), Value::string("")]),
-        )]);
-        assert_eq!(source_keys(&fields), vec!["task".to_string()]);
     }
 }

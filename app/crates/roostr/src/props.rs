@@ -12,6 +12,7 @@ use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, relation_emoji, type_glyph};
 use roostr_core::options::{TAG_COLORS, add_option, delete_option, rename_option, set_option_color};
+use roostr_core::page_find;
 use roostr_core::relations::{
     FORMAT_NAMES, create_relation, empty_value_for, format_glyph, object_space_id, space_relations,
 };
@@ -23,14 +24,14 @@ use roostr_props::judged::{Judged, ask_again, judged};
 use roostr_props::repeat::NO_REPEAT;
 use roostr_props::role::Role;
 use roostr_props::rows::{
-    SKILL_HELP, alert_hint, date_label, href, is_secret_field, is_set, number_text, overdue, own_rows, parse_js_number,
+    SKILL_HELP, alert_hint, date_label, href, is_secret_field, is_set, number_text, object_ids, overdue, own_rows, parse_js_number,
     plain_text, row_label, sections, shown, type_key_of, view_keys,
 };
 use roostr_rt::Task;
 use roostr_views::query::string_items;
 
 use crate::chat::panel;
-use crate::linked::{links, machine, project_folder};
+use crate::linked::{label, links, machine, project_folder};
 use crate::live::{Typed, act, later, peek, read};
 use crate::settings::{hint, line, quiet, says, sure};
 use crate::table::{hue, pill, tick_box};
@@ -219,6 +220,28 @@ fn rows(object: &Object, viewed: &HashSet<String>, added: &HashSet<String>, s: &
     out
 }
 
+/// What finding text in the page reads of its properties: their names and what they say.
+pub(crate) fn texts(id: &str, s: &State) -> Vec<(String, String)> {
+    let Some(object) = s.store.object(id) else { return Vec::new() };
+    let mut out = Vec::new();
+    for rel in rows(&object, &HashSet::new(), &HashSet::new(), s).into_iter().flat_map(|s| s.1) {
+        out.push((page_find::prop_name(&rel.key), row_label(&rel)));
+        let value = object.field(&rel.key);
+        let line = match rel.format.as_str() {
+            _ if is_secret_field(&rel.key) || rel.key == "served_by" => String::new(),
+            "checkbox" => String::new(),
+            "object" => object_ids(value).iter().map(|id| label(id, s).1).collect::<Vec<_>>().join(", "),
+            "tag" | "status" => string_items(value).join(", "),
+            "date" => value.and_then(|v| v.int_value).filter(|ms| *ms != 0).map(date_label).unwrap_or_default(),
+            _ => plain_text(value),
+        };
+        if !line.is_empty() {
+            out.push((page_find::prop_value(&rel.key, 0), line));
+        }
+    }
+    out
+}
+
 fn named(icon: String, name: String) -> View {
     view().flex_row().items_start().gap(px(8.0)).py(px(3.0)).child(
         view()
@@ -237,7 +260,17 @@ fn row(cell: Cell) -> impl IntoElement {
     let gone = cell.clone();
     named(icon, row_label(&cell.rel))
         .group()
-        .child(view().flex_1().min_w(px(0.0)).min_h(px(24.0)).justify_center().child(editor(cell.clone())).child(note(&cell)))
+        .bg(crate::find::wash(page_find::prop_name(&cell.rel.key)))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(24.0))
+                .justify_center()
+                .bg(crate::find::wash(page_find::prop_value(&cell.rel.key, 0)))
+                .child(editor(cell.clone()))
+                .child(note(&cell)),
+        )
         .child((!cell.rel.read_only && !cell.locked).then(|| {
             button()
                 .accessibility_label(format!("Remove {}", row_label(&cell.rel)))
@@ -352,7 +385,7 @@ pub(crate) fn editor(cell: Cell) -> AnyElement {
         _ if cell.rel.key == "chat_color" => {
             let value = cell.clone();
             let now = computed(move || plain_text(value.value().as_ref()));
-            crate::color::picker(now, "Default grey", move |hex| cell.save(Value::string(hex))).into_element()
+            crate::color::picker(now, "Default grey", "", move |hex| cell.save(Value::string(hex))).into_element()
         }
         // In a table, or for several objects, only its path.
         _ if cell.rel.key == "repo_path" && !cell.opened && cell.bulk.is_none() => project_folder(cell).into_element(),
@@ -908,7 +941,7 @@ fn add(object: Rc<str>, rows: Memo<(Sections, bool)>, added: Signal<HashSet<Stri
 }
 
 /// What the new property `name` holds, and for objects of which types: then it is made in `space`.
-fn formats(name: String, space: String, made: impl Fn(RelationDef) + Clone + 'static) -> impl IntoElement {
+pub(crate) fn formats(name: String, space: String, made: impl Fn(RelationDef) + Clone + 'static) -> impl IntoElement {
     let trouble = signal(String::new());
     let limiting = signal(false);
     let create = {

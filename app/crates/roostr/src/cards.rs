@@ -1,11 +1,11 @@
 //! A view's records as cards: on a board, in a month, in a gallery.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use chrono::{Datelike as _, Duration, Local, Months, NaiveDate, TimeZone as _};
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
+use nsh_core::{AuxClickButton, AuxClickEvent, ContextMenuEvent, PressEvent};
 use roostr_core::types::{QueryRow, RelationDef};
 use roostr_core::api;
 use roostr_views::board::{Column, cards_for, columns, moved, ts_of};
@@ -14,8 +14,9 @@ use roostr_views::rows::cell_value;
 
 use crate::live::{act, peek};
 use crate::props::plain;
+use crate::rows::Menu;
 use crate::shell::tool;
-use crate::table::{Held, Shown, Spec, mark, one_line, open, pill};
+use crate::table::{Held, Shown, Spec, mark, one_line, open_tab, opens, pill};
 
 /// The card a drag carries: its record and the column it left.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,7 +25,33 @@ struct Carried {
     from: String,
 }
 
-fn card(press: String) -> View {
+/// What cards draw from, and the menu a right-click on one opens.
+#[derive(Clone, Copy)]
+pub(crate) struct Cards {
+    pub spec: Memo<Option<Spec>>,
+    pub shown: Signal<Shown>,
+    pub menu: Menu,
+}
+
+impl Cards {
+    fn keys(self) -> Vec<String> {
+        self.spec.with(|s| s.as_ref().map(|s| s.visible.clone()).unwrap_or_default())
+    }
+}
+
+/// `el` as a record: a press opens it, with Command or the middle button in a tab of its own.
+fn record(el: View, id: &str, menu: Menu) -> View {
+    let (here, tab, of) = (id.to_owned(), id.to_owned(), id.to_owned());
+    el.on_press(move |e: &PressEvent| opens(here.clone(), e))
+        .on_aux_click(move |e: &AuxClickEvent| {
+            if e.button == AuxClickButton::Middle {
+                open_tab(tab.clone());
+            }
+        })
+        .on_context_menu(move |e: &ContextMenuEvent| menu.open(&of, e.page_position))
+}
+
+fn card() -> View {
     view()
         .gap(px(6.0))
         .p(px(10.0))
@@ -33,11 +60,11 @@ fn card(press: String) -> View {
         .border_1()
         .border_color(|| theme().border)
         .hover(|s| s.border_color(|| theme().primary))
-        .on_press(move || open(press.clone()))
 }
 
 fn title(row: &QueryRow, lines: u32) -> impl IntoElement + use<> {
     view()
+        .bg(crate::find::wash(roostr_core::page_find::cell(&row.id, "name")))
         .flex_row()
         .items_start()
         .gap(px(6.0))
@@ -52,6 +79,9 @@ fn quiet(line: String) -> Text {
 /// A record's shown properties, a line each, those that say something.
 fn facts(row: &QueryRow, held: &Held, keys: &[String]) -> Vec<AnyElement> {
     let fact = |key: &String| {
+        if let Some(offer) = crate::status::signed_out(row, key) {
+            return Some(offer);
+        }
         let rel = find_rel(&held.relations, key);
         if let Some(rel) = rel.filter(|r| r.format == "tag" || r.format == "status") {
             let pills: Vec<AnyElement> = string_items(row.fields.get(key))
@@ -75,7 +105,8 @@ fn facts(row: &QueryRow, held: &Held, keys: &[String]) -> Vec<AnyElement> {
 }
 
 /// A column per value of the property grouped by; a card dragged to another takes its value.
-pub(crate) fn board(spec: Memo<Option<Spec>>, shown: Signal<Shown>) -> impl IntoElement {
+pub(crate) fn board(id: String, holds: bool, with: Cards) -> impl IntoElement {
+    let Cards { spec, shown, menu } = with;
     let rel = computed(move || {
         let key = spec.with(|s| s.as_ref().map(|s| s.group.clone()).unwrap_or_default());
         shown.with(|h| find_rel(&h.0.relations, &key).cloned())
@@ -93,17 +124,14 @@ pub(crate) fn board(spec: Memo<Option<Spec>>, shown: Signal<Shown>) -> impl Into
             scroll().horizontal().flex_1().child(view().flex_row().items_stretch().gap(px(10.0)).px(px(48.0)).pb(px(14.0)).child(each(
                 columns,
                 |c| c.id.clone(),
-                move |column, _| lane(column.get_untracked(), rel, spec, shown),
+                move |column, _| lane(column.get_untracked(), rel, with),
             )))
         }))
+        .child(menu.shown(id.as_str().into(), holds))
 }
 
-fn lane(
-    column: Column,
-    rel: Memo<Option<RelationDef>>,
-    spec: Memo<Option<Spec>>,
-    shown: Signal<Shown>,
-) -> impl IntoElement {
+fn lane(column: Column, rel: Memo<Option<RelationDef>>, with: Cards) -> impl IntoElement {
+    let Cards { shown, menu, .. } = with;
     let of = column.clone();
     let cards = computed(move || {
         let ids = |r: &RelationDef| shown.with(|h| cards_for(&h.0.loaded.rows, r, &of).iter().map(|r| r.id.clone()).collect());
@@ -159,15 +187,15 @@ fn lane(
                 let from = from.clone();
                 dynamic(move || {
                     let id = cards.with(|c| c.get(at.index()).cloned())?;
-                    let keys = spec.with(|s| s.as_ref().map(|s| s.visible.clone()).unwrap_or_default());
+                    let keys = with.keys();
                     shown.with(|h| {
                         let row = h.0.loaded.rows.iter().find(|r| r.id == id)?;
                         let carried = Carried { record: id.clone(), from: from.clone() };
                         Some(
                             view().pb(px(7.0)).child(
-                                card(id.clone())
+                                record(card(), &id, menu)
                                     .drag_value(DragValue::new(carried))
-                                    .drag_preview(card(id.clone()).w(px(230.0)).child(title(row, 2)))
+                                    .drag_preview(card().w(px(230.0)).child(title(row, 2)))
                                     .child(title(row, 3))
                                     .child(facts(row, &h.0, &keys)),
                             ),
@@ -184,7 +212,8 @@ fn lane(
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /// A month of records, each on its day; one dragged to another day moves there.
-pub(crate) fn month(spec: Memo<Option<Spec>>, shown: Signal<Shown>) -> impl IntoElement {
+pub(crate) fn month(id: String, holds: bool, with: Cards) -> impl IntoElement {
+    let Cards { spec, shown, menu } = with;
     let first_of = |d: NaiveDate| d.with_day(1).unwrap_or(d);
     let month = signal(first_of(Local::now().date_naive()));
     let date = computed(move || spec.with(|s| s.as_ref().map(|s| s.date.clone()).unwrap_or_default()));
@@ -209,7 +238,7 @@ pub(crate) fn month(spec: Memo<Option<Spec>>, shown: Signal<Shown>) -> impl Into
     let weeks: Vec<AnyElement> = (0..6)
         .map(|week| {
             let days: Vec<AnyElement> =
-                (0..7).map(|day| day_box(week * 7 + day, month, by_day, date, shown).into_element()).collect();
+                (0..7).map(|day| day_box(week * 7 + day, month, by_day, date, with).into_element()).collect();
             view().flex_row().flex_1().min_h(px(84.0)).gap(px(4.0)).child(days).into_element()
         })
         .collect();
@@ -232,6 +261,7 @@ pub(crate) fn month(spec: Memo<Option<Spec>>, shown: Signal<Shown>) -> impl Into
         )
         .child(view().flex_row().gap(px(4.0)).child(heads.into_iter().collect::<Vec<_>>()))
         .child(scroll().flex_1().child(view().gap(px(4.0)).min_h(relative(1.0)).child(weeks)))
+        .child(menu.shown(id.as_str().into(), holds))
 }
 
 fn day_box(
@@ -239,8 +269,9 @@ fn day_box(
     month: Signal<NaiveDate>,
     by_day: Memo<HashMap<NaiveDate, Vec<String>>>,
     date: Memo<String>,
-    shown: Signal<Shown>,
+    with: Cards,
 ) -> impl IntoElement {
+    let Cards { shown, menu, .. } = with;
     let day = computed(move || {
         let first = month.get();
         first - Duration::days(i64::from(first.weekday().num_days_from_monday())) + Duration::days(n)
@@ -287,44 +318,43 @@ fn day_box(
             let of = id.clone();
             let shown_row = computed(move || shown.with(|h| h.0.loaded.rows.iter().find(|r| r.id == of).cloned()));
             let carried = Carried { record: id.clone(), from: String::new() };
-            view()
+            record(view(), &id, menu)
                 .px(px(5.0))
                 .py(px(2.0))
                 .rounded(px(5.0))
                 .bg(|| theme().accent)
-                .on_press(move || open(id.clone()))
                 .drag_value(DragValue::new(carried))
                 .child(dynamic(move || Some(title(&shown_row.get()?, 1))))
         }))
 }
 
 /// Cards in lines as wide as the page allows.
-pub(crate) fn gallery(spec: Memo<Option<Spec>>, shown: Signal<Shown>) -> impl IntoElement {
+pub(crate) fn gallery(id: String, holds: bool, with: Cards) -> impl IntoElement {
+    let Cards { shown, menu, .. } = with;
     const LEAST: f32 = 190.0;
     let width = signal(px(800.0));
     let across = computed(move || ((width.get().0 - 96.0) / LEAST).floor().max(1.0) as usize);
     let count = move || shown.with(|h| h.0.loaded.rows.len());
-    let keys = Rc::new(move || spec.with(|s| s.as_ref().map(|s| s.visible.clone()).unwrap_or_default()));
     view()
         .flex_1()
         .min_h(px(0.0))
         .on_layout(move |e: &Bounds<Points>| width.set(e.size.width))
         .child(
             list(move || count().div_ceil(across.get()), move |at| {
-                let keys = keys.clone();
                 dynamic(move || {
-                    let (n, keys) = (across.get(), keys());
+                    let (n, keys) = (across.get(), with.keys());
                     let first = at.index() * n;
                     shown.with(|h| {
                         let row = |i: usize| match h.0.loaded.rows.get(i) {
-                            Some(row) => card(row.id.clone())
+                            Some(row) => record(card(), &row.id, menu)
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .min_h(px(96.0))
                                 .child(title(row, 2))
                                 .child(facts(row, &h.0, &keys))
                                 .into_element(),
-                            None => view().flex_1().into_element(),
+                            // As wide as a card with nothing in it.
+                            None => view().flex_1().min_w(px(0.0)).p(px(11.0)).into_element(),
                         };
                         let line: Vec<AnyElement> = (first..first + n).map(row).collect();
                         Some(view().flex_row().items_stretch().gap(px(10.0)).px(px(48.0)).pb(px(10.0)).child(line))
@@ -334,4 +364,5 @@ pub(crate) fn gallery(spec: Memo<Option<Spec>>, shown: Signal<Shown>) -> impl In
             .estimated_item_size(px(110.0))
             .flex_1(),
         )
+        .child(menu.shown(id.as_str().into(), holds))
 }

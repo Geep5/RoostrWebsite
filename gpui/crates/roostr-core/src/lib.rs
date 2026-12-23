@@ -19,7 +19,6 @@ pub mod dates;
 pub mod devices;
 pub mod direct;
 pub mod filters;
-pub mod finder;
 pub mod harness;
 pub mod http;
 pub mod icons;
@@ -32,10 +31,12 @@ pub mod lite_ui;
 pub mod live;
 pub mod markdown;
 pub mod mode;
+pub mod moves;
 pub mod nav;
 pub mod objects;
 pub mod options;
 pub mod page_find;
+pub mod pages;
 pub mod pane;
 pub mod pins;
 pub mod profile;
@@ -52,11 +53,6 @@ pub mod sync_trace;
 pub mod types;
 pub mod ui_state;
 pub mod view_seeds;
-pub mod voice;
-#[cfg(not(target_family = "wasm"))]
-mod voice_native;
-#[cfg(target_family = "wasm")]
-mod voice_web;
 #[cfg(target_family = "wasm")]
 pub mod web;
 

@@ -1,22 +1,30 @@
 //! Files going with a message and files a message shows.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use anyhow::anyhow;
 use base64::prelude::*;
 use nsh_base::{button, theme};
+#[cfg(target_family = "wasm")]
 use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
+use roostr_core::State;
 use roostr_core::create::{AddFile, FileBytes, add_failure_text};
 use roostr_core::nav::{Route, navigate};
 use roostr_core::relations::{current_space_id, object_space_id};
 use roostr_core::types::field_str;
+use roostr_files::PickedFile;
 
 use crate::chat::Chat;
 use crate::live::{act, peek};
 
-/// The most files one pick adds.
-const AT_ONCE: u32 = 20;
+/// What is chosen: one picture, or any files.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Want {
+    Picture,
+    Files,
+}
 
 /// A file going with the next message; it has a `file_id` once it is a File object.
 #[derive(Clone, PartialEq)]
@@ -40,17 +48,81 @@ struct Loaded {
 struct Known(HashMap<String, Signal<Option<Loaded>>>);
 
 /// A picture's bytes as the image element takes them.
-fn data_url(mime: &str, bytes: &[u8]) -> SharedString {
+pub(crate) fn data_url(mime: &str, bytes: &[u8]) -> SharedString {
     format!("data:{mime};base64,{}", BASE64_STANDARD.encode(bytes)).into()
 }
 
+/// The iPhone's own pickers. NSH's have no camera, and leave out videos.
+#[cfg(target_os = "ios")]
+pub(crate) fn register(s: &mut State) {
+    s.pick_file = Some(roostr_sheets::pickers());
+}
+
+/// The system's dialog for files, for whatever asks the state for one.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub(crate) fn register(s: &mut State) {
+    use nsh_core::file_dialog::OpenDialog;
+    use roostr_core::create::{Pick, PickFile, PickSource};
+    let pick = |s: &mut State, pick: Pick| {
+        let picked = pick_paths(OpenDialog::files().multiple(pick.multiple));
+        s.rt.spawn(async move |_| match picked.await {
+            Ok(paths) => paths.unwrap_or_default(),
+            Err(why) => {
+                log::error!("no files were chosen: {why}");
+                Vec::new()
+            }
+        })
+    };
+    s.pick_file = Some(PickFile { pick: std::rc::Rc::new(pick), sources: &[PickSource::Files] });
+}
+
+/// A browser's files are chosen in the page itself.
+#[cfg(target_family = "wasm")]
+pub(crate) fn register(_: &mut State) {}
+
+/// The files a person chooses, none when they change their mind. An iPhone asks first where
+/// they are.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) async fn choose(want: Want) -> Vec<PickedFile> {
+    use roostr_core::create::{Pick, PickSource};
+    let sources = peek(|s| s.pick_file.as_ref().map(|p| p.sources).unwrap_or_default());
+    let source = match want {
+        Want::Picture if sources.contains(&PickSource::Photos) => PickSource::Photos,
+        Want::Files if sources.len() > 1 => match ask(sources).await {
+            Some(source) => source,
+            None => return Vec::new(),
+        },
+        _ => PickSource::Files,
+    };
+    let multiple = want == Want::Files && source != PickSource::Camera;
+    act(|s| roostr_files::pick_files(s, Pick { source, multiple })).await
+}
+
+/// Where the files are: in Photos, still to be taken, or in Files.
+#[cfg(not(target_family = "wasm"))]
+async fn ask(sources: &[roostr_core::create::PickSource]) -> Option<roostr_core::create::PickSource> {
+    use roostr_core::create::PickSource;
+    let label = |source: &PickSource| match source {
+        PickSource::Photos => "Photos",
+        PickSource::Camera => "Camera",
+        PickSource::Files => "Files",
+    };
+    let sheet = sources.iter().fold(nsh_base::alert_dialog().action_sheet(), |d, s| d.action(label(s), label(s)));
+    let chosen = sheet.cancel("Cancel", "Cancel").show().await.ok()?.action?;
+    sources.iter().copied().find(|s| label(s) == &*chosen)
+}
+
+/// The files a person chooses, none when they change their mind.
+#[cfg(target_family = "wasm")]
+pub(crate) async fn choose(want: Want) -> Vec<PickedFile> {
+    let picked = pick_files(FilePickRequest::new(want == Want::Files, 0)).await;
+    picked.into_iter().map(|f| PickedFile { name: f.name, mime: f.mime, bytes: f.data.bytes().to_vec() }).collect()
+}
+
 pub(crate) fn pick(chat: Chat, attached: Signal<Vec<Attached>>) {
-    let mut request = FilePickRequest::default();
-    request.limit = AT_ONCE;
-    let picked = pick_files(request);
     spawn(async move {
-        for file in picked.await {
-            attach(&chat, attached, file.name, file.mime, file.data.bytes().to_vec());
+        for file in choose(Want::Files).await {
+            attach(&chat, attached, file.name, file.mime, file.bytes);
         }
     });
 }
@@ -107,6 +179,68 @@ pub(crate) async fn upload(name: String, mime: String, bytes: Vec<u8>, space: St
         Ok(id) if !id.is_empty() => Ok(id),
         failed => Err(add_failure_text(&failed.err().unwrap_or_else(|| anyhow!("no File was made")), &name)),
     }
+}
+
+/// The picture that was copied, as a file; none when it is something else.
+pub(crate) async fn copied() -> Option<PickedFile> {
+    let picture = clipboard_image().await?;
+    let (about, data) = picture.url.strip_prefix("data:")?.split_once(";base64,")?;
+    let kind = about.strip_prefix("image/")?;
+    Some(PickedFile {
+        name: roostr_core::create::pasted_name(kind),
+        mime: about.to_owned(),
+        bytes: BASE64_STANDARD.decode(data).ok()?,
+    })
+}
+
+/// What the button that saves a file says: an iPhone's sheet also hands it to other apps.
+pub(crate) const SAVE: &str = if cfg!(target_os = "ios") { "Share or save" } else { "Save a copy" };
+
+/// Says in `trouble` why `done` failed, whether or not the view that asked is still there.
+fn tell(done: impl Future<Output = anyhow::Result<()>> + 'static, trouble: Signal<String>) {
+    trouble.set(String::new());
+    Owner::detached().run(|| {
+        spawn(async move {
+            if let Err(why) = done.await {
+                trouble.try_set(why.to_string());
+            }
+        })
+    });
+}
+
+/// Shows a file in the app this device has for it.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn open(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    tell(peek(|s| roostr_files::open_externally(bytes, &name, s)), trouble);
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn open(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    let copy = peek(|s| s.rt.background(async move { roostr_files::temp_copy(&bytes, &name) }));
+    tell(async move { Ok(roostr_sheets::open(&copy.await?)) }, trouble);
+}
+
+/// Saves a file where the person says.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub(crate) fn save(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    let asked = pick_save_path(nsh_core::file_dialog::SaveDialog::new().file_name(name));
+    let save = async move {
+        let Some(path) = asked.await.map_err(anyhow::Error::msg)? else { return Ok(()) };
+        peek(|s| s.rt.background(async move { roostr_files::write_file(&path, &bytes) })).await
+    };
+    tell(save, trouble);
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn save(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    let copy = peek(|s| s.rt.background(async move { roostr_files::temp_copy(&bytes, &name) }));
+    tell(async move { Ok(roostr_sheets::share(&copy.await?)) }, trouble);
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn save(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    let saved = roostr_core::web::download(&bytes, &name, &roostr_files::download_mime(&name));
+    tell(async move { saved }, trouble);
 }
 
 /// The files going with the next message.
@@ -168,7 +302,7 @@ pub(crate) fn picture(id: &str) -> impl Fn() -> Option<SharedString> + Clone + '
 /// A File a message shows: its picture, else its name. A press opens it.
 pub(crate) fn shown(id: &str) -> impl IntoElement + use<> {
     let file = known(id);
-    let id = id.to_owned();
+    let (id, of) = (id.to_owned(), id.to_owned());
     button()
         .on_press(move || {
             let id = id.clone();
@@ -180,13 +314,7 @@ pub(crate) fn shown(id: &str) -> impl IntoElement + use<> {
             };
             match file.get() {
                 None => label("📎 …".to_owned()),
-                Some(Loaded { picture: Some(data), name, .. }) => image(data)
-                    .object_fit(ResizeMode::Cover)
-                    .w(px(240.0))
-                    .h(px(170.0))
-                    .rounded(px(8.0))
-                    .label(name)
-                    .into_element(),
+                Some(Loaded { picture: Some(data), name, .. }) => crate::chat::picture(&of, data, name).into_element(),
                 Some(Loaded { error, name, .. }) if !error.is_empty() => label(format!("📎 {name} ({error})")),
                 Some(Loaded { name, .. }) => label(format!("📎 {name}")),
             }

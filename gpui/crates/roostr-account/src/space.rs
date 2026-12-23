@@ -14,6 +14,12 @@ pub fn is_owner(store: &Store, id: &str) -> bool {
     store.space(id).is_none_or(|sp| sp.owner.is_empty())
 }
 
+/// Whether the space can be deleted or left: an owner keeps at least one space, a member may
+/// always leave.
+pub fn can_go(store: &Store, id: &str) -> bool {
+    !is_owner(store, id) || store.channels.len() > 1
+}
+
 fn name(store: &Store, id: &str) -> String {
     store.object(id).map(|o| o.field_str("name").trim().to_string()).unwrap_or_default()
 }

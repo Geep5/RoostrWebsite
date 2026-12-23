@@ -103,6 +103,7 @@ fn values_say_what_is_wrong_and_open() {
     let field = |id: &str, key: &str| -> Value { store.call(&format!("/api/objects/{id}"), None)["fields"][key].clone() };
     // Made by the app, and removed whatever comes of the test.
     let prompt = Made(&store, format!("Prompt {} (throwaway)", std::process::id()));
+    let helper = Made(&store, format!("Helper {} (throwaway)", std::process::id()));
     let relations = store.call("/api/relations", None);
     let relations = relations.as_array().or(relations["relations"].as_array()).unwrap();
     let named = relations.iter().find(|r| r["key"] == "prompt").unwrap()["name"].as_str().unwrap();
@@ -115,6 +116,17 @@ fn values_say_what_is_wrong_and_open() {
         app.wait_for("Alerts on each Repeat run; this has no Repeat").unwrap();
         app.press(&format!("label:Unlink {}", &gone[..8])).unwrap();
         until(&mut app, "the agent is unlinked", || field(&page, "agent")["valuesValue"]["items"].as_array().is_none_or(Vec::is_empty));
+
+        // Another is made from the same row, by its name.
+        app.press("label:Choose Agent").unwrap();
+        app.type_text("label:Search", &helper.1).unwrap();
+        app.press_keys(&["enter"]).unwrap();
+        let link = || field(&page, "agent")["valuesValue"]["items"][0]["linkValue"]["targetId"].clone();
+        until(&mut app, "a new agent is linked", || link().is_string());
+        let made = store.call(&format!("/api/objects/{}", link().as_str().unwrap()), None);
+        assert_eq!((&made["typeKey"], &made["fields"]["name"]), (&json!("agent"), &text(&helper.1)));
+        assert_eq!(made["fields"]["channel"], json!({ "stringValue": space }));
+        assert!(made["fields"]["model"].is_object(), "an agent runs only on its own Model");
 
         app.press("label:Open").unwrap();
         assert_eq!(app.screen().opened_urls(), ["https://roostr.space"]);

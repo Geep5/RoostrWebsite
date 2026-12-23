@@ -1,0 +1,22 @@
+[package]
+name = "roostr-sheets"
+description = "The iPhone's own sheets, shown over whichever app is in front: choosing photos and files, looking at a file, sharing it"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# iOS only; elsewhere the crate is empty.
+[target.'cfg(target_os = "ios")'.dependencies]
+roostr-core.workspace = true
+roostr-rt.workspace = true
+futures.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-core-foundation = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-photos-ui = { version = "0.3.2", default-features = false, features = ["std", "PHPicker"] }
+objc2-ui-kit = { version = "0.3.2", features = ["objc2-uniform-type-identifiers"] }
+objc2-uniform-type-identifiers = "0.3.2"

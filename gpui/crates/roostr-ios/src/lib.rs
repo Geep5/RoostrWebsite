@@ -11,15 +11,13 @@
 //!   input of its own: a hidden `UITextInput` view takes the keyboard while a Rune field has
 //!   the caret and turns what UIKit types, composes and corrects into Rune's keys and input
 //!   method events.
-//! - [`local`], [`network`], [`reminders`], [`reduce_motion`]: the Keychain and `UserDefaults`
-//!   values, reconnecting on network changes, reminders as local notifications, Reduce Motion.
-//! - [`picker`]: the photo library, camera and Files pickers behind "add a file".
+//! - [`reminders`], [`reduce_motion`]: taps on reminders, Reduce Motion. The replica, the Keychain,
+//!   the reminders' schedule, network changes and links are `roostr-phone`'s; the pickers behind
+//!   "add a file" are `roostr-sheets`'.
 //!
 //! On other targets the crate holds only what its tests check on the host: the keyboard
-//! bridge's model and the deep links.
+//! bridge's model.
 
-#[cfg(any(test, target_os = "ios"))]
-pub mod links;
 #[cfg(any(test, target_os = "ios"))]
 pub mod text_bridge;
 
@@ -30,13 +28,7 @@ mod host;
 #[cfg(target_os = "ios")]
 mod keyboard;
 #[cfg(target_os = "ios")]
-mod local;
-#[cfg(target_os = "ios")]
-mod network;
-#[cfg(target_os = "ios")]
 mod pasteboard;
-#[cfg(target_os = "ios")]
-mod picker;
 #[cfg(target_os = "ios")]
 mod reduce_motion;
 #[cfg(target_os = "ios")]

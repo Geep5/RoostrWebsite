@@ -24,7 +24,7 @@ use crate::shell::{listed, token};
 use crate::table::{follow_commits, open};
 
 /// An object's icon and name; an agent's too, which no list holds.
-fn label(id: &str, s: &State) -> (String, String) {
+pub(crate) fn label(id: &str, s: &State) -> (String, String) {
     match s.store.agent(id) {
         Some(a) if s.store.summary(id).is_none() => (object_icon(&s.store, &a.icon, "agent", &a.channel), a.name.clone()),
         _ => (listed(id, s).0, link_name(&s.store, id)),

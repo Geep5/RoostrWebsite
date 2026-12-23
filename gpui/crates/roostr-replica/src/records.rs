@@ -753,6 +753,15 @@ pub trait RecordHost: MaybeSend + MaybeSync {
     fn on_status(&self, _status: crate::sync::SyncStatus) {}
 }
 
+/// Whether [`RecordSync::resume`] is connecting again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Resuming {
+    No,
+    Yes,
+    /// Asked for once more meanwhile: a pass that fails is followed by another.
+    Again,
+}
+
 /// Record-mode relay sync of one identity. Cheap to clone.
 #[derive(Clone)]
 pub struct RecordSync {
@@ -773,6 +782,7 @@ struct SyncInner {
     loaded: AtomicBool,
     /// Bumped by every (re)subscription: an older live loop ends.
     generation: AtomicU64,
+    resuming: Mutex<Resuming>,
     /// One catch-up or pack load per stream at a time.
     stream_lock: AsyncMutex<()>,
     publish_lock: AsyncMutex<()>,
@@ -793,6 +803,7 @@ impl RecordSync {
                 started: AtomicBool::new(false),
                 loaded: AtomicBool::new(false),
                 generation: AtomicU64::new(0),
+                resuming: Mutex::new(Resuming::No),
                 stream_lock: AsyncMutex::new(()),
                 publish_lock: AsyncMutex::new(()),
             }),
@@ -843,6 +854,44 @@ impl RecordSync {
         }
         self.inner.stopped.store(false, Ordering::Relaxed);
         self.inner.started.store(true, Ordering::Relaxed);
+        self.go_live().await
+    }
+
+    /// The app is back in front, or the way to the network changed: the sockets can be dead
+    /// without knowing it, and a start without a network failed. Connects again, catches up and
+    /// sends the journal. Nothing before [`Self::start`] and after [`Self::stop`].
+    pub fn resume(&self) {
+        if !self.inner.started.load(Ordering::Relaxed) {
+            return;
+        }
+        {
+            let mut resuming = self.inner.resuming.lock();
+            if *resuming != Resuming::No {
+                *resuming = Resuming::Again;
+                return;
+            }
+            *resuming = Resuming::Yes;
+        }
+        let this = self.clone();
+        rt::spawn(async move {
+            loop {
+                this.inner.disconnect();
+                let result = this.go_live().await;
+                let mut resuming = this.inner.resuming.lock();
+                if result.is_err() && *resuming == Resuming::Again && this.inner.started.load(Ordering::Relaxed) {
+                    *resuming = Resuming::Yes;
+                    continue;
+                }
+                *resuming = Resuming::No;
+                if let Err(error) = result {
+                    log::warn!("[records] could not sync again: {error:#}");
+                }
+                return;
+            }
+        });
+    }
+
+    async fn go_live(&self) -> Result<()> {
         let streams = self.streams();
         if !self.inner.loaded.load(Ordering::Relaxed) && self.inner.records.cursor(&self.inner.personal).await?.is_some() {
             self.inner.loaded.store(true, Ordering::Relaxed);
@@ -875,10 +924,7 @@ impl RecordSync {
     pub fn stop(&self) {
         self.inner.stopped.store(true, Ordering::Relaxed);
         self.inner.started.store(false, Ordering::Relaxed);
-        self.inner.generation.fetch_add(1, Ordering::Relaxed);
-        for relay in &self.inner.relays {
-            relay.disconnect();
-        }
+        self.inner.disconnect();
     }
 
     /// Sends the journal in the background (after a local commit).
@@ -962,6 +1008,14 @@ impl Heads {
 }
 
 impl SyncInner {
+    /// Ends the live subscription and drops the sockets; the next request dials again.
+    fn disconnect(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        for relay in &self.relays {
+            relay.disconnect();
+        }
+    }
+
     /// Loading in progress: `detail` on the "Loading your vault…" line.
     fn status(&self, detail: String) {
         self.host.on_status(crate::sync::SyncStatus {
@@ -1174,6 +1228,9 @@ impl SyncInner {
                 if reconnecting {
                     roostr_nostr::sleep(backoff).await;
                     backoff = (backoff * 2).min(BACKOFF_CEILING);
+                    if self.generation.load(Ordering::Relaxed) != generation {
+                        return;
+                    }
                     let mut caught_up = true;
                     for stream in self.streams() {
                         if let Err(error) = self.sync_stream(&stream).await {

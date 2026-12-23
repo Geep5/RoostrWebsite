@@ -5,6 +5,7 @@ pub mod capability;
 pub mod credentials;
 pub mod folder;
 pub mod health;
+pub mod icon;
 pub mod judged;
 pub mod meta;
 pub mod property;

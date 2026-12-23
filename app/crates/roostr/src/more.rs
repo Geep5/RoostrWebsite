@@ -110,6 +110,7 @@ pub(crate) fn more(id: String) -> impl IntoElement {
         .accessibility_label("More")
         .trigger(
             view()
+                .tooltip(crate::tips::tip("More"))
                 .size(px(28.0))
                 .items_center()
                 .justify_center()

@@ -60,7 +60,7 @@ pub struct Hit {
 }
 
 /// The find bar's search (a `State` slot). Closed while `object` is empty.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct PageFind {
     /// The object whose page is searched.
     pub object: String,

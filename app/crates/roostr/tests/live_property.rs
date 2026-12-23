@@ -76,4 +76,40 @@ fn a_property_s_page_changes_it_and_deletes_it_with_its_values() {
         app.press("text:✅ Task").unwrap();
         until(&mut app, "tasks", || field(&kind, "layout") == text("task"));
     });
+    a_property_made_for_objects_links_only_the_types_picked();
+}
+
+fn a_property_made_for_objects_links_only_the_types_picked() {
+    let (store, space) = Store::open();
+    let name = format!("Part of {}", std::process::id());
+    let key = name.to_lowercase().replace(' ', "_");
+    let kind = store.make(&space, "Widget (throwaway)", "type", json!({ "key": { "stringValue": format!("{key}_type") } }));
+    let page = store.make(&space, "New property test (throwaway)", "page", json!({}));
+    let relation = || {
+        let all = store.call("/api/relations", None);
+        let all = all.as_array().or(all["relations"].as_array()).unwrap().clone();
+        all.into_iter().find(|r| r["key"] == key.as_str())
+    };
+    store.with(&[&page, &kind], || {
+        let mut app = store::app(&page);
+        app.wait_for_within("+ Add property", SOON).unwrap();
+        app.press("text:+ Add property").unwrap();
+        app.type_text("label:Search", &name).unwrap();
+        app.press_keys(&["enter"]).unwrap();
+        app.wait_for(&format!("{name} holds")).unwrap();
+        app.press("text:Object").unwrap();
+        app.wait_for("Any object can be linked. Pick types to link only those.").unwrap();
+        assert!(relation().is_none(), "nothing is made before Create");
+        app.type_text("label:Search", "Widget (throwaway)").unwrap();
+        app.press_keys(&["enter"]).unwrap();
+        app.wait_for("Only these types can be linked.").unwrap();
+        app.press("text:Create").unwrap();
+        until(&mut app, "the property is made", || relation().is_some());
+        let made = relation().unwrap();
+        assert_eq!((&made["format"], &made["objectTypes"]), (&json!("object"), &json!([kind])));
+        until(&mut app, "the page has it", || !store.call(&format!("/api/objects/{page}"), None)["fields"][&key].is_null());
+    });
+    if let Some(made) = relation() {
+        store.mutate(json!({ "action": "vanish", "object_ids": [made["id"]] }));
+    }
 }
