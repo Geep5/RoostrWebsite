@@ -4890,6 +4890,7 @@ dependencies = [
  "roostr-graph",
  "roostr-host",
  "roostr-properties",
+ "roostr-props",
  "roostr-rt",
  "roostr-sets",
  "roostr-settings",
@@ -5132,10 +5133,8 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
- "objc2-photos-ui",
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit 0.3.2",
- "objc2-uniform-type-identifiers 0.3.2",
  "objc2-user-notifications 0.3.2",
  "parking_lot",
  "roostr-app",
@@ -5145,6 +5144,7 @@ dependencies = [
  "roostr-replica",
  "roostr-replica-store",
  "roostr-rt",
+ "roostr-sheets",
  "roostr-shell",
  "roostr-ui",
  "rune",
@@ -5364,6 +5364,25 @@ dependencies = [
  "serde",
  "serde_json",
  "web-time",
+]
+
+[[package]]
+name = "roostr-sheets"
+version = "0.1.0"
+dependencies = [
+ "block2 0.6.2",
+ "dispatch2",
+ "futures",
+ "log",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-photos-ui",
+ "objc2-ui-kit 0.3.2",
+ "objc2-uniform-type-identifiers 0.3.2",
+ "parking_lot",
+ "roostr-core",
+ "roostr-rt",
 ]
 
 [[package]]

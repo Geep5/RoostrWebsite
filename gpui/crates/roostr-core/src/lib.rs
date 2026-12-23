@@ -36,6 +36,7 @@ pub mod nav;
 pub mod objects;
 pub mod options;
 pub mod page_find;
+pub mod pages;
 pub mod pane;
 pub mod pins;
 pub mod profile;

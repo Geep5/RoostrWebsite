@@ -1,6 +1,6 @@
 //! The pickers behind "add a file" ([`roostr_core::create::PickFile`]): the photo library
 //! (`PHPickerViewController`), the camera (`UIImagePickerController`) and Files
-//! (`UIDocumentPickerViewController`), presented over the window's root view controller.
+//! (`UIDocumentPickerViewController`), presented over the window in front.
 //!
 //! What the person picks is copied into `tmp/roostr-picked/<uuid>/<name>`, one directory per
 //! file so names never collide; the app reads it from there. Photos arrive as the library's
@@ -14,6 +14,7 @@
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,10 +46,10 @@ use objc2_ui_kit::{
 use objc2_uniform_type_identifiers::{UTType, UTTypeItem, UTTypeMovie};
 use parking_lot::Mutex;
 use roostr_core::State;
-use roostr_core::create::{Pick, PickSource};
+use roostr_core::create::{Pick, PickFile, PickSource};
 use roostr_rt::Task;
 
-use crate::host::shell;
+use crate::top;
 
 /// Picked files are kept this long (for the upload that reads them), then deleted.
 const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
@@ -69,9 +70,17 @@ thread_local! {
     static PICKING: RefCell<Option<Picking>> = const { RefCell::new(None) };
 }
 
+/// What this device can choose files from, for [`State::pick_file`].
+pub fn pickers() -> PickFile {
+    PickFile {
+        pick: Rc::new(pick),
+        sources: &[PickSource::Photos, PickSource::Camera, PickSource::Files],
+    }
+}
+
 /// Presents `pick`'s picker; resolves to the picked files' copies, none when cancelled (or
 /// when another picker is already up).
-pub fn pick(s: &mut State, pick: Pick) -> Task<Vec<PathBuf>> {
+fn pick(s: &mut State, pick: Pick) -> Task<Vec<PathBuf>> {
     let (reply, picked) = oneshot::channel();
     if MainThreadMarker::new().is_none() {
         log::error!("the picker was asked for off the main thread");
@@ -118,7 +127,7 @@ fn present(pick: Pick) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    let Some(shell) = shell() else {
+    let Some(top) = top(mtm) else {
         finish(Vec::new());
         return;
     };
@@ -142,14 +151,6 @@ fn present(pick: Pick) {
     });
     if !kept {
         return;
-    }
-    let root: &UIViewController = &shell.controller;
-    let mut top = root.retain();
-    while let Some(next) = top.presentedViewController() {
-        if next.isBeingDismissed() {
-            break;
-        }
-        top = next;
     }
     top.presentViewController_animated_completion(&controller, true, None);
 }
