@@ -145,22 +145,23 @@ pub(crate) fn cover(id: String) -> impl IntoElement {
             }
         };
         line()
-            .h(px(FAILED))
+            .min_h(px(FAILED))
             .px(px(48.0))
+            .pt(px(6.0))
             .child(
                 text(move || SharedString::from(format!("No cover was made: {}", shown.with(|c| c.failed.clone()))))
                     .text_size(px(12.5))
-                    .number_of_lines(1)
                     .flex_shrink(1.0)
                     .text_color(|| theme().destructive),
             )
             .child(dynamic(move || {
                 let login = shown.with(|c| c.login.clone())?;
-                Some(quiet("Open the OpenAI login", move || act(|s| navigate(Route::Object(login.clone()), s))))
+                Some(quiet("Open the OpenAI credential", move || act(|s| navigate(Route::Object(login.clone()), s))))
             }))
             .child(quiet("Dismiss", gone))
     });
-    view().child(banner).child(failed).child(menu)
+    // Over the name below, which starts right under it.
+    view().z_index(1).child(banner).child(failed).child(menu)
 }
 
 /// Words over a picture, readable on any.

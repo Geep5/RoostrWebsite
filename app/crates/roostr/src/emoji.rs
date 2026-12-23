@@ -32,6 +32,8 @@ pub(crate) fn picker(pick: impl Fn(String) + 'static) -> impl IntoElement {
     emoji_picker()
         .group_labels(groups)
         .annotations(words)
+        // The newest a system's own font has.
+        .emoji_version("17.0")
         .placeholder("Search, or paste an emoji…")
         .accessibility_label("Emoji")
         .search_accessibility_label("Search emoji")
@@ -46,7 +48,7 @@ pub(crate) fn picker(pick: impl Fn(String) + 'static) -> impl IntoElement {
                 pasted(query.trim().to_owned());
             }
         })
-        .search_bar_class("m-2 h-8 flex-row items-center rounded-lg bg-muted px-2.5")
+        .search_bar_class("m-2 h-8 flex-row items-center rounded-lg bg-accent px-2.5")
         .search_class("flex-1 text-[13px] text-foreground placeholder:text-muted-foreground")
         .row_class("px-2")
         .group_class("px-3 pt-2.5 pb-1 text-[11px] font-semibold text-muted-foreground")
@@ -87,6 +89,8 @@ pub(crate) fn icons(pick: impl Fn(String) + 'static) -> impl IntoElement {
         true => addressed(at),
         false => trouble.set("A picture's address starts with https://".to_owned()),
     };
+    // Lighter than the menu they are on.
+    let button = |b: nsh_base::ButtonElement| b.bg(|| theme().accent);
     view()
         .child(
             view()
@@ -95,11 +99,11 @@ pub(crate) fn icons(pick: impl Fn(String) + 'static) -> impl IntoElement {
                 .pt(px(8.0))
                 .child(
                     line()
-                        .child(quiet("Random", move || random(any().to_owned())))
-                        .child(quiet(move || SharedString::from(if adding.get() { "Adding…" } else { "Choose a picture" }), choose).disabled(move || adding.get()))
-                        .child(quiet("Remove", move || none(String::new()))),
+                        .child(button(quiet("Random", move || random(any().to_owned()))))
+                        .child(button(quiet(move || SharedString::from(if adding.get() { "Adding…" } else { "Choose a picture" }), choose)).disabled(move || adding.get()))
+                        .child(button(quiet("Remove", move || none(String::new())))),
                 )
-                .child(field(address, "Or a picture's address", use_address))
+                .child(field(address, "Or a picture's address", use_address).bg(|| theme().accent))
                 .child(says(trouble, true)),
         )
         .child(picker(move |emoji| pick(emoji)))

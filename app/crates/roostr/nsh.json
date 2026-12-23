@@ -6,6 +6,12 @@
   "rust": ".",
   "root": "App",
   "theme": "theme.json",
+  "ios": {
+    "infoPlist": {
+      "NSCameraUsageDescription": "Roostr uses the camera when you choose Camera to add a photo or video.",
+      "NSMicrophoneUsageDescription": "Roostr uses the microphone when you record a video, or talk to it."
+    }
+  },
   "window": {
     "title": "Roostr",
     "defaultSize": {
