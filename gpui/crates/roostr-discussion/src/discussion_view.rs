@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
+use roostr_chat::exchange::Standing;
 use roostr_core::State;
 use roostr_core::create::{Pick, PickSource};
 use roostr_core::nav::{self, Route};
@@ -1477,120 +1478,33 @@ fn status(
     entry: &roostr_core::MailboxEntry,
     own: bool,
 ) -> Option<El> {
-    let store = &s.store;
-    let failed_delivery = if entry.outgoing {
-        entry.deliveries.iter().find(|x| x.status == "failed")
-    } else {
-        None
-    };
-    let pending_delivery = entry.outgoing && entry.deliveries.iter().any(|x| x.status == "pending");
-    let local_work = entry.incoming
-        && (!entry.message.operation.is_empty()
-            || entry
-                .message
-                .recipients
-                .iter()
-                .any(|r| r.object_id == d.object_id && !r.agent_id.is_empty()));
-    let waiting_for = entry
-        .message
-        .recipients
-        .iter()
-        .filter(|r| !r.agent_id.is_empty())
-        .map(|r| {
-            store
-                .agent(&r.agent_id)
-                .map(|a| a.name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| "the agent".into())
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let suffix = |e: &str| {
-        if e.is_empty() {
-            String::new()
-        } else {
-            format!(" · {e}")
-        }
-    };
+    let standing = Standing::of(entry, &d.object_id)?;
     // `.status { display: flex; flex-wrap: wrap }`: the sentence wraps within the bubble
     // column and Retry follows it.
-    let line = |failed: bool, message: String| {
-        let r = row().flex_wrap().items_end().gaps(3., 6.).pt(2.).child(
-            text(message)
-                .font(ty::ui(11.).lh(16.5))
-                .color(if failed { t.orange } else { t.muted })
-                .wrap()
-                .shrink(),
-        );
-        // Under the bubble column, 2px in.
-        if own { r.px(2.) } else { r.pl(2.).pr(2.) }
+    let line = row().flex_wrap().items_end().gaps(3., 6.).pt(2.).child(
+        text(standing.line(d.object.as_deref(), &s.store))
+            .font(ty::ui(11.).lh(16.5))
+            .color(if standing.bad() { t.orange } else { t.muted })
+            .wrap()
+            .shrink(),
+    );
+    // Under the bubble column, 2px in.
+    let line = if own { line.px(2.) } else { line.pl(2.).pr(2.) };
+    let Some((stage, recipient)) = standing.retry() else {
+        return Some(line);
     };
-    let retry_button = |id: String, busy: bool, on: Box<dyn Fn(&mut Disc, &mut State)>| {
-        let key = d.key.clone();
-        Button::new(id)
-            .outline()
-            .xsmall()
-            .label("Retry")
-            .disabled(busy)
-            .on_press(move |s: &mut State| {
-                with(s, &key, |d, s| on(d, s));
-            })
-            .build(t)
-    };
-    if let Some(failed) = failed_delivery {
-        let recipient = failed.recipient.object_id.clone();
-        let busy = d
-            .retrying
-            .contains(&format!("{}:delivery:{}", m.id, recipient));
-        let id = m.id.clone();
-        return Some(
-            line(
-                true,
-                format!(
-                    "Not delivered to {}{}",
-                    d.member_name(&failed.recipient, store),
-                    suffix(&failed.error)
-                ),
-            )
-            .child(retry_button(
-                format!("retry-d-{ix}"),
-                busy,
-                Box::new(move |d, s| d.retry(id.clone(), "delivery", recipient.clone(), s)),
-            )),
-        );
-    }
-    if local_work && entry.processing.status == "failed" {
-        let busy = d.retrying.contains(&format!("{}:processing:", m.id));
-        let id = m.id.clone();
-        return Some(
-            line(true, format!("Failed{}", suffix(&entry.processing.error))).child(retry_button(
-                format!("retry-p-{ix}"),
-                busy,
-                Box::new(move |d, s| d.retry(id.clone(), "processing", String::new(), s)),
-            )),
-        );
-    }
-    if local_work && entry.processing.status == "held" {
-        return Some(line(
-            true,
-            format!("On hold{}", suffix(&entry.processing.error)),
-        ));
-    }
-    if local_work && entry.processing.status == "awaiting_approval" {
-        return Some(line(
-            false,
-            "Waiting for approval on the serving computer".into(),
-        ));
-    }
-    if pending_delivery {
-        return Some(line(false, "Sending…".into()));
-    }
-    if local_work
-        && (entry.processing.status == "pending" || entry.processing.status == "processing")
-    {
-        return Some(line(false, format!("Waiting for {waiting_for}…")));
-    }
-    None
+    let recipient = recipient.unwrap_or_default().to_string();
+    let (key, id) = (d.key.clone(), m.id.clone());
+    let retry = Button::new(format!("retry-{}-{ix}", &stage[..1]))
+        .outline()
+        .xsmall()
+        .label("Retry")
+        .disabled(d.retrying.contains(&format!("{}:{stage}:{recipient}", m.id)))
+        .on_press(move |s: &mut State| {
+            with(s, &key, |d, s| d.retry(id.clone(), stage, recipient.clone(), s));
+        })
+        .build(t);
+    Some(line.child(retry))
 }
 
 /// The trailing row: empty note, each agent's live progress or typing dots, or its problem.
@@ -1651,16 +1565,10 @@ fn footer(d: &Disc, s: &State, t: &Theme, images: Option<&Images>) -> El {
         f = f.child(roostr_ui::tooltip(typing, "The agent is composing a reply"));
     }
     if let Some(agent) = problem {
-        let hint = {
-            let detail = agent.detail.to_lowercase();
-            if ["auth", "key", "401", "credential"]
-                .iter()
-                .any(|k| detail.contains(k))
-            {
-                "Fix in Settings → Agent."
-            } else {
-                ""
-            }
+        let hint = if agent.about_its_key() {
+            "Fix in Settings → Agent."
+        } else {
+            ""
         };
         f = f.child(
             Alert::warning(

@@ -54,9 +54,14 @@ impl Store {
 
 /// The app on an object's page, its tabs and settings its own.
 pub fn app(id: &str) -> Headless {
+    open(&format!("/app/object/{id}"), id)
+}
+
+/// The app at `path`, a page of the object `id`.
+pub fn open(path: &str, id: &str) -> Headless {
     // SAFETY: a test binary here runs one test, before any other thread reads the environment.
     unsafe {
-        std::env::set_var("ROOSTR_OPEN", format!("/app/object/{id}"));
+        std::env::set_var("ROOSTR_OPEN", path);
         std::env::set_var("ROOSTR_ALONE", "1");
         std::env::set_var("ROOSTR_UI_STATE", std::env::temp_dir().join(format!("roostr-test-{id}.json")));
     }

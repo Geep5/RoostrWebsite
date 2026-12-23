@@ -3845,6 +3845,7 @@ dependencies = [
  "roostr-rt",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

@@ -71,6 +71,9 @@ fn body(id: &str) -> impl IntoElement {
     if read(|s| s.store.space(id).is_some()) {
         return crate::space::page(id.to_owned()).into_element();
     }
+    if read(|s| crate::chat::is_chat(id, s)) {
+        return view().flex_1().child(head(id.to_owned())).child(crate::chat::chat(id.to_owned())).into_element();
+    }
     match object(id).and_then(|o| table::kind(&o.type_key)) {
         Some(kind) => view()
             .flex_1()
