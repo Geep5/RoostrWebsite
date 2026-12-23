@@ -73,7 +73,7 @@ pub(crate) fn load(s: &mut State, id: &str) {
     };
     g.generation += 1;
     let generation = g.generation;
-    let sorts = common::view_sorts_json(&g.input.sorts);
+    let sorts = common::view_sorts_json(&g.input.sorts, &g.input.orders);
     let task = api::query(engine_body(&body, json!({ "sorts": sorts })), s);
     let view = id.to_string();
     s.rt.spawn(async move |cx| {

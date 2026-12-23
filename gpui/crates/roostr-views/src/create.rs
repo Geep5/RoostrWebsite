@@ -8,8 +8,13 @@ use roostr_rt::Task;
 use crate::bulk;
 use crate::config;
 use crate::query::{DataViewKind, scoped_relations};
+use crate::view::Layout;
 
-/// Makes a record in the view `object`. `template`: `None` = the type's default, `Some(None)` =
+const DAY_MS: i64 = 86_400_000;
+/// How long a record made in a timeline is, as in Anytype.
+const TIMELINE_DAYS: i64 = 5;
+
+/// Makes a record in the view `object` shows ([`crate::view::shown`]). `template`: `None` = the type's default, `Some(None)` =
 /// blank, `Some(Some(id))` = that one. Resolves to its id; `None` for a type that opens by itself.
 pub fn create_in_view(
     object: &Object,
@@ -20,15 +25,19 @@ pub fn create_in_view(
 ) -> Task<anyhow::Result<Option<String>>> {
     let relations = scoped_relations(s, object);
     let channel = field_str(&object.fields, "channel").to_string();
+    // The view's own type, where nothing says what a record of it is.
+    let view_type = || Some(field_str(&object.fields, "viewDefaultType").to_owned()).filter(|k| !k.is_empty());
     let type_key = match kind {
         DataViewKind::Type => Some(field_str(&object.fields, "key").to_owned()).filter(|k| !k.is_empty()),
-        DataViewKind::Query => config::sources(&object.fields).into_iter().next(),
-        // What the space makes by default.
-        DataViewKind::Collection => None,
+        DataViewKind::Query => config::sources(&object.fields).into_iter().next().or_else(view_type),
+        // Else what the space makes by default.
+        DataViewKind::Collection => view_type(),
     };
-    let default_type = (kind == DataViewKind::Collection).then(|| default_type_key(&channel, s));
-    let view_type = config::view_type(&object.fields).to_string();
+    let default_type = (kind == DataViewKind::Collection && type_key.is_none()).then(|| default_type_key(&channel, s));
+    let layout = Layout::of(config::view_type(&object.fields));
     let date_key = config::date_key(&object.fields).to_string();
+    let end_key = field_str(&object.fields, "viewEndKey").to_owned();
+    let view_template = Some(field_str(&object.fields, "viewDefaultTemplate").to_owned()).filter(|id| !id.is_empty());
     let seeds = roostr_core::view_seeds::seeds_from_view(&object.fields, &relations);
     // A type's page is asked for its own default: the store's types may not have it yet.
     let own_template = (kind == DataViewKind::Type).then(|| field_str(&object.fields, "default_template_id").to_owned());
@@ -54,15 +63,23 @@ pub fn create_in_view(
         if !channel.is_empty() {
             fields.insert("channel".into(), Value::string(&channel));
         }
-        if view_type == "calendar" && !date_key.is_empty() {
-            fields.insert(date_key.clone(), Value::int(config::now_ms()));
+        if matches!(layout, Layout::Calendar | Layout::Timeline) {
+            // When a record was made and changed isn't a property to set.
+            let settable = |key: &str| !matches!(key, "" | "createdDate" | "modifiedDate");
+            let now = config::now_ms();
+            if layout == Layout::Timeline && settable(&end_key) {
+                fields.insert(end_key, Value::int(now + TIMELINE_DAYS * DAY_MS));
+            }
+            if settable(&date_key) {
+                fields.insert(date_key, Value::int(now));
+            }
         }
         let id = cx
             .update(|s| api::note::create(&name, Some(&type_key), Some(fields), s))
             .await?;
         let tpl = match template {
             Some(explicit) => explicit.unwrap_or_default(),
-            None => own_template.unwrap_or_else(|| cx.read(|s| default_template_of(&s.store, &type_key, &channel))),
+            None => view_template.or(own_template).unwrap_or_else(|| cx.read(|s| default_template_of(&s.store, &type_key, &channel))),
         };
         if !tpl.is_empty() {
             let _ = cx

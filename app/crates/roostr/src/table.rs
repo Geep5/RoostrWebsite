@@ -26,7 +26,7 @@ use roostr_views::config::{self, Col, FilterRule, MIN_WIDTH, NAME_MIN_WIDTH, Sor
 use roostr_views::input::ViewInput;
 use roostr_views::load::{Ask, Loaded};
 use roostr_views::query::{
-    DataViewKind, find_rel, link_ids, row_icon, row_name, scoped_relations, string_items, table_body,
+    DataViewKind, find_rel, link_ids, row_icon, row_name, scoped_relations, string_items,
 };
 use roostr_views::rows::{cell_value, col_name, format_of, is_editable};
 
@@ -87,17 +87,9 @@ pub(crate) struct Spec {
 fn spec(id: &str, kind: DataViewKind, search: &str, s: &State) -> Option<Spec> {
     let object = s.store.object(id)?;
     let relations = scoped_relations(s, &object);
-    let sorts = config::view_sorts(&object.fields);
-    let members = (kind == DataViewKind::Collection && sorts.is_empty())
-        .then(|| config::member_ids(&object.fields));
     Some(Spec {
-        input: ViewInput {
-            body: table_body(s, &object, kind, search, &relations),
-            sorts,
-            members,
-            // The commits say when to ask again.
-            updated_at: 0,
-        },
+        // The commits say when to ask again.
+        input: ViewInput { updated_at: 0, ..ViewInput::new(&object, kind, search, &relations, s) },
         cols: config::stored_columns(&object.fields),
         name_width: config::stored_name_width(&object.fields),
         layout: config::view_type(&object.fields).to_owned(),
@@ -717,13 +709,13 @@ impl Layout {
             let Some(object) = peek(|s| s.store.object(&self.id)) else { return };
             let widths = self.widths.take();
             let order = self.order.take();
-            let mut cols = config::stored_columns(&object.fields);
+            let mut cols = config::with_order(config::all_columns(&object.fields), &order);
             for col in &mut cols {
                 col.width = widths.get(&col.key).copied().unwrap_or(col.width);
             }
-            cols.sort_by_key(|c| order.iter().position(|k| *k == c.key));
-            let name = widths.get("name").copied().or(config::stored_name_width(&object.fields));
-            let value = config::columns_value(&cols, name);
+            let mut name = config::name_column(&object.fields);
+            name.width = widths.get("name").copied().unwrap_or(name.width);
+            let value = config::columns_value(&cols, &name);
             act(|s| api::note::set_field(&self.id, "viewRelations", value, s).detach_and_log_err(&s.rt));
         };
         Owner::detached().run(|| spawn(save));

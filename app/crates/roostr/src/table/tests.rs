@@ -177,6 +177,11 @@ impl Backend for Shared {
             match action {
                 "set_field" => drop(o.fields.insert(key, serde_json::from_value(params["value"].clone()).unwrap())),
                 "delete_field" => drop(o.fields.remove(&key)),
+                // Several fields in one change.
+                "blocks_append" => {
+                    let fields: roostr_core::Fields = serde_json::from_value(params["fields"].clone()).unwrap();
+                    o.fields.extend(fields);
+                }
                 _ => {}
             }
             o.updated_at += 1;

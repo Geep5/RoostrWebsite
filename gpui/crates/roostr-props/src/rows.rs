@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use roostr_core::relations::{is_reserved_key, object_space_id};
 use roostr_core::types::{field_str, guest_agents, repeat_of};
-use roostr_core::{Fields, Object, RelationDef, State, Value, api};
+use roostr_core::{Fields, Object, RelationDef, State, Value, api, views};
 use roostr_rt::Task;
 use serde_json::json;
 
@@ -279,7 +279,7 @@ pub fn shown(
             if own_keys.contains(k) || (is_credential && (k == "key_fields" || k == "secret")) {
                 return false;
             }
-            if is_reserved_key(k) {
+            if is_reserved_key(k) || (k == views::VIEWS && views::is_list(fields.get(k))) {
                 return false;
             }
             if agent_config.contains(&k) || tool_config.contains(&k) || skill_config.contains(&k) {
@@ -530,31 +530,14 @@ pub fn view_keys(object: &Object, s: &mut State) -> Task<HashSet<String>> {
                 if !member {
                     continue;
                 }
-                for i in items("viewRelations") {
-                    let k = i
-                        .string_value
-                        .clone()
-                        .or_else(|| {
-                            i.entries()
-                                .and_then(|e| e.get("key"))
-                                .and_then(|k| k.string_value.clone())
-                        })
-                        .unwrap_or_default();
-                    if !k.is_empty() {
-                        keys.insert(k);
-                    }
-                }
-                // A filter's property (only real properties make rows: `serving`
-                // and the like match none).
-                for rule in items("viewFilters") {
-                    if let Some(k) = rule
-                        .entries()
-                        .and_then(|e| e.get("key"))
-                        .and_then(|k| k.string_value.clone())
-                        .filter(|k| !k.is_empty())
-                    {
-                        keys.insert(k);
-                    }
+                for view in views::each(&v.fields) {
+                    let columns = view.get("viewRelations").map(Value::items).unwrap_or_default();
+                    let columns = columns.iter().filter_map(|i| i.as_str().or_else(|| i.entries()?.get("key")?.as_str()));
+                    // A filter's property (only real properties make rows: `serving`
+                    // and the like match none).
+                    let rules = views::rules(view, false);
+                    let rules = rules.iter().filter_map(|e| e.get("key")?.as_str());
+                    keys.extend(columns.chain(rules).filter(|k| !k.is_empty()).map(str::to_owned));
                 }
             }
         }
@@ -575,6 +558,21 @@ mod tests {
         assert!(!overdue(&due(now - day, true), now));
         assert!(!overdue(&due(now, false), now));
         assert!(!overdue(&due(0, false), now));
+    }
+
+    /// A query's list of views isn't the property somebody named "Views".
+    #[test]
+    fn a_query_s_views_are_no_property_of_it() {
+        let relation = |key: &str| RelationDef { key: key.into(), format: "number".into(), ..RelationDef::default() };
+        let relations = [relation("views"), relation("viewWrap"), relation("cost")];
+        let keys = |views: Value| -> Vec<String> {
+            let fields = Fields::from([("views".into(), views), ("viewWrap".into(), Value::bool(true)), ("cost".into(), Value::int(1))]);
+            let object = Object { type_key: "query".into(), fields, ..Object::default() };
+            let rows = shown(&HashSet::new(), &object, "query", &relations, &HashSet::new());
+            rows.into_iter().map(|r| r.key).collect()
+        };
+        assert_eq!(keys(Value::values(vec![Value::map(Fields::new())])), ["cost"]);
+        assert_eq!(keys(Value::int(1200)).len(), 2);
     }
 
     #[test]

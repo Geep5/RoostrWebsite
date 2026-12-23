@@ -99,12 +99,7 @@ impl DataView {
             kind,
             active: None,
             search: String::new(),
-            input: ViewInput {
-                body: None,
-                sorts: Vec::new(),
-                members: None,
-                updated_at: 0,
-            },
+            input: ViewInput::default(),
             picking: false,
             pick_query: InputState::new(),
             candidates: Vec::new(),
@@ -306,16 +301,8 @@ fn sync(s: &mut State, id: &str) -> bool {
 /// updates the active record view.
 fn apply_input(s: &mut State, id: &str, object: &Object, kind: DataViewKind, search: &str) {
     let relations = common::scoped_relations(s, object);
-    let body = common::table_body(s, object, kind, search, &relations);
-    let sorts = config::view_sorts(&object.fields);
-    let members = (kind == DataViewKind::Collection && sorts.is_empty())
-        .then(|| config::member_ids(&object.fields));
-    let input = ViewInput {
-        body: body.clone(),
-        sorts,
-        members,
-        updated_at: object.updated_at,
-    };
+    let input = ViewInput::new(object, kind, search, &relations, s);
+    let body = input.body.clone();
     let view_type = config::view_type(&object.fields).to_string();
     let Some(v) = dv_mut(s, id) else { return };
     v.controls.set_body(body);

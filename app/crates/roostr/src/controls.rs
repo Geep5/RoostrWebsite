@@ -11,7 +11,7 @@ use roostr_core::{State, api};
 use roostr_props::rows::allowed_type_keys;
 use roostr_views::bulk;
 use roostr_views::config::{
-    self, Col, DEFAULT_WIDTH, FilterRule, SortRule, condition_of, conditions_for, filter_format,
+    self, EXACT_DATE, FilterRule, SortRule, filter_format, flat_condition_of, flat_conditions_for,
     filter_keys, label_of, multi_value, needs_value, option_color, options_for,
 };
 use roostr_views::create::add_to_view;
@@ -88,15 +88,14 @@ impl Of {
 
     /// Shows the property `key` or, `on` saying so, hides it; `None` turns it round.
     fn show(&self, key: String, on: Option<bool>) {
-        let Some(spec) = self.spec.get_untracked() else { return };
-        let mut cols = spec.cols;
-        let at = cols.iter().position(|c| c.key == key);
-        match at {
-            Some(at) if on != Some(true) => drop(cols.remove(at)),
-            None if on != Some(false) => cols.push(Col { key, width: DEFAULT_WIDTH }),
-            _ => return,
+        let Some(object) = peek(|s| s.store.object(&self.id)) else { return };
+        let cols = config::all_columns(&object.fields);
+        let now = cols.iter().any(|c| c.key == key && c.visible);
+        let on = on.unwrap_or(!now);
+        if on != now {
+            let cols = config::with_shown(cols, &key, on);
+            self.set("viewRelations", config::columns_value(&cols, &config::name_column(&object.fields)));
         }
-        self.set("viewRelations", config::columns_value(&cols, spec.name_width));
     }
 
     /// What can be sorted by.
@@ -413,7 +412,7 @@ fn filter_row(of: Of, at: usize) -> impl IntoElement {
     let (gone, change, other) = (of.clone(), of.clone(), of.clone());
     let name = move || SharedString::from(relations.with(|r| label_of(r, &rule.get().key)));
     let says = move || {
-        let chip = relations.with(|r| condition_of(r, &rule.get()).map(|c| c.chip));
+        let chip = relations.with(|r| flat_condition_of(r, &rule.get()).map(|c| c.chip));
         SharedString::from(chip.unwrap_or("is").to_owned())
     };
     // The editor is made again only when what is edited changes, not at each value.
@@ -438,9 +437,9 @@ fn filter_row(of: Of, at: usize) -> impl IntoElement {
         }))
         .child(popped(choosing, text(says).text_size(|| words(12.5)).text_color(|| theme().primary), move || {
             let change = change.clone();
-            let conditions = relations.with_untracked(|r| conditions_for(r, &rule.get_untracked().key));
+            let conditions = relations.with_untracked(|r| flat_conditions_for(r, &rule.get_untracked().key));
             let rows: Vec<AnyElement> = conditions
-                .iter()
+                .into_iter()
                 .map(|c| {
                     let change = change.clone();
                     menu_row(move || {
@@ -542,7 +541,7 @@ fn filter_value(of: Of, at: usize, rule: Memo<FilterRule>) -> AnyElement {
         })
         .into_element();
     }
-    let dated = (format == "date" || matches!(f.key.as_str(), "createdAt" | "updatedAt")) && f.quick_option.is_empty();
+    let dated = (format == "date" || matches!(f.key.as_str(), "createdAt" | "updatedAt")) && matches!(f.quick_option.as_str(), "" | EXACT_DATE);
     if dated {
         let day = computed(move || rule.get().value.first().and_then(|v| v.parse::<i64>().ok()).filter(|ms| *ms != 0));
         return day_picker(signal(false), day, move |ms| of.refilter(at, |f| Some(FilterRule { value: vec![ms.to_string()], ..f })), None).into_element();
@@ -563,7 +562,7 @@ fn filter_value(of: Of, at: usize, rule: Memo<FilterRule>) -> AnyElement {
         of.refilter(at, |f| Some(FilterRule { value, ..f }));
     });
     let left = keep.clone();
-    let unit = relations.with_untracked(|r| condition_of(r, &f).map(|c| c.unit)).unwrap_or_default();
+    let unit = relations.with_untracked(|r| flat_condition_of(r, &f).map(|c| c.unit)).unwrap_or_default();
     view()
         .flex_row()
         .items_center()

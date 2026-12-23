@@ -172,6 +172,16 @@ pub mod note {
         )
     }
 
+    /// Set several fields of an object in one change: nobody reads some of them without the rest.
+    pub fn set_fields(object_id: &str, fields: &Fields, s: &mut State) -> Task<Result<JsonMap>> {
+        // The engine's change of an object's fields and body together; here, of no body.
+        mutate(
+            "blocks_append",
+            params(json!({ "object_id": object_id, "fields": to_json(fields) })),
+            s,
+        )
+    }
+
     pub fn delete_field(object_id: &str, key: &str, s: &mut State) -> Task<Result<JsonMap>> {
         mutate(
             "delete_field",

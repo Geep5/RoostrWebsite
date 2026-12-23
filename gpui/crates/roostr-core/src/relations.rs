@@ -18,9 +18,6 @@ pub const RESERVED_KEYS: &[&str] = &[
     "featuredRelations",
     "collectionIds",
     "links", // derived from link blocks
-    "viewFilters",
-    "viewSorts",
-    "viewRelations",
     "channel",
     "pinnedIds",
     "pin_order",     // a pinned object's sidebar position (pins.rs)
@@ -30,7 +27,7 @@ pub const RESERVED_KEYS: &[&str] = &[
 ];
 
 pub fn is_reserved_key(key: &str) -> bool {
-    RESERVED_KEYS.contains(&key)
+    RESERVED_KEYS.contains(&key) || crate::views::SETTINGS.contains(&key)
 }
 
 /// Creatable formats (Anytype RelationType minus File/Icon/Relations).
