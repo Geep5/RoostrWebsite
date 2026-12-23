@@ -19,6 +19,7 @@ fn properties_change_in_the_pane() {
     store.with(&[&page], || {
         let mut app = store::app(&page);
         app.wait_for("Description").unwrap();
+        app.wait_for("label:Done").unwrap();
         let becomes = |app: &mut Headless, key: &str, want: Value| {
             let mut last = json!(null);
             for _ in 0..60 {

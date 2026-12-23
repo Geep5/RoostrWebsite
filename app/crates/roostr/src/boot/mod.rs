@@ -27,7 +27,9 @@ pub fn state() -> State {
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use desktop::chosen;
 #[cfg(target_family = "wasm")]
-pub(crate) use web::chosen;
+pub(crate) use router::name_shown;
+#[cfg(target_family = "wasm")]
+pub(crate) use web::{base, chosen};
 #[cfg(target_family = "wasm")]
 pub use web::state;
 
@@ -56,6 +58,10 @@ pub enum Stage {
     /// It can't open, and why.
     Failed(String),
 }
+
+/// Present when this browser was paired and no longer is.
+#[cfg(target_family = "wasm")]
+pub(crate) struct Lapsed;
 
 /// The route asked for at launch, opened once a space is picked.
 #[derive(Default)]

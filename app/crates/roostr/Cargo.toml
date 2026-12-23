@@ -49,6 +49,7 @@ web-sys = { version = "0.3", features = [
     "EventTarget",
     "History",
     "Location",
+    "Storage",
     "VisibilityState",
     "Window",
 ] }

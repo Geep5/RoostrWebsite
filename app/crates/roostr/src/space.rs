@@ -218,7 +218,7 @@ fn people(id: String, own: Memo<bool>, why: Signal<String>) -> impl IntoElement 
         .child(asking)
         .child(when(move || own.get() && unheard.with(|u| !u.is_empty()), move || {
             let load = load.clone();
-            line().child(says(unheard, true)).child(quiet("Try again", load))
+            view().gap(px(6.0)).child(says(unheard, true)).child(quiet("Try again", load))
         }))
         .child(when(move || own.get(), move || {
             let (add, press, link, turns) = (add.clone(), add.clone(), link.clone(), turns.clone());
@@ -302,8 +302,9 @@ fn binned(id: String, why: Signal<String>) -> impl IntoElement {
 
 /// Deleting or leaving the space; the last space of an account stays.
 fn end(id: String, own: Memo<bool>, why: Signal<String>) -> impl IntoElement {
-    let last = computed(|| read(|s| s.store.channels.len() < 2));
-    when(move || own.get() && last.get(), || hint("This is your only space, so it can't be deleted.")).otherwise(move || parting(id.clone(), own, why))
+    let of = id.clone();
+    let stays = computed(move || read(|s| !space::can_go(&s.store, &of)));
+    when(move || stays.get(), || hint("This is your only space, so it can't be deleted.")).otherwise(move || parting(id.clone(), own, why))
 }
 
 fn parting(id: String, own: Memo<bool>, why: Signal<String>) -> impl IntoElement {

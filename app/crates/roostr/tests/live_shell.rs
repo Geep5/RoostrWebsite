@@ -15,7 +15,7 @@ use crate::store::Store;
 const SOON: Duration = Duration::from_secs(20);
 
 fn kept(id: &str) -> Value {
-    let path = std::env::temp_dir().join(format!("roostr-test-{id}.json"));
+    let path = std::env::temp_dir().join(format!("roostr-test-{id}/ui-state.json"));
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 

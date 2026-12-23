@@ -14,7 +14,7 @@ pub(crate) const KEYS: [(&str, &str); 10] = [
     ("Find in page", "mod+f"),
     ("Hide sidebar", "mod+\\"),
     ("Hide chat and properties", "mod+shift+\\"),
-    ("Show the graph", "mod+shift+g"),
+    ("Graph", "mod+shift+g"),
 ];
 
 /// The keys that do `name`.

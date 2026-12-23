@@ -118,7 +118,7 @@ fn yellow() -> AdaptiveColor {
 }
 
 fn orange() -> AdaptiveColor {
-    AdaptiveColor::from(rgb(0xff9f0a)).opacity(0.75)
+    AdaptiveColor::from(rgb(0xff9f0a)).opacity(0.55)
 }
 
 /// What is behind the text at `spot`: a mark where it has a match, stronger for the one gone to.
@@ -178,8 +178,9 @@ fn shown(object: String) -> impl IntoElement {
     let count = computed(move || bar.with(|b| b.find.count_text()));
     let none = computed(move || bar.with(|b| b.find.hits.is_empty() && !b.find.needle.is_empty()));
     let field = element_ref();
+    let asked = computed(move || bar.with(|b| b.asked));
     effect(move || {
-        bar.with(|b| b.asked);
+        asked.get();
         spawn(async move {
             // Once the field is there.
             let _ = next_frame().await;
@@ -262,7 +263,7 @@ impl PluginSpec for Marks {
         for line in lines(state.doc()) {
             for range in matches(&line.text, needle) {
                 let here = current.as_ref().is_some_and(|h| h.spot == line.spot && h.range == range);
-                let class = if here { "bg-[#ff9f0abf]" } else { "bg-[#ffd60a59]" };
+                let class = if here { "bg-[#ff9f0a99]" } else { "bg-[#ffd60a59]" };
                 let (from, to) = (line.at(range.start), line.at(range.end));
                 out.push(Decoration::inline(from, to, BTreeMap::from([("class".to_owned(), json!(class))])));
             }
@@ -387,9 +388,10 @@ pub(crate) fn body(object: &str, session: &EditorSession, toggles: &Toggles, mar
             toggles.flip(&shut);
         }
         let state = to.state();
-        let Some((from, till)) = place(state.doc(), hit, block) else { return };
+        let Some(at) = place(state.doc(), hit, block) else { return };
         let mut tr = state.tr();
-        tr.set_selection(TextSelection::create(tr.doc(), from, Some(till)));
+        // The caret, not the words picked: those would ask how to write them.
+        tr.set_selection(TextSelection::create(tr.doc(), at, None));
         tr.scroll_into_view();
         let _ = to.dispatch(tr);
     });
@@ -437,17 +439,17 @@ fn holds_cell(block: &Node, cell: &str) -> bool {
         && body.attrs().get("blocks").and_then(|b| b.as_array()).is_some_and(|b| b.iter().any(|b| b["id"] == cell))
 }
 
-/// Where a match is in the document; for a table's cell, the table's own place.
-fn place(doc: &Node, hit: &Hit, block: &str) -> Option<(usize, usize)> {
+/// Where a match starts in the document; for a table's cell, the table's own place.
+fn place(doc: &Node, hit: &Hit, block: &str) -> Option<usize> {
     if let Some(line) = lines(doc).into_iter().find(|l| l.spot == hit.spot) {
-        return Some((line.at(hit.range.start), line.at(hit.range.end)));
+        return Some(line.at(hit.range.start));
     }
     let mut at = None;
     doc.descendants(&mut |node, pos, _, _| {
         if node.ty().name() != "block" || at.is_some() {
             return false;
         }
-        at = holds_cell(node, block).then_some((pos + 1, pos + 1));
+        at = holds_cell(node, block).then_some(pos + 1);
         true
     });
     at
@@ -467,7 +469,7 @@ mod tests {
 
     fn line(id: &str, text: &str, children: &[&str]) -> Block {
         serde_json::from_value(json!({
-            "id": id, "childrenIds": children, "content": { "text": { "text": text, "style": 0, "marks": {} } }
+            "id": id, "childrenIds": children, "content": { "text": { "text": text, "style": 0 } }
         }))
         .unwrap()
     }

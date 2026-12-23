@@ -6,6 +6,15 @@
   "rust": ".",
   "root": "App",
   "theme": "theme.json",
+  "icon": {
+    "macos": "icons/mac.png"
+  },
+  "macos": {
+    "infoPlist": {
+      "LSMinimumSystemVersion": "14.0",
+      "NSMicrophoneUsageDescription": "Roostr listens while you hold the talk button, to send what you say to Finder."
+    }
+  },
   "window": {
     "title": "Roostr",
     "defaultSize": {

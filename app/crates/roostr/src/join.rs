@@ -28,8 +28,17 @@ pub(crate) fn asked(s: &State) -> bool {
     s.get::<Link>().is_some_and(|l| l.blob.is_some() && !(l.signing_in && crate::gate::no_account(s)))
 }
 
-fn leave() {
-    act(|s| s.put(Link::default()));
+/// Closes the link's page.
+pub(crate) fn leave(s: &mut State) {
+    s.put(Link::default());
+}
+
+fn close() {
+    act(|s| {
+        leave(s);
+        #[cfg(target_family = "wasm")]
+        crate::boot::name_shown(s);
+    });
 }
 
 /// The join link in what was typed.
@@ -50,7 +59,7 @@ pub(crate) fn page() -> impl IntoElement {
             Some(link) => untracked(|| request(link)).into_element(),
             None => card("This link doesn't work")
                 .child(note("It is damaged or not whole. Ask for it again."))
-                .child(quiet("Close", leave).self_center())
+                .child(quiet("Close", close).self_center())
                 .into_element(),
         })
     }))
@@ -83,7 +92,7 @@ fn request(link: SpaceJoinLink) -> impl IntoElement {
     when(move || sent.get(), move || {
         card("Asked to join")
             .child(note(format!("The owner of {title} sees it in the space's settings. The space comes here once they let you in.")))
-            .child(quiet("Open Roostr", leave).self_center())
+            .child(quiet("Open Roostr", close).self_center())
     })
     .otherwise(move || {
         let (ask, owner) = (ask.clone(), owner.clone());
@@ -110,7 +119,7 @@ fn request(link: SpaceJoinLink) -> impl IntoElement {
         })
         .otherwise(sign_in))
         .child(wrong(why))
-        .child(quiet("Not now", leave).self_center())
+        .child(quiet("Not now", close).self_center())
     })
     .into_element()
 }

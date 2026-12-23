@@ -11,13 +11,15 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use roostr_core::State;
 use roostr_core::StoreEvent;
-use roostr_core::nav::{self, NavEvent, Route};
+use roostr_core::nav::{self, NavEvent, Route, SitePage};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::closure::Closure;
 
+use crate::join;
+
 /// The current location as an app path (`/app/object/<id>`, `/guide`,
 /// `/j#<blob>`); the base itself is the landing, `/`.
-fn current_path(base: &str) -> String {
+pub(super) fn current_path(base: &str) -> String {
     let Some(location) = web_sys::window().map(|w| w.location()) else {
         return "/".into();
     };
@@ -28,11 +30,6 @@ fn current_path(base: &str) -> String {
     let search = location.search().unwrap_or_default();
     let hash = location.hash().unwrap_or_default();
     format!("{rest}{search}{hash}")
-}
-
-/// The route the page's location names.
-pub fn initial_route(base: &str) -> Route {
-    Route::parse(&current_path(base))
 }
 
 fn history() -> Option<web_sys::History> {
@@ -86,7 +83,13 @@ pub fn start(s: &mut State, base: &str) {
             cx.update(|s| {
                 let route = Route::parse(&path);
                 s.slot::<Bar>().shown = path;
-                nav::navigate(route, s);
+                match route {
+                    Route::Site(SitePage::Join(blob)) => join::ask(s, blob),
+                    route => {
+                        join::leave(s);
+                        nav::navigate(route, s);
+                    }
+                }
             });
         }
     })
@@ -99,11 +102,10 @@ pub fn open_when_ready(s: &mut State, route: Route) {
     s.slot::<Bar>().pending = Some(route);
 }
 
-/// Leave a website page for `route`, a workspace route whose vault is
-/// only now starting: the address bar names it at once.
-pub fn leave_site(s: &mut State, route: Route) {
+/// Names the page shown in the address bar: a link's page closed over it.
+pub(crate) fn name_shown(s: &mut State) {
+    let route = s.nav.route().clone();
     show(s, &route);
-    open_when_ready(s, route);
 }
 
 fn on_nav(s: &mut State, _: &NavEvent) {
@@ -121,6 +123,10 @@ fn on_nav(s: &mut State, _: &NavEvent) {
 }
 
 fn show(s: &mut State, route: &Route) {
+    // A link being looked at keeps the address.
+    if join::asked(s) {
+        return;
+    }
     let bar = s.slot::<Bar>();
     if !route.shown_by(&bar.shown) {
         let path = route.path();

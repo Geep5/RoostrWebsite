@@ -307,12 +307,28 @@ pub(crate) fn pair() -> impl IntoElement {
         Err(error) => why.set(error.to_string()),
     });
     let saved = transport::saved_key().is_some();
+    let lapsed = read(|s| s.get::<crate::boot::Lapsed>().is_some());
     framed(
         card("Pair this browser")
+            .child(lapsed.then(|| note("The pairing ended or was removed. Pair again to go on.").into_element()))
             .child(note("Lets this page use the Roostr on this computer for 24 hours. A code works once, for five minutes."))
             .child(dynamic(move || {
                 let code = shown.get()?;
-                Some(wide("Pair", true, move || !busy.get(), Rc::new(move || by_code(code.clone()))))
+                let copied = code.clone();
+                Some(
+                    view()
+                        .gap(px(10.0))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(10.0))
+                                .child(text(code.clone()).selectable(true).text_size(px(15.0)))
+                                .child(crate::settings::copied("Copy", move || copied.clone())),
+                        )
+                        .child(wide("Pair", true, move || !busy.get(), Rc::new(move || by_code(code.clone())))),
+                )
             }))
             .child(secret(code, "Code from the Roostr terminal", typed_code.clone()))
             .child(wide("Pair with the code", false, move || !busy.get() && code.with(|c| !c.trim().is_empty()), typed_code))
@@ -329,7 +345,9 @@ pub(crate) fn pair() -> impl IntoElement {
             })
             .child(secret(key, "nsec1…", typed_key.clone()))
             .child(wide("Pair with this key", false, move || !busy.get() && key.with(|k| !k.trim().is_empty()), typed_key))
-            .child(wrong(why)),
+            .child(wrong(why))
+            .child(note("No Roostr on this computer? This browser can keep its own copy, with your key."))
+            .child(quiet("Use Roostr in this browser", || crate::settings::live_in(Mode::Replica))),
     )
 }
 

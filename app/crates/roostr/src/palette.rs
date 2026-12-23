@@ -200,7 +200,7 @@ fn shown(what: Palette) -> impl IntoElement {
                 ))
                 .child(view().h(px(1.0)).bg(|| theme().border))
                 .child(when(move || offered.with(|o| !o.is_empty()), move || {
-                    let row = view().flex_row().gap(px(6.0)).px(px(14.0)).py(px(8.0));
+                    let row = view().test_id("search-types").flex_row().gap(px(6.0)).px(px(14.0)).py(px(8.0));
                     scroll().horizontal().flex_grow(0.0).flex_shrink(0.0).child(row.child(each(offered, |c| c.key.clone(), move |chip, _| {
                         type_chip(chip, picked_types)
                     })))

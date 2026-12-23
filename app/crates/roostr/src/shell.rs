@@ -177,7 +177,7 @@ fn shortcuts() {
     on("Find in page", find::open);
     on("Hide sidebar", flip_sidebar);
     on("Hide chat and properties", flip_columns);
-    on("Show the graph", || act(|s| navigate(Route::Graph { focus: None }, s)));
+    on("Graph", || act(|s| navigate(Route::Graph { focus: None }, s)));
     on("Close tab", || {
         act(|s| {
             let at = s.nav.active_index();
@@ -439,7 +439,7 @@ fn rail() -> impl IntoElement {
                 .items_center()
                 .py(px(8.0))
                 .child(view().tooltip(tips::says(|| read(|s| sync_tip(&s.store.status)))).child(sync_dot::sync_dot()))
-                .child(tool("⌬", "Show the graph", || act(|s| navigate(Route::Graph { focus: None }, s))))
+                .child(tool("⌬", "Graph", || act(|s| navigate(Route::Graph { focus: None }, s))))
                 .child(
                     tile()
                         .label("Settings")
