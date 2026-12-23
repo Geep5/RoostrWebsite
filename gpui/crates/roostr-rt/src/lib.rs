@@ -304,7 +304,7 @@ impl<S: 'static> Executor<S> {
         }
         #[cfg(target_family = "wasm")]
         {
-            self.spawn_future(future)
+            self.spawn_future(future).unstoppable()
         }
     }
 
@@ -497,10 +497,16 @@ impl<T> Task<T> {
     }
 
     /// Lets the future run to the end with no one awaiting it.
-    pub fn detach(mut self) {
+    pub fn detach(self) {
+        drop(self.unstoppable());
+    }
+
+    /// The same future, which runs on when its handle is dropped.
+    fn unstoppable(mut self) -> Self {
         if let TaskInner::Local { cancel, .. } = &mut self.0 {
             cancel.take();
         }
+        self
     }
 }
 

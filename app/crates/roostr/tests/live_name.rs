@@ -40,5 +40,25 @@ fn a_name_is_kept_without_return() {
         app.type_text("label:Name", " closed").unwrap();
         app.press("label:Graph").unwrap();
         named(&mut app, "Name test (throwaway) left closed");
+        drop(app);
+
+        // So is a space's, left for another field.
+        let of = space.as_str().unwrap();
+        let name = || store.call(&format!("/api/objects/{of}"), None)["fields"]["name"]["stringValue"].as_str().unwrap().to_owned();
+        let was = name();
+        let mut app = store::app(of);
+        app.wait_for_within("label:Space name", Duration::from_secs(20)).unwrap();
+        app.type_text("label:Space name", " farm").unwrap();
+        app.press_keys(&["mod+k"]).unwrap();
+        for _ in 0..80 {
+            if name() != was {
+                break;
+            }
+            app.wait(Duration::from_millis(100)).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let now = name();
+        store.mutate(json!({ "action": "set_field", "object_id": of, "key": "name", "value": { "stringValue": was } }));
+        assert_eq!(now, format!("{was} farm"));
     }));
 }

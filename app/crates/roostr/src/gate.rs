@@ -16,6 +16,10 @@ pub(crate) fn no_account(s: &State) -> bool {
     s.store.settings.as_ref().is_some_and(|s| !s.has_key)
 }
 
+/// Whether the account signed in to was made here just now: it has no spaces to wait for.
+#[derive(Default)]
+pub(crate) struct New(pub bool);
+
 /// The app's own picture.
 pub(crate) fn logo() -> &'static str {
     static LOGO: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -103,6 +107,7 @@ pub(crate) fn sign_in() -> impl IntoElement {
     let busy = signal(false);
     let why = signal(String::new());
     let enter = Rc::new(move |key: String| {
+        let new = made.with_untracked(Option::is_some);
         if busy.get_untracked() || key.trim().is_empty() {
             return;
         }
@@ -116,8 +121,10 @@ pub(crate) fn sign_in() -> impl IntoElement {
             let result = asked.await;
             busy.set(false);
             match result {
-                // The store starts again as this account.
-                Ok(_) => act(|s| s.store.reconnect()),
+                Ok(_) => {
+                    act(|s| s.put(New(new)));
+                    crate::boot::start_over();
+                }
                 Err(error) => why.set(error.to_string()),
             }
         });

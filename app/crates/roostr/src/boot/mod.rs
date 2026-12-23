@@ -61,6 +61,14 @@ pub(crate) fn again() {
     });
 }
 
+/// The account is another one now, or none: nothing of the one before stays.
+pub(crate) fn start_over() {
+    crate::live::act(State::start_over);
+    // A signed-in tab may ask the serving computer instead: that is chosen as the page starts.
+    #[cfg(target_family = "wasm")]
+    web::reload();
+}
+
 /// Where opening the vault stands, before its store has anything to show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Stage {
@@ -76,6 +84,15 @@ pub enum Stage {
 /// Present when this browser was paired and no longer is.
 #[cfg(target_family = "wasm")]
 pub(crate) struct Lapsed;
+
+/// Present in Roostr Ext's side panel where the extension carries what the app asks to the
+/// person's computer: this browser then has neither key nor pairing, and no way for files.
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+pub(crate) struct Bridged;
+
+/// The object whose chat Roostr Ext's side panel frames alone, under its own header.
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+pub(crate) struct Framed(pub String);
 
 /// The route asked for, at launch or by a link, opened once a space is picked.
 #[derive(Default)]

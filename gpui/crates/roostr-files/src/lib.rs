@@ -38,6 +38,35 @@ pub struct PickedFile {
     pub bytes: Vec<u8>,
 }
 
+/// The account's key where the app runs on the person's computer over the relay
+/// (`roostr_core::mode::Remote`): that connection carries no files, so they go to Blossom from here.
+pub struct UploadKey(pub roostr_nostr::Keys);
+
+/// Who authorizes an upload to Blossom.
+enum Signer {
+    Account(Arc<dyn roostr_core::account::Account>),
+    Key(roostr_nostr::Keys),
+}
+
+impl Signer {
+    fn of(s: &State) -> Option<Self> {
+        let key = || s.get::<UploadKey>().map(|key| Self::Key(key.0.clone()));
+        roostr_core::account::account(s).map(Self::Account).or_else(key)
+    }
+
+    /// The `Authorization` header for the blob `sha256` of the file `name`.
+    fn authorize(&self, sha256: &str, name: &str) -> Result<String> {
+        use roostr_nostr::blossom::{authorization_header, upload_auth_template};
+        match self {
+            Self::Account(account) => account.blossom_upload_authorization(sha256, name),
+            Self::Key(keys) => {
+                let template = upload_auth_template(sha256, name, roostr_nostr::now_s());
+                Ok(authorization_header(&keys.sign(template)))
+            }
+        }
+    }
+}
+
 /// What the harness answers for an upload.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Uploaded {
@@ -213,14 +242,15 @@ pub async fn upload_to_harness(
 
 /// Add `file` to `space_id` (files.ts `uploadFile`): through this
 /// computer's harness when the app runs on a daemon, else - this device's
-/// own replica - encrypted straight to Blossom (`uploadToBlossom`).
+/// own replica, or a computer over the relay - encrypted straight to
+/// Blossom (`uploadToBlossom`).
 pub fn upload_file(file: PickedFile, space_id: String, s: &mut State) -> Task<Result<Uploaded>> {
     if let Some(harness) = s.harness.clone() {
         return s
             .rt
             .background(async move { upload_to_harness(&harness, &file, &space_id).await });
     }
-    let Some(account) = roostr_core::account::account(s) else {
+    let Some(signer) = Signer::of(s) else {
         return Task::ready(Err(anyhow::Error::new(harness::Unreachable(
             "no harness".into(),
         ))));
@@ -229,7 +259,7 @@ pub fn upload_file(file: PickedFile, space_id: String, s: &mut State) -> Task<Re
     let name = file.name.clone();
     let mime = file.mime.clone();
     let uploaded =
-        s.rt.background(async move { upload_to_blossom(&*account, &file, &relays).await });
+        s.rt.background(async move { upload_to_blossom(&signer, &file, &relays).await });
     s.rt.spawn(async move |cx| {
         let blob = uploaded.await?;
         let mut fields = Fields::new();
@@ -269,7 +299,7 @@ struct StoredBlob {
 /// Encrypt `file` under a fresh key and upload it to the relays' Blossom
 /// server, authorized by this identity (`uploadToBlossom`, `uploadBlob`).
 async fn upload_to_blossom(
-    account: &dyn roostr_core::account::Account,
+    signer: &Signer,
     file: &PickedFile,
     relays: &[String],
 ) -> Result<StoredBlob> {
@@ -282,7 +312,7 @@ async fn upload_to_blossom(
     let blob = blossom::encrypt_blob(&file.bytes, &key)?;
     let hash = blossom::sha256_hex(&file.bytes);
     let blob_sha256 = blossom::sha256_hex(&blob);
-    let authorization = account.blossom_upload_authorization(&blob_sha256, &file.name)?;
+    let authorization = signer.authorize(&blob_sha256, &file.name)?;
     let server = blossom::blossom_server(relays).await;
     let blob_url = blossom::upload_blob(&server, &blob, &blob_sha256, &authorization).await?;
     Ok(StoredBlob {

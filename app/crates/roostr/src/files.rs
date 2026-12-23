@@ -172,6 +172,9 @@ pub(crate) fn attach(chat: &Chat, attached: Signal<Vec<Attached>>, name: String,
 
 /// Makes a File object of `bytes` in `space`: its id, or why not.
 pub(crate) async fn upload(name: String, mime: String, bytes: Vec<u8>, space: String) -> Result<String, String> {
+    if peek(|s| s.get::<crate::boot::Bridged>().is_some()) {
+        return Err(format!("{name} can't be added from Chrome's side panel. Add it in Roostr itself."));
+    }
     let Some(AddFile(add)) = peek(|s| s.add_file.clone()) else {
         return Err(add_failure_text(&anyhow!("this app can't add files"), &name));
     };
