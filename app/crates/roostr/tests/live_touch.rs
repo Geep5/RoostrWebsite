@@ -7,7 +7,7 @@ use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
 use nsh_core::geometry::{Point, px, size};
-use nsh_testing::DragOptions;
+use nsh_testing::{DragOptions, Headless};
 use serde_json::json;
 
 use crate::store::Store;
@@ -28,6 +28,13 @@ fn fingers_reach_everything() {
     store.with(&[&id, &friend], AssertUnwindSafe(|| run(&id)));
 }
 
+/// No words go past the edge of the smallest phone.
+fn fits(app: &mut Headless) {
+    let texts = app.screen().layout_nodes().into_iter().filter(|n| n.text.is_some());
+    let over: Vec<_> = texts.filter(|n| n.bounds.right().0 > SMALL).map(|n| (n.bounds, n.text.map(|t| t.text.text.clone()))).collect();
+    assert!(over.is_empty(), "wider than the phone: {over:?}");
+}
+
 fn run(id: &str) {
     let mut app = store::phone(&format!("/app/object/{id}"), id);
     app.set_viewport(size(px(SMALL), px(568.0))).unwrap();
@@ -41,6 +48,12 @@ fn run(id: &str) {
     // A finger that lands and lifts, as the handle listens to touches.
     app.drag("label:Block", Point::new(px(1.0), px(0.0)), DragOptions::default()).unwrap();
     app.wait_for_within("Duplicate", SOON).unwrap();
+    fits(&mut app);
+    app.back().unwrap();
+
+    app.press("text:⋯ >> nth=0").unwrap();
+    app.wait_for_within("Move to bin", SOON).unwrap();
+    fits(&mut app);
     app.back().unwrap();
 
     // What takes a property or a link away is there to see.
@@ -50,9 +63,7 @@ fn run(id: &str) {
         let style = app.screen().view_style(sign).unwrap().unwrap();
         assert_eq!(style.opacity, 1.0, "{sign}");
     }
-    let texts = app.screen().layout_nodes().into_iter().filter(|n| n.text.is_some());
-    let over: Vec<_> = texts.filter(|n| n.bounds.right().0 > SMALL).map(|n| (n.bounds, n.text.map(|t| t.text.text))).collect();
-    assert!(over.is_empty(), "wider than the phone: {over:?}");
+    fits(&mut app);
 
     // An iPad held upright: the sidebar or the chat beside the page, never both.
     app.set_viewport(size(px(820.0), px(1180.0))).unwrap();

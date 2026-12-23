@@ -16,7 +16,7 @@ use crate::live::{act, peek, read};
 use crate::property::delete_property;
 use crate::props::{Pick, picks, popped, types_of};
 use crate::settings::{hint, says};
-use crate::shell::{menu_line, words};
+use crate::shell::{is_phone, menu_line, words};
 
 pub(crate) fn item(label: impl IntoReactive<SharedString>, on_select: impl Fn() + 'static) -> nsh_base::MenuItemElement {
     menu_item()
@@ -174,7 +174,9 @@ pub(crate) fn more(id: String) -> impl IntoElement {
                     gone("Move to bin", move || to_bin(&id)).into_element()
                 }
             })
-        }));
+        }))
+        // On a phone it is a sheet: its last item stands clear of the home indicator.
+        .child(view().h(|| if is_phone() { safe_area().bottom } else { px(0.0) }));
     // The lists open where the menu was.
     let anchor = view().absolute().right(px(0.0)).bottom(px(0.0)).w(px(1.0));
     view().child(menu).child(anchor.child(popped(asking, view(), move || {

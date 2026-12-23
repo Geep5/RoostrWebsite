@@ -736,8 +736,8 @@ pub(crate) fn named_object(icon: &str, name: String, bad: bool) -> impl IntoElem
     } else {
         text(icon.to_owned()).text_size(|| words(13.0)).into_element()
     };
-    view().flex_row().items_center().gap(px(6.0)).child(mark).child(
-        plain(name).number_of_lines(1).flex_shrink(1.0).text_color(move || if bad { theme().destructive } else { theme().foreground }),
+    view().flex_row().items_center().gap(px(6.0)).flex_shrink(1.0).min_w(px(0.0)).child(mark).child(
+        plain(name).number_of_lines(1).flex_shrink(1.0).min_w(px(0.0)).text_color(move || if bad { theme().destructive } else { theme().foreground }),
     )
 }
 
