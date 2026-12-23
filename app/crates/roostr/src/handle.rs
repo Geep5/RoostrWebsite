@@ -1,37 +1,29 @@
 //! What works on text already written: the handle at a block's side (drag it to move the block,
 //! press it for its menu) and the bar over selected words.
 
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use nsh_base::rich_editor::commands::toggle_mark;
-use nsh_base::rich_editor::view::{EditorSession, SessionEventKind};
+use nsh_base::rich_editor::model::Node;
 use nsh_base::rich_editor::state::TextSelection;
-use nsh_base::{MenuEvent, button, input, menu, menu_item, submenu, theme};
+use nsh_base::rich_editor::view::{EditorSession, RichEditor, RichEditorApi, SessionEventKind};
+use nsh_base::{button, input, theme};
 use nsh_core::prelude::*;
-use roostr_page::insert::{self, Change};
-use roostr_page::schema;
+use roostr_core::types::style;
+use roostr_page::columns::{self, carry};
+use roostr_page::insert::{self, Paste};
+use roostr_page::{picks, schema};
 
 use crate::chat::panel;
-use crate::more::{item, rule};
+use crate::editor::{Paper, change};
+use crate::into;
+use crate::links::block_at;
 use crate::shell::is_phone;
-use crate::slash::{ENTRIES, What, change};
 
-/// Name, text color, background.
-const COLORS: [(&str, &str, &str); 10] = [
-    ("Default", "", ""),
-    ("Grey", "#8b909b", "#3d3f45"),
-    ("Yellow", "#ecd91b", "#4c4523"),
-    ("Orange", "#ffb522", "#4f3d20"),
-    ("Red", "#f55522", "#4e2c21"),
-    ("Pink", "#e51ca0", "#4a2242"),
-    ("Purple", "#ab50cc", "#3e2a4a"),
-    ("Blue", "#628df2", "#26304c"),
-    ("Teal", "#0fc8ba", "#1a4341"),
-    ("Lime", "#5dd400", "#2f4218"),
-];
-const ALIGNS: [(&str, u32); 3] = [("Left", 0), ("Center", 1), ("Right", 2)];
 const WIDTH: f32 = 22.0;
 
 /// Where a page's block handle is, shared by the page (which knows the mouse) and the handle.
@@ -39,19 +31,48 @@ const WIDTH: f32 = 22.0;
 pub(crate) struct Side {
     /// The start of the block it is beside.
     at: Signal<Option<usize>>,
-    /// What stays put while it is dragged or its menu is open.
-    held: Signal<bool>,
+    /// The menu that is open: the blocks it is for, and where it is.
+    pub menu: Signal<Option<Menu>>,
+    /// What is carried, and where it would go.
+    carried: Signal<Option<Carried>>,
+}
+
+/// An open block menu.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Menu {
+    pub blocks: Vec<usize>,
+    pub place: Bounds<Points>,
+    /// Where in the text it was asked for, when it was there.
+    pub pos: Option<usize>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Carried {
+    blocks: Vec<usize>,
+    /// The pointer, on the page.
+    pointer: Point<Points>,
+    target: Option<Target>,
+}
+
+/// Where something let go now would go: at a side of the block starting at `at`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Target {
+    pub at: usize,
+    pub side: columns::Side,
+    /// The line that shows it, in the content.
+    line: Bounds<Points>,
 }
 
 impl Side {
     pub(crate) fn new() -> Side {
-        Side { at: signal(None), held: signal(false) }
+        Side { at: signal(None), menu: signal(None), carried: signal(None) }
     }
 
     /// The mouse moved over the page.
     pub(crate) fn follow(&self, session: &EditorSession, mouse: &MouseEvent) {
-        if !self.held.get_untracked() && mouse.pressed_button.is_none() {
-            let at = session.pos_at_page_coords(mouse.page_position).and_then(|pos| block_at(session, pos));
+        let held = self.menu.with_untracked(Option::is_some) || self.carried.with_untracked(Option::is_some);
+        if !held && mouse.pressed_button.is_none() {
+            let at = session.pos_at_page_coords(mouse.page_position).and_then(|pos| block_at(&session.state(), pos));
             if self.at.get_untracked() != at {
                 self.at.set(at);
             }
@@ -59,20 +80,101 @@ impl Side {
     }
 }
 
-/// The start of the innermost block around `pos`.
-fn block_at(session: &EditorSession, pos: usize) -> Option<usize> {
+/// The blocks something done to the one at `at` is done to: all the picked ones when it is one.
+pub(crate) fn with_picked(session: &EditorSession, at: usize) -> Vec<usize> {
+    let picked = picks::picked(&session.state());
+    if picked.contains(&at) { picked } else { vec![at] }
+}
+
+/// Whether a block can have others put in it by carrying them over its middle.
+fn takes_inside(body: &Node) -> bool {
+    let kind = body.attrs().get("style").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let kinds = [
+        style::PARAGRAPH,
+        style::BULLET,
+        style::NUMBERED,
+        style::CHECKBOX,
+        style::TOGGLE,
+        style::CALLOUT,
+        style::QUOTE,
+    ];
+    body.ty().name() == "line" && kinds.contains(&kind)
+}
+
+/// Where what is carried over `page` goes, `moving` being what is carried. Beside a block it
+/// makes a column, over the middle of a line it goes under it.
+pub(crate) fn target(paper: &Paper, page: Point<Points>, moving: &[usize]) -> Option<Target> {
+    let session = &paper.session;
     let state = session.state();
-    let at = state.doc().resolve(pos).ok()?;
-    let depth = (1..=at.depth).rev().find(|d| at.node(*d).ty().name() == "block");
-    match depth {
-        Some(depth) => Some(at.before(depth)),
-        // Between two blocks: the one after.
-        None => state.doc().node_at(pos).is_some().then_some(pos),
+    let doc = state.doc();
+    // From the page's points to the content's.
+    let known = picks::all(doc);
+    let shift = known.iter().find_map(|at| {
+        let (inside, outside) = (session.node_rect(*at)?, session.page_node_rect(*at)?);
+        Some(inside.origin - outside.origin)
+    })?;
+    let p = page + shift;
+    let (x, y) = (p.x.0, p.y.0);
+    let within = |at: &usize| {
+        moving.iter().any(|m| doc.node_at(*m).is_some_and(|n| (*m..m + n.node_size()).contains(at)))
+    };
+    let line = |x: f32, y: f32, w: f32, h: f32| Bounds::new(Point::new(px(x), px(y)), Size::new(px(w), px(h)));
+    // Under the whole page: after its last block, whatever is in that.
+    let last = doc.content().size() - doc.child(doc.child_count() - 1).node_size();
+    if let Some(b) = session.node_rect(last).filter(|b| y > b.bottom().0 + 4.0 && !within(&last)) {
+        let line = line(b.origin.x.0, b.bottom().0 + 1.0, b.size.width.0, 2.0);
+        return Some(Target { at: last, side: columns::Side::Below, line });
     }
+    // The nearest block: by height first, then across, the innermost last.
+    let mut best: Option<(f32, f32, usize, Bounds<Points>)> = None;
+    for at in known.iter().filter(|at| !within(at)) {
+        let Some(b) = session.node_rect(at + 1).filter(|b| b.size.height.0 > 0.0) else { continue };
+        let off = |v: f32, from: f32, size: f32| if v < from { from - v } else { (v - from - size).max(0.0) };
+        let far = (off(y, b.origin.y.0 - 1.0, b.size.height.0 + 2.0), off(x, b.origin.x.0, b.size.width.0));
+        if best.as_ref().is_none_or(|(down, across, ..)| far <= (*down, *across)) {
+            best = Some((far.0, far.1, *at, b));
+        }
+    }
+    let (_, _, at, b) = best?;
+    let block = doc.node_at(at)?;
+    let (left, top, wide, tall) = (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0);
+    let level = (top..top + tall).contains(&y);
+    let under = block.child_count() > 1 && !is_shut(paper, &block);
+    let down = (y - top) / tall;
+    let side = if level && x > left + wide - (wide * 0.15).min(60.0) {
+        columns::Side::Right
+    } else if level && x < left - 30.0 {
+        columns::Side::Left
+    } else if takes_inside(block.child(0)) && (0.3..0.7).contains(&down) {
+        columns::Side::Inside
+    } else if down < 0.5 {
+        columns::Side::Above
+    } else if under {
+        columns::Side::Inside
+    } else {
+        columns::Side::Below
+    };
+    let line = match side {
+        columns::Side::Above => line(left, top - 2.0, wide, 2.0),
+        columns::Side::Below => line(left, top + tall + 1.0, wide, 2.0),
+        columns::Side::Inside => line(left + 24.0, top + tall + 1.0, wide - 24.0, 2.0),
+        columns::Side::Left => line(left - 10.0, top, 2.0, tall),
+        columns::Side::Right => line(left + wide + 8.0, top, 2.0, tall),
+    };
+    Some(Target { at, side, line })
+}
+
+fn is_shut(paper: &Paper, block: &Node) -> bool {
+    let kind = block.child(0).attrs().get("style").and_then(|v| v.as_u64());
+    kind == Some(style::TOGGLE as u64) && !paper.toggles.is_open(id_of(block))
+}
+
+fn id_of(block: &Node) -> &str {
+    block.attrs().get("id").and_then(|v| v.as_str()).unwrap_or("")
 }
 
 /// Counts what happens to the document and its selection.
-fn revisions(session: &EditorSession, then: impl Fn() + 'static) -> Signal<u32> {
+pub(crate) fn revisions(session: &EditorSession, then: impl Fn() + 'static) -> Signal<u32> {
     let revision = signal(0u32);
     let (tell, mut heard) = unbounded::<()>();
     let listening = [SessionEventKind::Transaction, SessionEventKind::SelectionUpdate].map(|kind| {
@@ -96,13 +198,18 @@ fn revisions(session: &EditorSession, then: impl Fn() + 'static) -> Signal<u32> 
     revision
 }
 
+/// How near the window's edge carrying scrolls the page, and how far it does at a time.
+const EDGE: f32 = 48.0;
+const STEP: f32 = 12.0;
+
 /// The handle, in the layer that scrolls with the page.
-pub(crate) fn handle(session: EditorSession, side: Side) -> impl IntoElement {
+pub(crate) fn handle(paper: Paper, side: Side, scroller: ComponentRef<RichEditor>) -> impl IntoElement {
+    let session = paper.session.clone();
     let of = session.clone();
     let revision = revisions(&session, move || {
         // No mouse to follow: the block being written in.
-        if untracked(is_phone) && !side.held.get_untracked() {
-            side.at.set(block_at(&of, of.state().selection().from()));
+        if untracked(is_phone) && side.menu.with_untracked(Option::is_none) {
+            side.at.set(block_at(&of.state(), of.state().selection().from()));
         }
     });
     let of = session.clone();
@@ -111,34 +218,60 @@ pub(crate) fn handle(session: EditorSession, side: Side) -> impl IntoElement {
         let at = side.at.get()?;
         of.state().doc().node_at(at).is_some().then(|| of.node_rect(at))?
     });
-    let of = session.clone();
-    let does = move |what: Change| {
-        let session = of.clone();
-        move || {
-            if let Some(at) = side.at.get_untracked() {
-                change(&session, |tr| insert::change(tr, at, what));
-            }
-        }
-    };
-    let turn: Vec<AnyElement> = ENTRIES
-        .into_iter()
-        .filter_map(|(_, name, _, what)| match what {
-            What::Line(kind) => Some(item(name, does(Change::Line(kind))).into_element()),
-            _ => None,
-        })
-        .collect();
-    let align = ALIGNS.map(|(name, to)| item(name, does(Change::Align(to))).into_element());
-    let ink = COLORS.map(|(name, to, _)| tinted(name, to, does(Change::Ink(to))));
-    let back = COLORS.map(|(name, _, to)| tinted(name, to, does(Change::Background(to))));
-    let carried = signal(false);
-    let (carry, drop, stop) = (session.clone(), session.clone(), session);
+    let over = paper.clone();
+    let carry_to = Rc::new(move |blocks: Vec<usize>, pointer: Point<Points>| {
+        let target = target(&over, pointer, &blocks);
+        side.carried.set(Some(Carried { blocks, pointer, target }));
+    });
+    // Near the window's edge the page scrolls on under what is carried.
+    let edge = carry_to.clone();
+    let near = computed(move || {
+        let y = side.carried.with(|c| c.as_ref().map(|c| c.pointer.y.0))?;
+        let tall = window().height.0;
+        if y < EDGE { Some(-STEP) } else if y > tall - EDGE { Some(STEP) } else { None }
+    });
+    let owner = Owner::current();
+    effect(move || {
+        let Some(step) = near.get() else { return };
+        let edge = edge.clone();
+        owner.run(|| {
+            spawn(async move {
+                while near.get_untracked() == Some(step) {
+                    if let Some(editor) = scroller.api::<RichEditorApi>() {
+                        let y = editor.scroll_offset().y.0 + step;
+                        editor.set_scroll_offset(Point::new(px(0.0), px(y.max(0.0))));
+                    }
+                    timer(Duration::from_millis(16)).await;
+                    if let Some(carried) = side.carried.get_untracked() {
+                        edge(carried.blocks, carried.pointer);
+                    }
+                }
+            })
+        });
+    });
+    let (grab, drop, press) = (session.clone(), paper, session);
+    let line = computed(move || side.carried.with(|c| c.as_ref()?.target.map(|t| t.line)));
     view()
         .absolute()
-        .left(move || px(place.get().map_or(0.0, |r| r.origin.x.0 - WIDTH - 4.0)))
-        .top(move || px(place.get().map_or(0.0, |r| r.origin.y.0 + 1.0)))
-        .opacity(move || if place.with(Option::is_some) { 1.0_f32 } else { 0.0 })
+        .inset(px(0.0))
+        .pointer_events(PointerEvents::BoxNone)
+        .child(when(move || line.with(Option::is_some), move || {
+            view()
+                .absolute()
+                .left(move || px(line.get().map_or(0.0, |b| b.origin.x.0)))
+                .top(move || px(line.get().map_or(0.0, |b| b.origin.y.0)))
+                .w(move || px(line.get().map_or(0.0, |b| b.size.width.0)))
+                .h(move || px(line.get().map_or(0.0, |b| b.size.height.0)))
+                .rounded(px(1.0))
+                .bg(|| theme().primary)
+                .pointer_events(PointerEvents::None)
+        }))
         .child(
             view()
+                .absolute()
+                .left(move || px(place.get().map_or(0.0, |r| r.origin.x.0 - WIDTH - 4.0)))
+                .top(move || px(place.get().map_or(0.0, |r| r.origin.y.0 + 1.0)))
+                .opacity(move || if place.with(Option::is_some) { 1.0_f32 } else { 0.0 })
                 .w(px(WIDTH))
                 .h(px(24.0))
                 .items_center()
@@ -152,92 +285,55 @@ pub(crate) fn handle(session: EditorSession, side: Side) -> impl IntoElement {
                 .keep_touches(true)
                 .on_responder_move(move |e: &ResponderEvent| {
                     let moved = e.gesture.delta;
-                    if carried.get_untracked() {
-                        carry.drag_to(e.page);
-                    } else if moved.x.0.hypot(moved.y.0) >= 4.0
-                        && let Some(at) = side.at.get_untracked()
+                    let Some(at) = side.at.get_untracked() else { return };
+                    if side.carried.with_untracked(Option::is_some) || moved.x.0.hypot(moved.y.0) >= 4.0 {
+                        carry_to(with_picked(&grab, at), e.page);
+                    }
+                })
+                .on_responder_release(move |e: &ResponderEvent| {
+                    let Some(carried) = side.carried.get_untracked() else {
+                        let Some(at) = side.at.get_untracked() else { return };
+                        return pressed(&press, side, at, e);
+                    };
+                    side.carried.set(None);
+                    side.at.set(None);
+                    let Some(to) = carried.target else { return };
+                    // Put in a shut toggle, it would be gone from sight.
+                    if to.side == columns::Side::Inside
+                        && let Some(block) = drop.session.state().doc().node_at(to.at)
+                        && is_shut(&drop, &block)
                     {
-                        carried.set(true);
-                        side.held.set(true);
-                        carry.drag_block(at, e.page);
+                        drop.toggles.show(id_of(&block));
                     }
+                    drop.change(|tr| carry(tr, &carried.blocks, to.at, to.side));
                 })
-                .on_responder_release(move |_: &ResponderEvent| {
-                    if carried.get_untracked() {
-                        drop.end_drag();
-                        side.held.set(false);
-                        carried.set(false);
-                    } else {
-                        side.held.set(true);
-                    }
-                })
-                .on_responder_terminate(move |_: &ResponderEvent| {
-                    stop.end_drag();
-                    side.held.set(false);
-                    carried.set(false);
-                })
+                .on_responder_terminate(move |_: &ResponderEvent| side.carried.set(None))
                 .child(text("⠿").text_size(px(14.0)).text_color(|| theme().muted_foreground)),
         )
-        .child(
-            menu()
-                .offset(px(4.0))
-                .popup_class("min-w-48 rounded-lg border border-border bg-popover p-1 shadow-lg")
-                .open(move || Some(side.held.get() && !carried.get()))
-                .on_open_change(move |e: &MenuEvent| {
-                    if let MenuEvent::OpenChange(false, ..) = e {
-                        side.held.set(false);
-                    }
-                })
-                // The grip opens it: a trigger of its own would take the drag.
-                .trigger(view().w(px(WIDTH)).h(px(0.0)))
-                .child(more("Turn into", turn))
-                .child(more("Align", align))
-                .child(more("Color", ink))
-                .child(more("Background", back))
-                .child(rule())
-                .child(item("Duplicate", does(Change::Duplicate)))
-                .child(item("Delete", does(Change::Delete))),
-        )
 }
 
-fn more(name: &'static str, items: impl IntoIterator<Item = AnyElement>) -> impl IntoElement {
-    let row = view()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .px(px(10.0))
-        .py(px(6.0))
-        .rounded(px(6.0))
-        .hover(|s| s.bg(|| theme().accent))
-        .child(text(name).text_size(px(13.0)).text_color(|| theme().popover_foreground))
-        .child(text("›").text_size(px(13.0)).text_color(|| theme().muted_foreground));
-    items.into_iter().fold(submenu().offset(px(4.0)).trigger(row), |menu, item| menu.child(item))
-}
-
-fn tinted(name: &'static str, color: &'static str, press: impl Fn() + 'static) -> AnyElement {
-    let dot = move || if color.is_empty() { theme().muted } else { AdaptiveColor::from(rgb_hex(color)) };
-    menu_item()
-        .on_select(press)
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .px(px(10.0))
-        .py(px(6.0))
-        .rounded(px(6.0))
-        .hover(|s| s.bg(|| theme().accent))
-        .child(view().size(px(12.0)).rounded(px(6.0)).bg(dot))
-        .child(text(name).text_size(px(13.0)).text_color(|| theme().popover_foreground))
-        .into_element()
-}
-
-fn rgb_hex(color: &str) -> Hsla {
-    rgb(u32::from_str_radix(&color[1..], 16).expect("a color of the list")).into()
+/// The handle was pressed: with a key held it picks blocks, else its menu opens.
+fn pressed(session: &EditorSession, side: Side, at: usize, e: &ResponderEvent) {
+    let state = session.state();
+    if e.modifiers.cmd || e.modifiers.ctrl {
+        let _ = session.dispatch(picks::toggle(&state, at));
+        return session.focus();
+    }
+    if e.modifiers.shift {
+        let from = picks::picked(&state).first().copied().or_else(|| block_at(&state, state.selection().from()));
+        let blocks = picks::between(state.doc(), from.unwrap_or(at), at);
+        let _ = session.dispatch(picks::pick(&state, &blocks));
+        return session.focus();
+    }
+    let place = Bounds::new(Point::new(e.page.x, e.page.y + px(8.0)), Size::new(px(1.0), px(1.0)));
+    side.menu.set(Some(Menu { blocks: with_picked(session, at), place, pos: None }));
 }
 
 /// The bar over selected words: bold and the like, and a link.
-pub(crate) fn bar(session: EditorSession) -> impl IntoElement {
+pub(crate) fn bar(paper: Paper) -> impl IntoElement {
+    let session = paper.session.clone();
     let revision = revisions(&session, || {});
-    let linking = signal(false);
+    let mode = signal(Mode::Marks);
     let of = session.clone();
     let place = computed(move || {
         revision.get();
@@ -248,8 +344,8 @@ pub(crate) fn bar(session: EditorSession) -> impl IntoElement {
     });
     let shown = computed(move || place.with(Option::is_some));
     when(move || shown.get(), move || {
-        linking.set(false);
-        let session = session.clone();
+        mode.set(Mode::Marks);
+        let (session, paper) = (session.clone(), paper.clone());
         overlay()
             .anchor_bounds(move || place.get().unwrap_or_default())
             .placement(Placement::Top)
@@ -257,12 +353,24 @@ pub(crate) fn bar(session: EditorSession) -> impl IntoElement {
             .offset(px(6.0))
             .child(panel().child(dynamic(move || {
                 let session = session.clone();
-                Some(match linking.get() {
-                    true => link(session).into_element(),
-                    false => untracked(|| marks(session, revision, linking)).into_element(),
+                Some(match mode.get() {
+                    Mode::Link => link(session).into_element(),
+                    Mode::Object => {
+                        let paper = paper.clone();
+                        untracked(|| view().w(px(250.0)).child(into::types(move |kind| into::words(&paper, kind)))).into_element()
+                    }
+                    Mode::Marks => untracked(|| marks(session, revision, mode)).into_element(),
                 })
             })))
     })
+}
+
+/// What the bar over selected words shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Marks,
+    Link,
+    Object,
 }
 
 const MARKS: [(&str, &str, &str); 5] = [
@@ -273,7 +381,7 @@ const MARKS: [(&str, &str, &str); 5] = [
     ("</>", "inline_code", "Code"),
 ];
 
-fn marks(session: EditorSession, revision: Signal<u32>, linking: Signal<bool>) -> impl IntoElement {
+fn marks(session: EditorSession, revision: Signal<u32>, mode: Signal<Mode>) -> impl IntoElement {
     let sign = |label: &'static str, name: &'static str| {
         button()
             .h(px(28.0))
@@ -300,7 +408,8 @@ fn marks(session: EditorSession, revision: Signal<u32>, linking: Signal<bool>) -
                 }),
         )
     });
-    row.child(sign("🔗", "Link").on_press(move || linking.set(true)))
+    row.child(sign("🔗", "Link").on_press(move || mode.set(Mode::Link)))
+        .child(sign("↗ Object", "Turn into object").on_press(move || mode.set(Mode::Object)))
 }
 
 fn link(session: EditorSession) -> impl IntoElement {
@@ -319,7 +428,7 @@ fn link(session: EditorSession) -> impl IntoElement {
                 let url = if url.contains(':') { url.to_owned() } else { format!("https://{url}") };
                 change(&session, |tr| {
                     let end = tr.selection().to();
-                    let done = insert::paste_link(tr, &url);
+                    let done = insert::paste_link(tr, &url) != Paste::No;
                     // The bar goes with the selection.
                     let caret = TextSelection::create(tr.doc(), end, None);
                     tr.set_selection(caret);

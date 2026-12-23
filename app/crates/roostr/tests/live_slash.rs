@@ -74,7 +74,7 @@ fn run(store: &Store, id: &str) {
     until(&mut app, store, id, "a table", |b| {
         b.iter().filter(|b| b["content"].get("tableRow").is_some()).count() == 3
     });
-    app.type_text("label:Cell >> nth=0", "Eggs").unwrap();
+    app.type_text(PAGE, "Eggs").unwrap();
     until(&mut app, store, id, "a cell", |b| styled(b, "Eggs", 0));
 
     app.type_text(PAGE, "").unwrap();

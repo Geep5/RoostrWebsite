@@ -1,6 +1,7 @@
 //! Files going with a message and files a message shows.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use anyhow::anyhow;
 use base64::prelude::*;
@@ -40,7 +41,7 @@ struct Loaded {
 struct Known(HashMap<String, Signal<Option<Loaded>>>);
 
 /// A picture's bytes as the image element takes them.
-fn data_url(mime: &str, bytes: &[u8]) -> SharedString {
+pub(crate) fn data_url(mime: &str, bytes: &[u8]) -> SharedString {
     format!("data:{mime};base64,{}", BASE64_STANDARD.encode(bytes)).into()
 }
 
@@ -107,6 +108,35 @@ pub(crate) async fn upload(name: String, mime: String, bytes: Vec<u8>, space: St
         Ok(id) if !id.is_empty() => Ok(id),
         failed => Err(add_failure_text(&failed.err().unwrap_or_else(|| anyhow!("no File was made")), &name)),
     }
+}
+
+/// Says in `trouble` why `done` failed, whether or not the view that asked is still there.
+fn tell(done: impl Future<Output = anyhow::Result<()>> + 'static, trouble: Signal<String>) {
+    trouble.set(String::new());
+    Owner::detached().run(|| {
+        spawn(async move {
+            if let Err(why) = done.await {
+                trouble.try_set(why.to_string());
+            }
+        })
+    });
+}
+
+/// Saves a file where the person says.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn save(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    let asked = pick_save_path(nsh_core::file_dialog::SaveDialog::new().file_name(name));
+    let save = async move {
+        let Some(path) = asked.await.map_err(anyhow::Error::msg)? else { return Ok(()) };
+        peek(|s| s.rt.background(async move { roostr_files::write_file(&path, &bytes) })).await
+    };
+    tell(save, trouble);
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn save(bytes: Arc<Vec<u8>>, name: String, trouble: Signal<String>) {
+    let saved = roostr_core::web::download(&bytes, &name, &roostr_files::download_mime(&name));
+    tell(async move { saved }, trouble);
 }
 
 /// The files going with the next message.

@@ -1,6 +1,7 @@
 //! Roostr on NSH. `roostr-core`'s state is the app's; [`live`] runs it on NSH's engine thread
 //! and tells the views when it changed.
 
+mod blockmenu;
 mod blocks;
 pub mod boot;
 mod cards;
@@ -8,15 +9,22 @@ mod chat;
 mod composer;
 mod controls;
 mod cover;
+mod editor;
 mod files;
 mod gate;
 mod graph;
+mod grid;
 mod handle;
+mod into;
+mod lines;
+mod links;
 pub mod live;
 mod more;
+mod notes;
 mod page;
 mod palette;
 mod phone;
+mod pictures;
 mod props;
 mod repeat;
 mod rows;
@@ -28,6 +36,7 @@ mod space;
 mod status;
 mod table;
 mod tabs;
+mod uploads;
 
 use nsh_core::{element::desktop::window as app_window, prelude::*};
 

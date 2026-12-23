@@ -1,31 +1,41 @@
-//! How a page's blocks look: the mark before a list item, and the blocks the text editor holds
-//! sealed (a table, a bookmark, a file).
+//! How a page's blocks look: the mark before a list item, code, and the blocks the text editor
+//! holds sealed (a bookmark, a file, a link to an object).
 
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use nsh_base::rich_editor::model::Node;
 use nsh_base::rich_editor::state::{
     Decoration, DecorationSet, EditorState, Plugin, PluginSpec,
 };
 use nsh_base::rich_editor::view::{EditorSession, NodeView, NodeViewCx, NodeViews};
-use nsh_base::{button, checkbox, context_menu, input, menu_item, theme};
+use nsh_base::{button, checkbox, theme};
 use nsh_core::prelude::*;
-use roostr_core::nav::{Route, navigate};
+use roostr_core::nav::{Route, navigate, open_tab};
 use roostr_core::objects::object_icon;
 use roostr_core::relations::{object_space_id, space_relations};
 use roostr_core::types::{Block, style};
-use roostr_doc::embed;
+use roostr_doc::embed::Processor;
 use roostr_page::insert;
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::editor::change;
 use crate::live::{act, peek, read};
+use crate::notes::problems;
+use crate::pictures::{picture, player};
 use crate::shell::icon;
+use crate::uploads;
+
+/// What a sealed block says of itself.
+pub(crate) type Meta = BTreeMap<String, String>;
 
 pub(crate) fn views(page: &str, toggles: Toggles) -> NodeViews {
     NodeViews::new()
         .with("line", Arc::new(Line { toggles }))
+        .with("code", Arc::new(Code))
         .with("sealed", Arc::new(Sealed { page: page.into() }))
 }
 
@@ -34,13 +44,27 @@ pub(crate) fn views(page: &str, toggles: Toggles) -> NodeViews {
 pub(crate) struct Toggles {
     key: Arc<str>,
     open: Arc<Mutex<HashSet<String>>>,
+    /// The page is being written in: the caret's line may show a hint.
+    focused: Arc<AtomicBool>,
 }
 
 impl Toggles {
     pub(crate) fn of(object: &str) -> Toggles {
         let key = format!("toggles-{object}");
         let kept: BTreeMap<String, bool> = peek(|s| s.ui.get(&key)).unwrap_or_default();
-        Toggles { key: key.into(), open: Arc::new(Mutex::new(kept.into_keys().collect())) }
+        Toggles { key: key.into(), open: Arc::new(Mutex::new(kept.into_keys().collect())), focused: Arc::default() }
+    }
+
+    pub(crate) fn focus(&self, on: bool, session: &EditorSession) {
+        self.focused.store(on, Ordering::Relaxed);
+        redraw(session);
+    }
+
+    /// Opens the toggle, if it is shut.
+    pub(crate) fn show(&self, block: &str) {
+        if !self.is_open(block) {
+            self.flip(block);
+        }
     }
 
     pub(crate) fn is_open(&self, block: &str) -> bool {
@@ -64,48 +88,99 @@ impl Toggles {
     }
 }
 
+/// Draws a page again without changing it.
+fn redraw(session: &EditorSession) {
+    let _ = session.dispatch(session.state().tr());
+}
+
 struct Nested(Toggles);
 
 impl PluginSpec for Nested {
     fn decorations(&self, state: &EditorState) -> Option<DecorationSet> {
         let mut nested = Vec::new();
+        let class = |class: String| BTreeMap::from([("class".to_owned(), json!(class))]);
+        let caret = state.selection().cursor().filter(|_| self.0.focused.load(Ordering::Relaxed));
+        let written = || state.doc().child_count() > 1 || !state.doc().text_content().is_empty();
         state.doc().descendants(&mut |node, pos, _, _| {
-            if node.ty().name() != "block" {
-                return false;
+            if node.ty().name() == "row" {
+                let mut at = pos + 1;
+                for column in node.content().iter() {
+                    if let Some(share) = share_of(column) {
+                        let wide = class(format!("flex-[{}]", share * node.child_count() as f64));
+                        nested.push(Decoration::node(at, at + column.node_size(), wide));
+                    }
+                    at += column.node_size();
+                }
+                return true;
+            }
+            if !matches!(node.ty().name(), "block" | "cell" | "head") {
+                return matches!(node.ty().name(), "column" | "table" | "tr");
             }
             let body = node.child(0);
+            let end = pos + 1 + body.node_size();
             let look = look_of(node, body);
             if !look.is_empty() {
-                let look = BTreeMap::from([("class".to_owned(), json!(look))]);
-                nested.push(Decoration::node(pos + 1, pos + 1 + body.node_size(), look));
+                nested.push(Decoration::node(pos + 1, end, class(look)));
+            }
+            if number(body, "style") == style::CHECKBOX && truth(body, "checked") {
+                nested.push(Decoration::inline(pos + 2, end - 1, class("line-through opacity-60".into())));
             }
             body.descendants(&mut |run, at, _, _| {
                 let inks = ["color", "background"].map(|name| run.marks().iter().find(|m| m.ty().name() == name));
-                let class: Vec<String> = ["text", "bg"]
+                let inks: Vec<String> = ["text", "bg"]
                     .iter()
                     .zip(inks)
                     .filter_map(|(what, mark)| color_class(what, mark?.attrs().get("param")?.as_str()?))
                     .collect();
-                if !class.is_empty() {
+                if !inks.is_empty() {
                     let from = pos + 2 + at;
-                    let class = BTreeMap::from([("class".to_owned(), json!(class.join(" ")))]);
-                    nested.push(Decoration::inline(from, from + run.node_size(), class));
+                    nested.push(Decoration::inline(from, from + run.node_size(), class(inks.join(" "))));
                 }
                 true
             });
-            let shut = number(body, "style") == style::TOGGLE && !self.0.is_open(id_of(node));
-            let class = if shut { "hidden" } else { "pl-6" };
-            let mut at = pos + 1 + body.node_size();
+            if node.ty().name() != "block" {
+                return false;
+            }
+            if body.ty().name() == "table" {
+                return true;
+            }
+            let toggle = number(body, "style") == style::TOGGLE;
+            let shut = toggle && !self.0.is_open(id_of(node));
+            // What the line says when there is nothing to see.
+            let here = caret.is_some_and(|c| c.pos == pos + 2) && body.content().size() == 0;
+            let hint = if toggle && !shut && node.child_count() == 1 {
+                Some("empty")
+            } else if here && body.ty().name() == "line" && written() {
+                Some("write")
+            } else {
+                None
+            };
+            if let Some(hint) = hint {
+                let spec = BTreeMap::from([("hint".to_owned(), json!(hint))]);
+                nested.push(Decoration::node(pos + 1, end, BTreeMap::new()).with_spec(spec));
+            }
+            let under = if shut { "hidden" } else { "pl-6" };
+            let mut at = end;
             for i in 1..node.child_count() {
                 let end = at + node.child(i).node_size();
-                let class = BTreeMap::from([("class".to_owned(), json!(class))]);
-                nested.push(Decoration::node(at, end, class));
+                nested.push(Decoration::node(at, end, class(under.into())));
                 at = end;
             }
             !shut
         });
         (!nested.is_empty()).then(|| DecorationSet::create(state.doc(), nested))
     }
+}
+
+/// How much of its row a column was given, when it was.
+fn share_of(column: &Node) -> Option<f64> {
+    let width = column.attrs().get("fields")?.pointer("/entries/width")?;
+    let width = ["numberValue", "floatValue", "intValue"].iter().find_map(|k| width.get(*k)?.as_f64())?;
+    (width > 0.0).then_some(width)
+}
+
+fn truth(node: &Node, name: &str) -> bool {
+    node.attrs().get(name).and_then(Value::as_bool) == Some(true)
 }
 
 /// The classes of a block's own look: its side, its color, its background.
@@ -156,14 +231,20 @@ struct Line {
     toggles: Toggles,
 }
 
+/// The hint among a line's decorations.
+fn hint_of(marks: &[Decoration]) -> Option<&str> {
+    marks.iter().find_map(|d| d.spec.get("hint")?.as_str())
+}
+
 impl NodeView for Line {
     fn create(&self, cx: &NodeViewCx, _node: &Node) -> AnyElement {
         let node = cx.node();
+        let marks = cx.decorations();
         let kind = computed(move || node.with(|n| number(n, "style")));
-        let ticked = computed(move || {
-            node.with(|n| n.attrs().get("checked").and_then(|v| v.as_bool()).unwrap_or(false))
-        });
+        let ticked = computed(move || node.with(|n| truth(n, "checked")));
+        let hint = computed(move || marks.with(|m| hint_of(m).map(str::to_owned)));
         let (session, pos, toggles) = (cx.session.clone(), cx.get_pos(), self.toggles.clone());
+        let (inside, at) = (cx.session.clone(), cx.get_pos());
         let mark = dynamic(move || {
             let (session, pos, toggles) = (session.clone(), pos.clone(), toggles.clone());
             let sign = |label: String| {
@@ -217,8 +298,7 @@ impl NodeView for Line {
                             .on_press(move || {
                                 toggles.flip(&id);
                                 open.set(toggles.is_open(&id));
-                                // The page is drawn again with the change.
-                                let _ = session.dispatch(session.state().tr());
+                                redraw(&session);
                             })
                             .child(text(move || if open.get() { "▾" } else { "▸" }))
                             .into_element(),
@@ -231,7 +311,98 @@ impl NodeView for Line {
             .flex_row()
             .items_start()
             .child(mark)
-            .child(view().flex_1().min_w(px(0.0)).child(cx.take_content()))
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(when(move || hint.with(|h| h.as_deref() == Some("write")), || {
+                        view()
+                            .absolute()
+                            .left(px(0.0))
+                            .top(px(0.0))
+                            .pointer_events(PointerEvents::None)
+                            .child(text("Type / for commands").text_color(|| theme().muted_foreground).opacity(0.6_f32))
+                    }))
+                    .child(cx.take_content())
+                    .child(when(move || hint.with(|h| h.as_deref() == Some("empty")), move || {
+                        let (inside, at) = (inside.clone(), at.clone());
+                        button()
+                            .self_start()
+                            .py(px(2.0))
+                            .on_press(move || {
+                                if let Some(at) = at() {
+                                    change(&inside, |tr| insert::first_under(tr, at));
+                                    inside.focus();
+                                }
+                            })
+                            .child(
+                                text("Empty toggle. Click or drop a block inside.")
+                                    .text_size(px(14.0))
+                                    .text_color(|| theme().muted_foreground),
+                            )
+                    })),
+            )
+            .into_element()
+    }
+
+    fn update(&self, _: &Node, _: &[Decoration]) -> bool {
+        true
+    }
+
+    fn editable_content_slot(&self) -> bool {
+        true
+    }
+}
+
+/// A block of code: a button that copies it, and what is wrong with it when it is a Tool's.
+struct Code;
+
+impl NodeView for Code {
+    fn create(&self, cx: &NodeViewCx, _node: &Node) -> AnyElement {
+        let (node, marks) = (cx.node(), cx.decorations());
+        let (over, copied) = (signal(false), signal(false));
+        let found = computed(move || marks.with(|m| problems(m)));
+        let copy = button()
+            .absolute()
+            .right(px(0.0))
+            .top(px(0.0))
+            .px(px(8.0))
+            .py(px(3.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(|| theme().border)
+            .bg(|| theme().background)
+            .opacity(move || if over.get() || copied.get() || crate::shell::is_phone() { 1.0_f32 } else { 0.0 })
+            .accessibility_label("Copy code")
+            .on_press(move || {
+                let _ = set_clipboard_text(node.with_untracked(Node::text_content));
+                copied.set(true);
+                spawn(async move {
+                    timer(Duration::from_millis(1200)).await;
+                    copied.set(false);
+                });
+            })
+            .child(text(move || if copied.get() { "Copied" } else { "Copy" }).text_size(px(11.0)));
+        view()
+            .on_mouse_enter(move |_: &MouseEvent| over.set(true))
+            .on_mouse_leave(move |_: &MouseEvent| over.set(false))
+            .child(view().min_w(px(0.0)).child(cx.take_content()))
+            .child(copy)
+            .child(when(move || found.with(|f| !f.is_empty()), move || {
+                view().mt(px(8.0)).pt(px(6.0)).gap(px(3.0)).border_t_1().border_color(|| theme().border).child(each(
+                    move || found.get(),
+                    |p| (p.place.clone(), p.says.clone()),
+                    |problem, _| {
+                        let p = problem.get_untracked();
+                        let ink = move || if p.error { theme().destructive } else { AdaptiveColor::from(rgb(0xd97706)) };
+                        view()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(text(p.place).text_size(px(12.0)).text_color(ink))
+                            .child(text(p.says).flex_1().text_size(px(12.0)).text_color(|| theme().muted_foreground))
+                    },
+                ))
+            }))
             .into_element()
     }
 
@@ -249,17 +420,82 @@ struct Sealed {
     page: Arc<str>,
 }
 
+/// What a sealed block is drawn as.
+#[derive(Clone, Debug, PartialEq)]
+enum Drawn {
+    Line,
+    Dots,
+    Arriving(String),
+    Picture,
+    Object(String),
+    Player(Processor),
+    Web,
+    Property(String),
+    /// A block this version doesn't know: its kind, and the text in it.
+    Other(String, Vec<String>),
+}
+
+fn drawn(held: &[Block]) -> Drawn {
+    let texts = || held.iter().filter_map(|b| b.content.text.as_ref()).map(|t| t.text.clone()).filter(|t| !t.is_empty());
+    let Some(custom) = held.first().and_then(|b| b.content.custom.as_ref()) else {
+        return Drawn::Other("A block this version can't edit".to_owned(), texts().collect());
+    };
+    let get = |key: &str| custom.meta.as_ref().and_then(|m| m.get(key)).cloned().unwrap_or_default();
+    match custom.content_type.as_str() {
+        "divider" if get("style") == "dots" => Drawn::Dots,
+        "divider" => Drawn::Line,
+        "bookmark" | "embed" => match Processor::from_key(&get("processor")).filter(|_| custom.content_type == "embed") {
+            Some(processor) => Drawn::Player(processor),
+            None => Drawn::Web,
+        },
+        "link" => Drawn::Object(get("target")),
+        "file" if !get("uploading").is_empty() => Drawn::Arriving(get("upload")),
+        "file" if get("mime").starts_with("image/") => Drawn::Picture,
+        "file" => Drawn::Object(get("fileId")),
+        "relation" => Drawn::Property(get("key")),
+        other => Drawn::Other(other.to_owned(), texts().collect()),
+    }
+}
+
+/// What the sealed `node` holds says of itself.
+pub(crate) fn meta_of(node: &Node) -> Meta {
+    let meta = node.attrs().get("blocks").and_then(|b| b.pointer("/0/content/custom/meta"));
+    meta.and_then(|m| serde_json::from_value(m.clone()).ok()).unwrap_or_default()
+}
+
 impl NodeView for Sealed {
     fn create(&self, cx: &NodeViewCx, _node: &Node) -> AnyElement {
         let node = cx.node();
-        let is_table = computed(move || node.with(insert::is_table));
+        let drawn = computed(move || node.with(|n| drawn(&held(n))));
+        let meta = computed(move || node.with(meta_of));
         let (session, pos, page) = (cx.session.clone(), cx.get_pos(), self.page.clone());
+        // Its block starts right before it.
+        let pos: Rc<dyn Fn() -> Option<usize>> = Rc::new(move || pos()?.checked_sub(1));
         dynamic(move || {
-            if is_table.get() {
-                let (session, pos) = (session.clone(), pos.clone());
-                return untracked(|| table(session, pos, node)).into_element();
+            let session = session.clone();
+            let get = |key: &str| untracked(|| meta.with(|m| m.get(key).cloned().unwrap_or_default()));
+            match drawn.get() {
+                Drawn::Dots => text("· · ·").self_center().text_color(|| theme().primary).into_element(),
+                Drawn::Line => view().h(px(1.0)).my(px(8.0)).bg(|| theme().border).into_element(),
+                Drawn::Player(processor) => untracked(|| player(processor, get("url"))).into_element(),
+                Drawn::Web => web_card(get("url"), get("title")).into_element(),
+                Drawn::Object(id) if id.is_empty() => label(format!("📎 {}", get("name"))),
+                Drawn::Object(id) => untracked(|| object_link(id, meta)).into_element(),
+                Drawn::Picture => untracked(|| picture(session, pos.clone(), meta)).into_element(),
+                Drawn::Arriving(key) => {
+                    let (of, pos) = (key.clone(), pos.clone());
+                    let remove = move || match of.is_empty() {
+                        true => drop(change(&session, |tr| pos().is_some_and(|at| insert::remove(tr, &[at])))),
+                        false => uploads::forget(&session, &of),
+                    };
+                    untracked(|| uploads::arriving(key, get("name"), remove)).into_element()
+                }
+                Drawn::Property(key) => property(&page, key).into_element(),
+                Drawn::Other(kind, texts) => view()
+                    .child(label(kind))
+                    .children(texts.into_iter().map(|t| text(t).pl(px(24.0))))
+                    .into_element(),
             }
-            sealed(&held(&node.get()), &page)
         })
         .into_element()
     }
@@ -271,64 +507,6 @@ impl NodeView for Sealed {
 
 fn held(node: &Node) -> Vec<Block> {
     node.attrs().get("blocks").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
-}
-
-fn sealed(held: &[Block], page: &str) -> AnyElement {
-    let Some(first) = held.first() else {
-        return view().into_element();
-    };
-    let Some(custom) = &first.content.custom else {
-        return label("A block this version can't show".to_owned());
-    };
-    let meta = custom.meta.clone().unwrap_or_default();
-    let get = |key: &str| meta.get(key).cloned().unwrap_or_default();
-    match custom.content_type.as_str() {
-        "divider" if get("style") == "dots" => {
-            text("· · ·").self_center().text_color(|| theme().primary).into_element()
-        }
-        "divider" => view().h(px(1.0)).my(px(8.0)).bg(|| theme().border).into_element(),
-        "embed" if get("processor") == "youtube" => player(get("url")).into_element(),
-        "bookmark" | "embed" => web_card(get("url"), get("title")).into_element(),
-        "link" => object_link(get("target")).into_element(),
-        "file" => {
-            let id = get("fileId");
-            match id.is_empty() {
-                true => label(format!("📎 {}", get("name"))),
-                false if get("mime").starts_with("image/") => {
-                    view().flex_row().my(px(4.0)).child(crate::files::shown(&id)).into_element()
-                }
-                false => object_link(id).into_element(),
-            }
-        }
-        "relation" => property(page, get("key")).into_element(),
-        other => label(other.to_owned()),
-    }
-}
-
-/// A video's still; a press plays it where it lives.
-fn player(url: String) -> impl IntoElement {
-    let id = embed::youtube_path(&url);
-    let id = id.split('?').next().unwrap_or_default();
-    let still = format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg");
-    button()
-        .self_start()
-        .my(px(4.0))
-        .accessibility_label("Play")
-        .on_press(move || {
-            let _ = open_url(url.clone());
-        })
-        .child(image(still).object_fit(ResizeMode::Cover).w(px(400.0)).h(px(225.0)).rounded(px(10.0)))
-        .child(
-            view().absolute().inset(px(0.0)).items_center().justify_center().child(
-                view()
-                    .size(px(54.0))
-                    .rounded(px(27.0))
-                    .items_center()
-                    .justify_center()
-                    .bg(|| AdaptiveColor::from(black().opacity(0.6)))
-                    .child(text("▶").text_size(px(22.0)).text_color(|| AdaptiveColor::from(white()))),
-            ),
-        )
 }
 
 /// One of the object's own properties, changed right in the page.
@@ -386,127 +564,62 @@ fn web_card(url: String, title: String) -> impl IntoElement {
         .child(text(host).text_size(px(12.0)).text_color(|| theme().muted_foreground))
 }
 
-fn object_link(id: String) -> impl IntoElement {
+/// A link to an object: its name in the text, or a card that also says what it is.
+fn object_link(id: String, meta: Memo<Meta>) -> impl IntoElement {
+    let card = computed(move || meta.with(|m| m.get("style").is_some_and(|s| s == "card")));
     let of = id.clone();
     let shown = computed(move || {
         read(|s| {
             s.store.summary(&of).map(|o| {
                 let name = if o.name.is_empty() { "Untitled" } else { &o.name };
-                (object_icon(&s.store, &o.icon, &o.type_key, &o.channel_id), name.to_owned())
+                let kind = s.store.types.iter().find(|t| t.key == o.type_key).map_or(&o.type_key, |t| &t.name);
+                (object_icon(&s.store, &o.icon, &o.type_key, &o.channel_id), name.to_owned(), kind.clone())
             })
         })
-        .unwrap_or_else(|| ("⌀".to_owned(), "Deleted object".to_owned()))
     });
-    framed()
-        .on_press(move || {
-            let id = id.clone();
-            act(|s| navigate(Route::Object(id), s));
-        })
-        .child(icon(move || shown.get(), 18.0))
-        .child(text(move || shown.get().1).number_of_lines(1).flex_1())
-}
-
-/// A table: its cells typed in, its rows and columns added at its edges and taken by their menus.
-fn table(session: EditorSession, pos: Rc<dyn Fn() -> Option<usize>>, node: ReadSignal<Node>) -> impl IntoElement {
-    let held = computed(move || held(&node.get()));
-    let columns = computed(move || held.with(|h| insert::columns(h)));
-    let rows = computed(move || held.with(|h| insert::rows(h)));
-    let change: Rc<dyn Fn(&dyn Fn(&mut Vec<Block>))> = Rc::new(move |f| {
-        let Some(at) = pos() else { return };
-        let mut next = held.get_untracked();
-        f(&mut next);
-        let mut tr = session.state().tr();
-        if tr.set_node_attribute(at, "blocks", json!(next)).is_ok() {
-            let _ = session.dispatch(tr);
+    let here = move || shown.get().map_or_else(|| ("⌀".to_owned(), "Deleted object".to_owned()), |s| (s.0, s.1));
+    let open = move |aside: bool| {
+        if untracked(|| shown.with(Option::is_none)) {
+            return;
         }
-    });
-    let over = signal(false);
-    let edge = move |name: &'static str, press: Rc<dyn Fn()>| {
-        button()
-            .items_center()
-            .justify_center()
-            .rounded(px(5.0))
-            .opacity(move || if over.get() { 1.0_f32 } else { 0.0 })
-            .hover(|s| s.bg(|| theme().accent))
-            .accessibility_label(name)
-            .on_press(move || press())
-            .child(text("+").text_size(px(13.0)).text_color(|| theme().muted_foreground))
+        let route = Route::Object(id.clone());
+        act(|s| if aside { open_tab(route, true, s) } else { navigate(route, s) });
     };
-    let add = |f: fn(&mut Vec<Block>, String)| {
-        let change = change.clone();
-        Rc::new(move || change(&|held| f(held, uuid::Uuid::new_v4().to_string()))) as Rc<dyn Fn()>
-    };
-    let (more_rows, more_columns) = (add(insert::add_row), add(insert::add_column));
-    let cells = change.clone();
-    view()
-        .my(px(6.0))
-        .on_mouse_enter(move |_: &MouseEvent| over.set(true))
-        .on_mouse_leave(move |_: &MouseEvent| over.set(false))
-        .child(
-            view()
-                .flex_row()
-                .child(view().flex_1().min_w(px(0.0)).border_l_1().border_t_1().border_color(|| theme().border).child(each(
-                    rows,
-                    Clone::clone,
-                    move |row, _| table_row(row.get_untracked(), columns, held, cells.clone()),
-                )))
-                .child(edge("Add column", more_columns).w(px(18.0)).ml(px(2.0))),
-        )
-        .child(edge("Add row", more_rows).h(px(18.0)).mt(px(2.0)).mr(px(20.0)))
-}
-
-type Change = Rc<dyn Fn(&dyn Fn(&mut Vec<Block>))>;
-
-fn table_row(row: String, columns: Memo<Vec<String>>, held: Memo<Vec<Block>>, change: Change) -> impl IntoElement {
-    let of = row.clone();
-    let head = computed(move || {
-        let is = |b: &Block| b.id == of && b.content.table_row.as_ref().is_some_and(|r| r.is_header == Some(true));
-        held.with(|h| h.iter().any(is))
-    });
-    view()
-        .flex_row()
-        .bg(move || if head.get() { theme().muted } else { theme().background })
-        .child(each(columns, Clone::clone, move |column, _| {
-            table_cell(row.clone(), column.get_untracked(), held, change.clone())
-        }))
-}
-
-fn table_cell(row: String, column: String, held: Memo<Vec<Block>>, change: Change) -> impl IntoElement {
-    let (r, c) = (row.clone(), column.clone());
-    let stored = computed(move || held.with(|h| insert::cell_text(h, &r, &c).to_owned()));
-    let height = signal(px(20.0));
-    let (write, r, c) = (change.clone(), row.clone(), column.clone());
-    let item = |name: &'static str, f: Rc<dyn Fn(&mut Vec<Block>)>| {
-        let change = change.clone();
-        menu_item()
-            .on_select(move || change(&|held| f(held)))
-            .px(px(10.0))
-            .py(px(6.0))
-            .rounded(px(6.0))
-            .hover(|s| s.bg(|| theme().accent))
-            .child(text(name).text_size(px(13.0)))
-    };
-    let (by_row, by_row2, by_column) = (row.clone(), row, column);
-    context_menu()
-        .popup_class("min-w-40 rounded-lg border border-border bg-popover p-1 shadow-lg")
-        .flex_1()
-        .min_w(px(60.0))
-        .trigger(
-            view().px(px(9.0)).py(px(6.0)).border_r_1().border_b_1().border_color(|| theme().border).child(
-                input()
-                    .multiline(true)
-                    .submit_behavior(SubmitBehavior::BlurAndSubmit)
-                    .value(move || stored.get())
-                    .on_change(move |t: &str| write(&|held| insert::set_cell(held, &r, &c, t)))
-                    .on_content_size_change(move |size: &Size<Points>| height.set(px(size.height.0.max(20.0))))
-                    .label("Cell")
-                    .text_size(px(14.0))
-                    .line_height(px(20.0))
-                    .h(move || height.get())
-                    .text_color(|| theme().foreground),
+    let middle = open.clone();
+    dynamic(move || {
+        let (open, middle) = (open.clone(), middle.clone());
+        let name = text(move || SharedString::from(here().1)).number_of_lines(1).font_weight(FontWeight::MEDIUM);
+        let link = view()
+            .on_press(move |e: &PressEvent| open(e.modifiers.cmd || e.modifiers.ctrl))
+            .on_aux_click(move |e: &AuxClickEvent| {
+                if e.button == AuxClickButton::Middle {
+                    middle(true);
+                }
+            })
+            .role(AccessibilityRole::Link)
+            .cursor(Cursor::Pointer)
+            .max_w(relative(1.0));
+        let row = view().flex_row().items_center().gap(px(8.0)).child(icon(here, 18.0));
+        Some(match card.get() {
+            false => link.self_start().my(px(2.0)).child(
+                row.child(view().flex_shrink(1.0).border_b_1().border_color(|| theme().border).child(name)),
             ),
-        )
-        .child(item("Header row", Rc::new(move |h| insert::flip_header(h, &by_row))))
-        .child(item("Delete row", Rc::new(move |h| insert::remove_row(h, &by_row2))))
-        .child(item("Delete column", Rc::new(move |h| insert::remove_column(h, &by_column))))
+            true => link
+                .self_start()
+                .min_w(px(240.0))
+                .my(px(3.0))
+                .p(px(14.0))
+                .gap(px(3.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(|| theme().border)
+                .hover(|s| s.bg(|| theme().accent))
+                .child(row.child(name.flex_shrink(1.0)))
+                .child(
+                    text(move || SharedString::from(shown.get().map(|s| s.2).unwrap_or_default()))
+                        .text_size(px(12.0))
+                        .text_color(|| theme().muted_foreground),
+                ),
+        })
+    })
 }
