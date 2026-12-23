@@ -25,7 +25,7 @@ mod write;
 
 pub use columns::{adopted, give_ids, renamed};
 pub use diff::diff;
-pub use read::{Fresh, Page, read};
+pub use read::{Fresh, Page, moved, read};
 pub use schema::schema;
 pub use write::to_doc;
 

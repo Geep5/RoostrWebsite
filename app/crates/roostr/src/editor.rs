@@ -25,7 +25,7 @@ use roostr_core::relations::object_space_id;
 use roostr_core::types::{Block, Object, pos};
 use roostr_core::{JsonMap, State, api};
 use roostr_doc::Op;
-use roostr_page::{Page, adopted, baseline, diff, give_ids, read as read_doc, renamed, schema, to_doc};
+use roostr_page::{Page, adopted, baseline, diff, give_ids, moved, read as read_doc, renamed, schema, to_doc};
 use roostr_rt::Task;
 
 use crate::blocks::{Toggles, views};
@@ -414,11 +414,21 @@ impl Body {
         let size = |nodes: &[nsh_base::rich_editor::model::Node]| nodes.iter().map(|n| n.node_size()).sum::<usize>();
         let from = size(&old[..head]);
         let to = now.size() - size(&old[old.len() - tail..]);
-        let middle = Fragment::from(new[head..new.len() - tail].to_vec());
+        let (was, middle) = (Fragment::from(old[head..old.len() - tail].to_vec()), Fragment::from(new[head..new.len() - tail].to_vec()));
+        // The caret stays with the letters it is at.
+        let caret = state.selection().cursor().map(|c| c.pos).filter(|pos| (from..to).contains(pos));
+        let caret = caret.map(|pos| from + moved(&was, &middle, pos - from));
         let mut tr = state.tr();
         if let Err(error) = tr.replace(from, to, Slice::new(middle, 0, 0)) {
             log::error!("the stored page could not be shown: {error}");
             return;
+        }
+        if let Some(caret) = caret {
+            let at = tr.doc().resolve(caret);
+            if at.is_ok_and(|at| at.parent().is_textblock()) {
+                let caret = TextSelection::create(tr.doc(), caret, None);
+                tr.set_selection(caret);
+            }
         }
         tr.set_add_to_history(false);
         *self.saved.borrow_mut() = (baseline(blocks), blocks.iter().map(|b| b.id.clone()).collect());

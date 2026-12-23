@@ -12,7 +12,7 @@ use nsh_base::rich_editor::transform::Transform;
 use roostr_core::types::Block;
 use roostr_doc::{Op, apply_all};
 use roostr_page::columns::{Side, carry, tidy};
-use roostr_page::{Page, adopted, baseline, diff, read, schema, to_doc};
+use roostr_page::{Page, adopted, baseline, diff, moved, read, schema, to_doc};
 use serde_json::{Value, json};
 
 fn blocks(value: Value) -> Vec<Block> {
@@ -155,6 +155,12 @@ fn an_unedited_page_saves_nothing_and_keeps_every_block() {
             for content in [&mut a, &mut b] {
                 if let Some(text) = &mut content.text {
                     text.marks = None;
+                    // Said or not, these are what a block has anyway.
+                    text.checked = text.checked.filter(|on| *on);
+                    text.color = text.color.take().filter(|c| !c.is_empty());
+                }
+                if let Some(row) = &mut content.table_row {
+                    row.is_header = row.is_header.filter(|on| *on);
                 }
             }
             assert_eq!(a, b, "{name} {}", block.id);
@@ -486,4 +492,28 @@ fn random_edits_save_to_what_the_document_shows() {
     }
     println!("{edits} edits over {pages} pages");
     assert!(edits > 0);
+}
+
+#[test]
+fn the_caret_stays_with_its_letters_when_another_device_writes() {
+    let page = |texts: &[&str]| {
+        // One block of a page of one, else each its own.
+        let id = |t: &str| if texts.len() == 1 { "b".to_owned() } else { t.to_owned() };
+        let text = |t: &&str| json!({ "id": id(t), "content": { "text": { "text": t, "style": 0 } } });
+        to_doc(&blocks(json!(texts.iter().map(text).collect::<Vec<_>>())))
+    };
+    let at = |a: &[&str], b: &[&str], pos: usize| moved(page(a).content(), page(b).content(), pos);
+    // In "one two" the caret is before "two" (2 opens, 4 letters).
+    assert_eq!(at(&["one two"], &["one two three"], 6), 6);
+    assert_eq!(at(&["one two"], &["zero one two"], 6), 11);
+    // The same letter typed again beside it, and a line put before it.
+    assert_eq!(at(&["aa"], &["aaa"], 4), 4);
+    assert_eq!(at(&["one", "two"], &["one", "new", "two"], 10), 17);
+    // What the store fills in is no change at all.
+    let filled = |more: Value| {
+        let mut text = json!({ "text": "x", "style": 0 });
+        text.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        to_doc(&blocks(json!([{ "id": "b", "content": { "text": text } }])))
+    };
+    assert!(filled(json!({})) == filled(json!({ "checked": false, "color": "", "marks": [] })));
 }

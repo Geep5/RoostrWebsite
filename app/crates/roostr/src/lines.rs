@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use nsh_base::rich_editor::state::TextSelection;
@@ -235,12 +236,15 @@ pub(crate) fn held(page: View, paper: Paper) -> View {
                 let block = session.pos_at_page_coords(at).and_then(|pos| block_at(&state, pos));
                 let writing = session.is_focused().then(|| block_at(&state, state.selection().from())).flatten();
                 let Some(block) = block.filter(|b| Some(*b) != writing && picks::picked(&state).is_empty()) else { return };
-                let down = down.clone();
+                let (down, paper) = (down.clone(), paper.clone());
                 owner.run(|| {
                     spawn(async move {
                         timer(HOLD).await;
                         if down.get().is_some_and(|d| d.1 == n) {
+                            let held = paper.pressed.held.clone();
+                            held.store(true, Ordering::Relaxed);
                             hold(session, block, down, n).await;
+                            held.store(false, Ordering::Relaxed);
                         }
                     })
                 });
@@ -285,6 +289,14 @@ pub(crate) fn bar(paper: Paper) -> impl IntoElement {
     let count = computed(move || {
         revision.get();
         picks::picked(&of.state()).len()
+    });
+    // The keyboard makes room for the bar.
+    let of = paper.session.clone();
+    effect(move || {
+        if is_phone() && count.get() > 0 {
+            let of = of.clone();
+            spawn(async move { of.blur() });
+        }
     });
     when(move || is_phone() && count.get() > 0, move || {
         let paper = paper.clone();

@@ -192,6 +192,9 @@ pub(crate) fn revisions(session: &EditorSession, then: impl Fn() + 'static) -> S
         while heard.next().await.is_some() {
             while heard.try_recv().is_ok() {}
             then();
+            // At once, and again when the change is laid out: places are read here.
+            revision.set(revision.get_untracked().wrapping_add(1));
+            timer(Duration::from_millis(20)).await;
             revision.set(revision.get_untracked().wrapping_add(1));
         }
     });

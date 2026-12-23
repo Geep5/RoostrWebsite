@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use nsh_base::rich_editor::model::Node;
+use nsh_base::rich_editor::model::{Fragment, Node};
 use roostr_core::types::{
     Block, BlockContent, Empty, LayoutContent, Mark, TableRowContent, TextContent, layout, style,
 };
@@ -308,4 +308,38 @@ fn text_of(body: &Node) -> TextContent {
         checked: attr(body, "checked"),
         color: attr(body, "color"),
     }
+}
+
+/// Where the place `pos` of `old` is in `new`, which has other text or blocks somewhere in it.
+pub fn moved(old: &Fragment, new: &Fragment, pos: usize) -> usize {
+    let Some(start) = old.find_diff_start(new, 0) else { return pos };
+    let end = same_end(old, new).min(old.size().min(new.size()) - start.min(old.size()).min(new.size()));
+    match pos {
+        pos if pos <= start => pos,
+        pos if pos >= old.size() - end => pos + new.size() - old.size(),
+        _ => start,
+    }
+}
+
+/// How much of the ends of `a` and `b` is the same.
+fn same_end(a: &Fragment, b: &Fragment) -> usize {
+    let mut same = 0;
+    for (a, b) in a.iter().rev().zip(b.iter().rev()) {
+        if a == b {
+            same += a.node_size();
+            continue;
+        }
+        if a.same_markup(b) {
+            same += match (a.text(), b.text()) {
+                (Some(a), Some(b)) => {
+                    let ends = a.chars().rev().zip(b.chars().rev());
+                    ends.take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf16()).sum()
+                }
+                _ if a.content().size() + b.content().size() > 0 => 1 + same_end(a.content(), b.content()),
+                _ => 0,
+            };
+        }
+        break;
+    }
+    same
 }

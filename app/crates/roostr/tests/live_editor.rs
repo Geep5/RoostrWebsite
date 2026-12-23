@@ -168,6 +168,7 @@ fn the_blocks_of_a_page_are_worked_on() {
         objects(&mut page);
         moving(&mut page);
         toggles(&mut page);
+        presses(&mut page);
     }));
 }
 
@@ -330,4 +331,21 @@ fn toggles(page: &mut Page) {
     page.app.wait_for("Type / for commands").unwrap();
     page.app.type_text(PAGE, "Inside").unwrap();
     page.saved_start("First, Delta[Inside]");
+}
+
+/// A link or a mention in the text opens; a box dragged from beside the text picks blocks.
+fn presses(page: &mut Page) {
+    let inside = Point::new(px(12.0), px(10.0));
+    page.store.mutate(json!({ "action": "block_add", "object_id": page.id, "target_id": "", "position": 0, "block": { "id": "web",
+        "content": { "text": { "text": "Website", "style": 0, "marks": [{ "from": 0, "to": 7, "type": 5, "param": "roostr.space/guide" }] } } } }));
+    page.app.wait_for_within("Website", Duration::from_secs(20)).unwrap();
+    page.app.wait(Duration::from_millis(300)).unwrap();
+    page.app.press_at("Website", inside).unwrap();
+    page.app.wait(Duration::from_millis(300)).unwrap();
+    assert_eq!(page.app.screen().opened_urls(), ["https://roostr.space/guide"]);
+
+    page.app.drag("label:Under the page", Point::new(px(0.0), px(-1200.0)), DragOptions::default()).unwrap();
+    page.app.press_keys(&["mod+c"]).unwrap();
+    let copied = page.app.screen().clipboard().unwrap().to_owned();
+    assert!(copied.starts_with("First\n") && copied.ends_with("Website"), "{copied}");
 }

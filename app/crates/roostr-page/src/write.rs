@@ -62,6 +62,8 @@ impl PageBlocks<'_> {
         let Some(text) = plain_text(&block.content) else {
             let mut held = Vec::new();
             self.subtree(block, seen, &mut held);
+            // The node around it has the id.
+            held[0].id.clear();
             let body = Attrs::from([("blocks".to_owned(), json!(held))]);
             return Some(make("block", attrs, vec![make("sealed", body, vec![])]));
         };
@@ -127,7 +129,7 @@ impl PageBlocks<'_> {
                 cells.push(make(name, looks(cell, "column", column), vec![body(text)]));
             }
             used.push(row.id.clone());
-            let attrs = Attrs::from([("id".to_owned(), json!(row.id)), ("header".to_owned(), json!(header))]);
+            let attrs = Attrs::from([("id".to_owned(), json!(row.id)), ("header".to_owned(), json!(header.filter(|on| *on)))]);
             lines.push(make("tr", attrs, cells));
         }
         let mut once = HashSet::new();
@@ -174,9 +176,10 @@ fn only_layout(content: &BlockContent) -> Option<u32> {
 
 /// The line or code block of `text`.
 fn body(text: &TextContent) -> Node {
+    // The store fills in what was not said: a block is the same node before and after.
     let mut attrs = Attrs::from([
-        ("checked".to_owned(), json!(text.checked)),
-        ("color".to_owned(), json!(text.color)),
+        ("checked".to_owned(), json!(text.checked.filter(|on| *on))),
+        ("color".to_owned(), json!(text.color.as_ref().filter(|c| !c.is_empty()))),
     ]);
     if text.style == style::CODE {
         return make("code", attrs, runs(text));

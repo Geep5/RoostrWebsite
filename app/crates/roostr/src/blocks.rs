@@ -1,6 +1,7 @@
 //! How a page's blocks look: the mark before a list item, code, and the blocks the text editor
 //! holds sealed (a bookmark, a file, a link to an object).
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -471,7 +472,9 @@ impl NodeView for Sealed {
         let (session, pos, page) = (cx.session.clone(), cx.get_pos(), self.page.clone());
         // Its block starts right before it.
         let pos: Rc<dyn Fn() -> Option<usize>> = Rc::new(move || pos()?.checked_sub(1));
-        dynamic(move || {
+        let tall = Cell::new(Size::default());
+        let of = session.clone();
+        let shown = dynamic(move || {
             let session = session.clone();
             let get = |key: &str| untracked(|| meta.with(|m| m.get(key).cloned().unwrap_or_default()));
             match drawn.get() {
@@ -496,8 +499,20 @@ impl NodeView for Sealed {
                     .children(texts.into_iter().map(|t| text(t).pl(px(24.0))))
                     .into_element(),
             }
-        })
-        .into_element()
+        });
+        view()
+            // A picture comes in later than the page: what stands beside the blocks moves then.
+            .on_layout(move |b: &Bounds<Points>| {
+                if tall.replace(b.size) != b.size {
+                    let of = of.clone();
+                    spawn(async move {
+                        timer(Duration::from_millis(16)).await;
+                        redraw(&of);
+                    });
+                }
+            })
+            .child(shown)
+            .into_element()
     }
 
     fn update(&self, _: &Node, _: &[Decoration]) -> bool {

@@ -1,5 +1,6 @@
 //! Pressing in a page's text: a link or a mention opens, and whole blocks are picked.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt as _;
@@ -81,7 +82,11 @@ fn open(goal: Goal) {
 /// The goal a mouse button went down on. It opens when the button comes up and nothing was
 /// selected in between.
 #[derive(Clone, Default)]
-pub(crate) struct Pressed(Arc<Mutex<Option<Goal>>>);
+pub(crate) struct Pressed {
+    goal: Arc<Mutex<Option<Goal>>>,
+    /// A held line is being picked: the finger's lift is no press.
+    pub held: Arc<AtomicBool>,
+}
 
 pub(crate) fn plugin(pressed: Pressed, asks: UnboundedSender<Ask>) -> Plugin {
     Arc::new(Press { pressed, asks })
@@ -100,8 +105,11 @@ impl PluginSpec for Press {
         event: &ClickEvent,
         dispatch: &mut dyn FnMut(Transaction),
     ) -> bool {
+        if self.pressed.held.load(Ordering::Relaxed) {
+            return true;
+        }
         let goal = goal_at(state, pos).map(|to| Goal { to, aside: event.mod_key });
-        *self.pressed.0.lock().expect("no panic holds this") = goal.clone();
+        *self.pressed.goal.lock().expect("no panic holds this") = goal.clone();
         let starts = picks::picked(state);
         let touch = untracked(is_phone);
         if let Some(goal) = goal.filter(|_| starts.is_empty() || !touch) {
@@ -119,6 +127,28 @@ impl PluginSpec for Press {
         let Some(first) = starts.first().filter(|_| event.shift) else { return false };
         dispatch(picks::pick(state, &picks::between(state.doc(), *first, at)));
         true
+    }
+
+    fn handle_double_click(
+        &self,
+        state: &EditorState,
+        pos: usize,
+        event: &ClickEvent,
+        dispatch: &mut dyn FnMut(Transaction),
+    ) -> bool {
+        // While lines are picked, quick taps are taps: they select no words.
+        let picking = untracked(is_phone) && !picks::picked(state).is_empty();
+        picking && self.handle_click(state, pos, event, dispatch)
+    }
+
+    fn handle_triple_click(
+        &self,
+        state: &EditorState,
+        pos: usize,
+        event: &ClickEvent,
+        dispatch: &mut dyn FnMut(Transaction),
+    ) -> bool {
+        self.handle_double_click(state, pos, event, dispatch)
     }
 }
 
@@ -149,7 +179,7 @@ pub(crate) fn follow(mut asked: UnboundedReceiver<Ask>, pasted: Signal<Option<Pa
 pub(crate) fn released(page: View, paper: Paper) -> View {
     page.on_touch(move |e: &TouchEvent| {
         if e.phase == TouchPhase::End
-            && let Some(goal) = paper.pressed.0.lock().expect("no panic holds this").take()
+            && let Some(goal) = paper.pressed.goal.lock().expect("no panic holds this").take()
             && !untracked(is_phone)
             && paper.session.state().selection().empty()
         {
