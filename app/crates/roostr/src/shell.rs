@@ -3,6 +3,7 @@
 use nsh_base::{button, theme};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
+use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, object_icon};
 use roostr_core::{Connection, State};
 
@@ -178,7 +179,13 @@ fn rail() -> impl IntoElement {
             },
         )).child(add_space())),
     )
-    .child(view().items_center().py(px(8.0)).child(tool("⚙", "Settings", settings::open)))
+    .child(
+        view()
+            .items_center()
+            .py(px(8.0))
+            .child(tool("⌬", "Graph", || act(|s| navigate(Route::Graph { focus: None }, s))))
+            .child(tool("⚙", "Settings", settings::open)),
+    )
 }
 
 /// The rail's last tile: a new space.
@@ -248,9 +255,13 @@ fn aside(id: String) -> impl IntoElement {
 
 /// The page shown and its chat, made again for another object.
 fn main() -> impl IntoElement {
-    let shown = computed(|| read(|s| s.nav.route().object_id().map(str::to_owned)));
+    let route = computed(|| read(|s| s.nav.route().clone()));
     view().test_id("page").flex_1().min_h(px(0.0)).child(dynamic(move || {
-        let Some(id) = shown.get() else {
+        let route = route.get();
+        if let Route::Graph { focus } = route {
+            return card().flex_1().child(untracked(|| crate::graph::graph(focus))).into_element();
+        }
+        let Some(id) = route.object_id().map(str::to_owned) else {
             return untracked(nothing_open).into_element();
         };
         untracked(|| {

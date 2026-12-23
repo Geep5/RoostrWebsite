@@ -17,6 +17,7 @@ enum Screen {
     Object(String),
     Properties(String),
     Chat(String),
+    Graph(Option<String>),
 }
 
 /// The pages open over the spaces, from the space's home up.
@@ -42,6 +43,7 @@ fn leave(depth: usize) {
     act(|s| match shown {
         Some(Screen::Object(id) | Screen::Properties(id)) => navigate(Route::Object(id), s),
         Some(Screen::Chat(id)) => navigate(Route::Chat(id), s),
+        Some(Screen::Graph(focus)) => navigate(Route::Graph { focus }, s),
         Some(Screen::Home(_)) | None => navigate(Route::Home, s),
     });
 }
@@ -56,6 +58,7 @@ pub(crate) fn phone() -> impl IntoElement {
         let (screen, id) = match route.get() {
             Route::Object(id) => (Screen::Object(id.clone()), id),
             Route::Chat(id) => (Screen::Chat(id.clone()), id),
+            Route::Graph { focus } => (Screen::Graph(focus.clone()), focus.unwrap_or_default()),
             _ => return,
         };
         untracked(|| {
@@ -78,6 +81,10 @@ pub(crate) fn phone() -> impl IntoElement {
                 Screen::Object(id) => object(id),
                 Screen::Properties(id) => properties_page(id),
                 Screen::Chat(id) => chat_page(id),
+                Screen::Graph(focus) => nav_page()
+                    .title("Graph")
+                    .header(header(|| "Graph".to_owned()))
+                    .child(crate::graph::graph(focus)),
             };
             made.on_dismiss(move || leave(depth.get_untracked()))
         },

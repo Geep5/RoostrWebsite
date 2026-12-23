@@ -7,11 +7,11 @@
 use serde_json::Value as Json;
 
 use crate::model::MACHINE_TYPE;
-use crate::scene::Built;
+use crate::select::Built;
 
 /// This computer on the graph: its Computer object, its two lines of state,
 /// its agents (where, and which are working) and its working turns.
-pub(crate) struct Hub {
+pub struct Hub {
     pub at: (f64, f64),
     pub name: String,
     pub lines: [String; 2],
@@ -75,7 +75,7 @@ impl Hub {
 
 /// An agent's turn on this computer, as its harness reports it.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Turn {
+pub struct Turn {
     pub agent: String,
     pub working: bool,
     pub failed: bool,
@@ -85,14 +85,14 @@ pub(crate) struct Turn {
 
 /// The engine's record store (`/api/records/status`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Engine {
+pub struct Engine {
     /// Edits written here, not yet sent to the relay (its journal).
     pub unsent: u64,
 }
 
 /// One reading of this computer.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Local {
+pub struct Local {
     /// This computer's `machine_id` (its Computer object's).
     pub machine_id: String,
     /// `None`: the harness did not answer.

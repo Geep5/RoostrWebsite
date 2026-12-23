@@ -10,18 +10,15 @@ use std::f64::consts::PI;
 
 use roostr_core::objects::kind_name;
 use roostr_core::{Fields, QueryRow, RelationDef, TypeDef, Value};
-use rune::Color;
-
-use crate::geom::oklch;
 
 /// Spacing between neighbouring object dots inside a cluster (world units).
-pub(crate) const DOT_SPACING: f64 = 13.;
+pub const DOT_SPACING: f64 = 13.;
 /// Lite: at most this many faint placeholder dots per type; the label says how many.
-pub(crate) const SHADOW_DOTS: usize = 400;
+pub const SHADOW_DOTS: usize = 400;
 /// A Computer's type key: agents reach theirs through `served_by` = its `machine_id`.
-pub(crate) const MACHINE_TYPE: &str = "machine";
+pub const MACHINE_TYPE: &str = "machine";
 
-pub(crate) struct GraphObject {
+pub struct GraphObject {
     pub id: String,
     pub name: String,
     pub x: f64,
@@ -33,12 +30,13 @@ pub(crate) struct GraphObject {
     pub links: Vec<String>,
 }
 
-pub(crate) struct GraphType {
+pub struct GraphType {
     pub index: usize,
     pub key: String,
     pub name: String,
     pub icon: String,
-    pub color: Color,
+    /// sRGB, each 0..=1.
+    pub color: [f32; 3],
     /// Cluster radius (world units).
     pub rad: f64,
     /// Angle on the outer ring; x/y is the cluster centre.
@@ -69,7 +67,7 @@ impl GraphType {
     }
 }
 
-pub(crate) struct GraphProperty {
+pub struct GraphProperty {
     pub key: String,
     pub name: String,
     pub format: String,
@@ -83,7 +81,7 @@ pub(crate) struct GraphProperty {
     pub targets: Vec<usize>,
 }
 
-pub(crate) struct SchemaGraph {
+pub struct SchemaGraph {
     pub types: Vec<GraphType>,
     pub props: Vec<GraphProperty>,
     /// Space properties no object here uses (the type panel's "available, unused").
@@ -96,6 +94,28 @@ pub(crate) struct SchemaGraph {
     pub rp: f64,
     /// Radius that contains everything, labels included: what "fit" frames.
     pub extent: f64,
+}
+
+/// `oklch(l c h)` (CSS Color 4) as sRGB, each channel clamped to the gamut.
+pub fn oklch(l: f64, c: f64, h_deg: f64) -> [f32; 3] {
+    let h = h_deg.to_radians();
+    let (a, b) = (c * h.cos(), c * h.sin());
+    let l_ = l + 0.396_337_777_4 * a + 0.215_803_757_3 * b;
+    let m_ = l - 0.105_561_345_8 * a - 0.063_854_172_8 * b;
+    let s_ = l - 0.089_484_177_5 * a - 1.291_485_548 * b;
+    let (l3, m3, s3) = (l_.powi(3), m_.powi(3), s_.powi(3));
+    let r = 4.076_741_662_1 * l3 - 3.307_711_591_3 * m3 + 0.230_969_929_2 * s3;
+    let g = -1.268_438_004_6 * l3 + 2.609_757_401_1 * m3 - 0.341_319_396_5 * s3;
+    let bl = -0.004_196_086_3 * l3 - 0.703_418_614_7 * m3 + 1.707_614_701 * s3;
+    let gamma = |c: f64| {
+        let c = c.clamp(0., 1.);
+        if c <= 0.003_130_8 {
+            12.92 * c
+        } else {
+            1.055 * c.powf(1. / 2.4) - 0.055
+        }
+    };
+    [gamma(r) as f32, gamma(g) as f32, gamma(bl) as f32]
 }
 
 fn has_value(v: Option<&Value>) -> bool {
@@ -150,7 +170,7 @@ fn outgoing_ids(fields: &Fields, object_keys: &HashSet<&str>) -> Vec<String> {
 
 /// `String.prototype.localeCompare` for names: case-insensitive first, then
 /// lower case ahead of upper case (ICU's tertiary order).
-pub(crate) fn locale_cmp(a: &str, b: &str) -> Ordering {
+pub fn locale_cmp(a: &str, b: &str) -> Ordering {
     let fold = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
     fold(a).cmp(&fold(b)).then_with(|| {
         for (x, y) in a.chars().zip(b.chars()) {
@@ -176,7 +196,7 @@ fn field_string<'a>(fields: &'a Fields, key: &str) -> Option<&'a str> {
 /// space's own definitions (`spaceRelations`), `types` the store's. `counts`
 /// (lite only, else empty) are the directory's objects per type key: what
 /// exceeds the loaded objects becomes each type's shadow placeholders.
-pub(crate) fn build_schema_graph(
+pub fn build_schema_graph(
     rows: Vec<QueryRow>,
     channel_id: &str,
     is_default_channel: bool,

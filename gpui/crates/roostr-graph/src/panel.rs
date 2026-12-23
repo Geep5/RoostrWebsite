@@ -3,104 +3,22 @@
 
 use std::collections::HashMap;
 
-use chrono::TimeZone as _;
 use roostr_core::nav::{self, Route};
 use roostr_core::relations::space_relations;
-use roostr_core::{RelationDef, State, Value};
+use roostr_core::{RelationDef, State};
 use roostr_ui::ty::Weights as _;
 use roostr_ui::{KitSize, Link, Progress, ShimmerText, Theme, outline_button, spaced_text, ty};
 use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
 
-use crate::geom::hex;
-use crate::model::GraphObject;
+use crate::geom::{hex, ink};
+use roostr_map::model::GraphObject;
+pub(crate) use roostr_map::says::prop_label;
+use roostr_map::says::{format_value, label_or_key, pct};
 use crate::scene::{Built, Derived};
 use crate::view::{Page, PageKey, fly_to, set_hit};
 
 /// The stage's text colour, which GPUI's children inherited.
 const INK: u32 = 0xe7e9ee;
-
-/// A property as the graph names it everywhere: its emoji, then its name.
-pub(crate) fn prop_label(rel: &RelationDef) -> String {
-    let name = if rel.name.is_empty() {
-        &rel.key
-    } else {
-        &rel.name
-    };
-    match rel.icon_emoji.as_deref().filter(|s| !s.is_empty()) {
-        Some(icon) => format!("{icon} {name}"),
-        None => name.clone(),
-    }
-}
-
-fn label_or_key(rel: Option<&RelationDef>, key: &str) -> String {
-    rel.map_or_else(|| key.to_string(), prop_label)
-}
-
-/// `Math.round(u * 100) + "%"`.
-fn pct(u: f64) -> String {
-    format!("{}%", (u * 100.).round())
-}
-
-/// JS `String(number)` for the values the panel shows.
-fn js_number(n: f64) -> String {
-    if n.is_finite() && n.fract() == 0. && n.abs() < 1e21 {
-        format!("{}", n as i64)
-    } else {
-        format!("{n}")
-    }
-}
-
-/// `formatValue`: a stored value as readable text.
-fn format_value(rel: Option<&RelationDef>, value: &Value, names: &HashMap<&str, &str>) -> String {
-    let single = std::slice::from_ref(value);
-    let items = value
-        .values_value
-        .as_ref()
-        .map_or(single, |v| v.items.as_slice());
-    let name_of = |id: &str| {
-        names
-            .get(id)
-            .copied()
-            .filter(|n| !n.is_empty())
-            .unwrap_or("Untitled")
-            .to_string()
-    };
-    let format = rel.map_or("", |r| r.format.as_str());
-    items
-        .iter()
-        .map(|it| {
-            if let Some(link) = &it.link_value {
-                return name_of(&link.target_id);
-            }
-            if let Some(b) = it.bool_value {
-                return if b { "Yes" } else { "No" }.to_string();
-            }
-            if let Some(n) = it.int_value {
-                if format == "date" {
-                    return chrono::Local
-                        .timestamp_millis_opt(n)
-                        .earliest()
-                        .map_or_else(
-                            || "Invalid Date".to_string(),
-                            |d| d.format("%-m/%-d/%Y").to_string(),
-                        );
-                }
-                return n.to_string();
-            }
-            if let Some(f) = it.float_value {
-                return js_number(f);
-            }
-            let s = it.string_value.as_deref().unwrap_or("");
-            if format == "object" {
-                return name_of(s);
-            }
-            rel.and_then(|r| r.options.iter().find(|o| o.id == s))
-                .map_or_else(|| s.to_string(), |o| o.text.clone())
-        })
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
 
 /// Text in `style` and `color`.
 fn label(s: impl Into<String>, style: rune::TextStyle, color: u32) -> El {
@@ -288,7 +206,7 @@ pub(crate) fn side_panel(
                 t,
                 b,
                 d,
-                ty_.color,
+                ink(ty_),
                 &type_kicker(&ty_.icon, &ty_.name),
                 o,
                 &rel_by_key,
@@ -316,7 +234,7 @@ pub(crate) fn side_panel(
                     .w_full()
                     .items_center()
                     .gap(10.)
-                    .child(dot(ty_.color, 12.))
+                    .child(dot(ink(ty_), 12.))
                     .child(el().grow(1.).min_w(0.).child(
                         label(titled(&ty_.icon, &ty_.name), ty::ui(18.).semibold(), INK).wrap(),
                     ))
@@ -336,7 +254,7 @@ pub(crate) fn side_panel(
                     None,
                     label_or_key(rel_by_key.get(key.as_str()).copied(), key),
                     *u,
-                    ty_.color,
+                    ink(ty_),
                 ))
             }))
             .child(kicker(t, "AVAILABLE, UNUSED"))
@@ -388,10 +306,10 @@ pub(crate) fn side_panel(
                 let ty_ = &g.types[ti];
                 list.child(bar_row(
                     t,
-                    Some(ty_.color),
+                    Some(ink(ty_)),
                     titled(&ty_.icon, &ty_.name),
                     ty_.usage_of(&p.key).unwrap_or(0.),
-                    ty_.color,
+                    ink(ty_),
                 ))
             }))
             .child(note(if users.len() == n {

@@ -5096,6 +5096,7 @@ dependencies = [
  "parking_lot",
  "roostr-core",
  "roostr-host",
+ "roostr-map",
  "roostr-rt",
  "roostr-ui",
  "rune",
@@ -5150,6 +5151,15 @@ dependencies = [
  "security-framework",
  "serde_json",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "roostr-map"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "roostr-core",
+ "serde_json",
 ]
 
 [[package]]

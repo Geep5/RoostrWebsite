@@ -5,8 +5,6 @@
 
 mod geom;
 mod labels;
-mod live;
-mod model;
 mod panel;
 mod scene;
 mod view;

@@ -6,26 +6,9 @@
 
 use rune::{Color, LineCap, Shape};
 
-/// `oklch(l c h)` (CSS Color 4) as an sRGB colour, each channel clamped to the gamut.
-pub(crate) fn oklch(l: f64, c: f64, h_deg: f64) -> Color {
-    let h = h_deg.to_radians();
-    let (a, b) = (c * h.cos(), c * h.sin());
-    let l_ = l + 0.396_337_777_4 * a + 0.215_803_757_3 * b;
-    let m_ = l - 0.105_561_345_8 * a - 0.063_854_172_8 * b;
-    let s_ = l - 0.089_484_177_5 * a - 1.291_485_548 * b;
-    let (l3, m3, s3) = (l_.powi(3), m_.powi(3), s_.powi(3));
-    let r = 4.076_741_662_1 * l3 - 3.307_711_591_3 * m3 + 0.230_969_929_2 * s3;
-    let g = -1.268_438_004_6 * l3 + 2.609_757_401_1 * m3 - 0.341_319_396_5 * s3;
-    let bl = -0.004_196_086_3 * l3 - 0.703_418_614_7 * m3 + 1.707_614_701 * s3;
-    let gamma = |c: f64| {
-        let c = c.clamp(0., 1.);
-        if c <= 0.003_130_8 {
-            12.92 * c
-        } else {
-            1.055 * c.powf(1. / 2.4) - 0.055
-        }
-    };
-    roostr_ui::color::from_srgb([gamma(r) as f32, gamma(g) as f32, gamma(bl) as f32], 1.)
+/// A type's colour.
+pub(crate) fn ink(t: &roostr_map::model::GraphType) -> Color {
+    roostr_ui::color::from_srgb(t.color, 1.)
 }
 
 /// `#rrggbb` at `alpha`.
@@ -36,26 +19,6 @@ pub(crate) fn hex(rgb: u32, alpha: f32) -> Color {
 /// `color` with its alpha multiplied by `k` (SVG `*-opacity` / group opacity).
 pub(crate) fn fade(color: Color, k: f64) -> Color {
     color.alpha(color.a * k as f32)
-}
-
-/// World → screen: `translate(x, y) scale(s)`, relative to the stage's top-left.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct View {
-    pub s: f64,
-    pub x: f64,
-    pub y: f64,
-}
-
-impl View {
-    /// Where world point (x, y) shows on the stage.
-    pub fn project(&self, x: f64, y: f64) -> (f64, f64) {
-        (self.x + x * self.s, self.y + y * self.s)
-    }
-
-    /// The world point under stage point (x, y).
-    pub fn world(&self, x: f64, y: f64) -> (f64, f64) {
-        ((x - self.x) / self.s, (y - self.y) / self.s)
-    }
 }
 
 /// Level of detail for a scale: half-octave buckets, so curves are re-flattened a handful of
@@ -406,13 +369,14 @@ mod tests {
 
     #[test]
     fn oklch_matches_css() {
+        let css = |l, c, h| roostr_ui::color::from_srgb(roostr_map::model::oklch(l, c, h), 1.);
         let bytes = |c: Color| roostr_ui::color::to_srgb(c).map(|v| (v * 255.).round() as i32);
         // CSS red is oklch(0.62796 0.25768 29.2339); white has no chroma.
-        let red = bytes(oklch(0.62796, 0.25768, 29.2339));
+        let red = bytes(css(0.62796, 0.25768, 29.2339));
         assert!(
             (red[0] - 255).abs() <= 1 && red[1] <= 1 && red[2] <= 1,
             "{red:?}"
         );
-        assert_eq!(bytes(oklch(1., 0., 0.)), [255, 255, 255]);
+        assert_eq!(bytes(css(1., 0., 0.)), [255, 255, 255]);
     }
 }

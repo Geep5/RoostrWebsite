@@ -19,6 +19,7 @@ fn label(route: &Route, s: &State) -> (String, String) {
             Some(space) => (space.icon.clone(), space.name.clone()),
             None => listed(id, s),
         },
+        None if matches!(route, Route::Graph { .. }) => ("⌬".to_owned(), "Graph".to_owned()),
         None => (String::new(), route.title(None)),
     }
 }

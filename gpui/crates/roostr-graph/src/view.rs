@@ -23,9 +23,10 @@ use rune::{
 };
 use web_time::Instant;
 
-use crate::geom::{View, hex, lod};
-use crate::live::{Hub, Local};
-use crate::model::{GraphType, build_schema_graph};
+use crate::geom::{hex, ink, lod};
+use roostr_map::select::View;
+use roostr_map::live::{Hub, Local};
+use roostr_map::model::{GraphType, build_schema_graph};
 use crate::panel;
 use crate::scene::{self, Built, Derived, Geo, Labels, Layers, Scene, Sel, SelGeo, prop_radius};
 
@@ -519,7 +520,7 @@ fn build(s: &mut State, key: &PageKey, channel: String, is_default: bool) {
     }
 }
 
-fn loaded(s: &mut State, key: &PageKey, g: crate::model::SchemaGraph) {
+fn loaded(s: &mut State, key: &PageKey, g: roostr_map::model::SchemaGraph) {
     let rt = s.rt.clone();
     let generation = graphs(s).next_generation();
     let Some(page) = page_mut(s, key) else { return };
@@ -1067,7 +1068,7 @@ fn refind(s: &mut State, key: &PageKey, force: bool) {
                 is_obj: true,
                 name: o.name.clone(),
                 sub: t.name.clone(),
-                color: t.color,
+                color: ink(t),
                 sel: Sel::Obj(t.index, j),
                 x: o.x,
                 y: o.y,

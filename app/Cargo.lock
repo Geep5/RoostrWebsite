@@ -3779,6 +3779,7 @@ dependencies = [
  "roostr-doc",
  "roostr-engine",
  "roostr-files",
+ "roostr-map",
  "roostr-nostr",
  "roostr-page",
  "roostr-props",
@@ -3927,6 +3928,15 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "roostr-map"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "roostr-core",
+ "serde_json",
 ]
 
 [[package]]

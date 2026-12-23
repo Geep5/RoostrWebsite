@@ -2,162 +2,17 @@
 //! flattened once per graph and level of detail, the selection's highlight geometry, and the
 //! world-space elements of each layer.
 
-use std::collections::HashMap;
-
 use rune::{Color, El, LineCap, el, text};
 
-use crate::geom::{Pen, Poly, circle, dash, fade, hex, quad, tolerance};
+use crate::geom::{Pen, Poly, circle, dash, fade, hex, ink, quad, tolerance};
 use crate::labels::{Anchor, Family, Label, LabelSpec, SpanSpec};
-use crate::live::Hub;
-use crate::model::{DOT_SPACING, GraphObject, GraphProperty, GraphType, SchemaGraph};
+use roostr_map::live::Hub;
+pub(crate) use roostr_map::select::{Built, DOT_R, Derived, Layers, Sel, prop_radius};
+use roostr_map::model::{DOT_SPACING, GraphObject, GraphType, SchemaGraph};
 
 /// Type→property curve bend: 0 straight, toward 1 pulled to the centre.
 const CURVATURE: f64 = 0.55;
-/// Object dot radius (world units).
-pub(crate) const DOT_R: f64 = 4.3;
 const WHITE: u32 = 0xffffff;
-
-/// What is hovered or pinned: a type, a property (by key), or one object of a type.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Sel {
-    Type(usize),
-    Prop(String),
-    Obj(usize, usize),
-}
-
-/// A graph plus its lookups.
-pub(crate) struct Built {
-    pub g: SchemaGraph,
-    /// Every object in the graph by id, with its type: where a connection line ends.
-    pub obj_index: HashMap<String, (usize, usize)>,
-    prop_ix: HashMap<String, usize>,
-}
-
-impl Built {
-    pub fn new(g: SchemaGraph) -> Self {
-        let mut obj_index = HashMap::new();
-        for t in &g.types {
-            for (j, o) in t.objects.iter().enumerate() {
-                obj_index.entry(o.id.clone()).or_insert((t.index, j));
-            }
-        }
-        let prop_ix = g
-            .props
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (p.key.clone(), i))
-            .collect();
-        Self {
-            g,
-            obj_index,
-            prop_ix,
-        }
-    }
-
-    pub fn prop_index(&self, key: &str) -> Option<usize> {
-        self.prop_ix.get(key).copied()
-    }
-
-    pub fn object(&self, t: usize, j: usize) -> &GraphObject {
-        &self.g.types[t].objects[j]
-    }
-
-    /// The selection's derived pieces (`selType`, `selProp`, `selObj`, `selLinks`).
-    pub fn derive(&self, sel: Option<&Sel>) -> Derived {
-        let sel_type = match sel {
-            Some(Sel::Type(t)) | Some(Sel::Obj(t, _)) => {
-                Some(*t).filter(|t| *t < self.g.types.len())
-            }
-            _ => None,
-        };
-        let sel_prop = match sel {
-            Some(Sel::Prop(key)) => self.prop_index(key),
-            _ => None,
-        };
-        let sel_obj = match (sel, sel_type) {
-            (Some(Sel::Obj(_, j)), Some(t)) => {
-                Some(*j).filter(|j| *j < self.g.types[t].objects.len())
-            }
-            _ => None,
-        };
-        let (mut out, mut inc) = (Vec::new(), Vec::new());
-        if let (Some(t), Some(j)) = (sel_type, sel_obj) {
-            let o = self.object(t, j);
-            out = o
-                .links
-                .iter()
-                .filter_map(|id| self.obj_index.get(id).copied())
-                .collect();
-            for ty in &self.g.types {
-                for (k, other) in ty.objects.iter().enumerate() {
-                    if (ty.index, k) != (t, j) && other.links.contains(&o.id) {
-                        inc.push((ty.index, k));
-                    }
-                }
-            }
-        }
-        Derived {
-            any: sel.is_some(),
-            sel: sel.cloned(),
-            sel_type,
-            sel_prop,
-            sel_obj,
-            out,
-            inc,
-        }
-    }
-}
-
-/// The selection as the page derives it.
-#[derive(Clone, Default)]
-pub(crate) struct Derived {
-    /// Something is hovered or pinned (`!!sel`).
-    pub any: bool,
-    pub sel: Option<Sel>,
-    pub sel_type: Option<usize>,
-    /// Index into `props`.
-    pub sel_prop: Option<usize>,
-    /// Object index within `sel_type`.
-    pub sel_obj: Option<usize>,
-    /// The selected object's connections: what it points at, and what points at it.
-    pub out: Vec<(usize, usize)>,
-    pub inc: Vec<(usize, usize)>,
-}
-
-impl Derived {
-    pub fn type_on(&self, b: &Built, t: usize) -> bool {
-        if !self.any {
-            return true;
-        }
-        match (self.sel_type, self.sel_prop) {
-            (Some(st), _) => st == t,
-            (None, Some(p)) => b.g.props[p].users.contains(&t),
-            _ => false,
-        }
-    }
-
-    pub fn prop_on(&self, b: &Built, p: usize) -> bool {
-        if !self.any {
-            return true;
-        }
-        let key = &b.g.props[p].key;
-        match (self.sel_type, self.sel_obj) {
-            (Some(t), Some(j)) => b.object(t, j).held.contains(key),
-            (Some(t), None) => b.g.types[t].uses(key),
-            _ => self.sel_prop == Some(p),
-        }
-    }
-
-    /// `!!selType && !selType.usage.has(p.key)`.
-    pub fn prop_idle(&self, b: &Built, p: usize) -> bool {
-        self.sel_type
-            .is_some_and(|t| !b.g.types[t].uses(&b.g.props[p].key))
-    }
-
-    pub fn sel_obj_ref<'a>(&self, b: &'a Built) -> Option<&'a GraphObject> {
-        Some(b.object(self.sel_type?, self.sel_obj?))
-    }
-}
 
 fn xy(x: f64, y: f64) -> (f64, f64) {
     (x, y)
@@ -170,10 +25,6 @@ fn edge(s: (f64, f64), p: (f64, f64), tol: f64) -> Poly {
         ((s.1 + p.1) / 2.) * (1. - CURVATURE),
     );
     quad(s, c, p, tol)
-}
-
-pub(crate) fn prop_radius(p: &GraphProperty) -> f64 {
-    4. + (p.users.len() as f64).sqrt() * 2.4
 }
 
 /// A label along the radius at angle `a`; flipped on the left half so it never reads upside
@@ -510,14 +361,14 @@ impl SelGeo {
             if let (Some(o), Some(t)) = (d.sel_obj_ref(b), d.sel_type) {
                 let mut curves = Vec::new();
                 held_edges(o, &mut curves);
-                lit.push((g.types[t].color, curves));
+                lit.push((ink(&g.types[t]), curves));
             } else if let Some(t) = d.sel_type {
                 let ty = &g.types[t];
                 let mut curves = Vec::new();
                 for o in &ty.objects {
                     held_edges(o, &mut curves);
                 }
-                lit.push((ty.color, curves));
+                lit.push((ink(ty), curves));
             } else if let Some(pi) = d.sel_prop {
                 let p = &g.props[pi];
                 for ty in &g.types {
@@ -528,7 +379,7 @@ impl SelGeo {
                         .map(|o| edge(xy(o.x, o.y), xy(p.x, p.y), tol))
                         .collect();
                     if !curves.is_empty() {
-                        lit.push((ty.color, curves));
+                        lit.push((ink(ty), curves));
                     }
                 }
             }
@@ -541,11 +392,11 @@ impl SelGeo {
                 .filter(|p| !ty.uses(&p.key))
                 .flat_map(|p| dash(&edge(xy(ty.x, ty.y), xy(p.x, p.y), tol), false, &[3., 9.]))
                 .collect();
-            unused = Some((fade(ty.color, 0.28), curves));
+            unused = Some((fade(ink(ty), 0.28), curves));
         }
         if let (Some(o), Some(t)) = (d.sel_obj_ref(b), d.sel_type) {
-            marker = Some((g.types[t].color, circle(xy(o.x, o.y), 6.5, tol)));
-            let sel_color = fade(g.types[t].color, 0.85);
+            marker = Some((ink(&g.types[t]), circle(xy(o.x, o.y), 6.5, tol)));
+            let sel_color = fade(ink(&g.types[t]), 0.85);
             for &(lt, lj) in &d.out {
                 let l = b.object(lt, lj);
                 let curve = quad(
@@ -555,7 +406,7 @@ impl SelGeo {
                     tol,
                 );
                 links.push((sel_color, vec![curve]));
-                link_dots.push((g.types[lt].color, circle(xy(l.x, l.y), 6., tol)));
+                link_dots.push((ink(&g.types[lt]), circle(xy(l.x, l.y), 6., tol)));
             }
             for &(lt, lj) in &d.inc {
                 let l = b.object(lt, lj);
@@ -566,10 +417,10 @@ impl SelGeo {
                     tol,
                 );
                 links.push((
-                    fade(g.types[lt].color, 0.85),
+                    fade(ink(&g.types[lt]), 0.85),
                     dash(&curve, false, &[5., 4.]),
                 ));
-                link_dots.push((g.types[lt].color, circle(xy(l.x, l.y), 6., tol)));
+                link_dots.push((ink(&g.types[lt]), circle(xy(l.x, l.y), 6., tol)));
             }
         }
         Self {
@@ -578,29 +429,6 @@ impl SelGeo {
             marker,
             links,
             link_dots,
-        }
-    }
-}
-
-/// Layer opacities for a scale (`applyView`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Layers {
-    pub far: f64,
-    pub schema: f64,
-    pub obj: f64,
-    pub schema_labels: f64,
-}
-
-impl Layers {
-    pub fn at(s: f64) -> Self {
-        let ramp = |a: f64, b: f64| ((s - a) / (b - a)).clamp(0., 1.);
-        let schema = ramp(0.36, 0.52);
-        let obj = ramp(1.4, 1.9);
-        Self {
-            far: 1. - schema,
-            schema,
-            obj,
-            schema_labels: schema * (1. - obj * 0.35),
         }
     }
 }
@@ -624,7 +452,7 @@ impl Scene<'_> {
     pub fn edges(&self) -> El {
         let mut pen = Pen::new();
         for t in &self.b.g.types {
-            let color = fade(t.color, if self.d.any { 0.025 } else { 0.12 });
+            let color = fade(ink(t), if self.d.any { 0.025 } else { 0.12 });
             for curve in &self.geo.edges[t.index] {
                 pen.stroke(curve, 0.7, LineCap::Butt, color);
             }
@@ -703,7 +531,7 @@ impl Scene<'_> {
                 &self.geo.spokes[t.index],
                 (2. + t.usage.len() as f64 * 2.2) as f32,
                 LineCap::Round,
-                fade(t.color, if on { 0.45 } else { 0.08 }),
+                fade(ink(t), if on { 0.45 } else { 0.08 }),
             );
         }
         let count = self
@@ -715,7 +543,7 @@ impl Scene<'_> {
             .map(|(label, color)| label.el(&[hex(color, 1.)]));
         let names = g.types.iter().filter_map(|t| {
             let colors = if self.d.type_on(self.b, t.index) {
-                [hex(0xe7e9ee, 1.), t.color]
+                [hex(0xe7e9ee, 1.), ink(t)]
             } else {
                 [hex(0x4a4f5c, 1.), hex(0x3a3f4a, 1.)]
             };
@@ -744,17 +572,17 @@ impl Scene<'_> {
                 0.18
             };
             let outline = &self.geo.clusters[t.index];
-            fills.fill(outline, fade(t.color, k * if is_sel { 0.14 } else { 0.06 }));
+            fills.fill(outline, fade(ink(t), k * if is_sel { 0.14 } else { 0.06 }));
             outlines.ring(
                 outline,
                 if is_sel { 2.5 } else { 1.5 },
-                fade(t.color, k * if is_sel { 0.7 } else { 0.22 }),
+                fade(ink(t), k * if is_sel { 0.7 } else { 0.22 }),
             );
             for &dot in &self.geo.shadow_dots[t.index] {
-                shadows.disc(dot, DOT_R as f32, fade(t.color, k * 0.22));
+                shadows.disc(dot, DOT_R as f32, fade(ink(t), k * 0.22));
             }
             for &dot in &self.geo.dots[t.index] {
-                dots.disc(dot, DOT_R as f32, fade(t.color, k));
+                dots.disc(dot, DOT_R as f32, fade(ink(t), k));
             }
             if is_sel && let Some((color, ring)) = &self.sel_geo.marker {
                 marker.fill(ring, fade(*color, k));
@@ -831,7 +659,7 @@ impl Scene<'_> {
         });
         let types = g.types.iter().filter_map(|t| {
             let colors = if d.type_on(b, t.index) {
-                [hex(0xe7e9ee, 1.), t.color]
+                [hex(0xe7e9ee, 1.), ink(t)]
             } else {
                 [hex(0x4f5461, 1.), hex(0x3d424d, 1.)]
             };

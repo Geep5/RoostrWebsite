@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 roostr-core.workspace = true
+roostr-map.workspace = true
 roostr-rt.workspace = true
 roostr-ui.workspace = true
 rune.workspace = true

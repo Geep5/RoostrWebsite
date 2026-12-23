@@ -2,6 +2,7 @@
 
 use nsh_base::{menu, menu_item, menu_separator, theme};
 use nsh_core::prelude::*;
+use roostr_core::cover::can_have_cover;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::protected::blockers_for;
 use roostr_core::{api, create, pins};
@@ -45,6 +46,8 @@ pub(crate) fn more(id: String) -> impl IntoElement {
     });
     let (tab, pin, copy, link, twin, bin) =
         (id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
+    let covers = peek(|s| s.store.object(&id).is_some_and(|o| can_have_cover(&o)));
+    let (graph, cover) = (id.clone(), id.clone());
     menu()
         .offset(px(4.0))
         .popup_class("min-w-52 rounded-lg border border-border bg-popover p-1 shadow-lg")
@@ -70,6 +73,11 @@ pub(crate) fn more(id: String) -> impl IntoElement {
                 }
             });
         }))
+        .child(item("Show in graph", move || {
+            let focus = Some(graph.clone());
+            act(|s| navigate(Route::Graph { focus }, s));
+        }))
+        .child(covers.then(|| item("Cover", move || crate::cover::ask(&cover))))
         .child(item("Duplicate", move || act(|s| create::duplicate(&twin, s))))
         .child(rule())
         .child(item("Copy link", move || {

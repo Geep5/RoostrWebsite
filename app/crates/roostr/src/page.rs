@@ -74,11 +74,16 @@ fn body(id: &str) -> impl IntoElement {
     match object(id).and_then(|o| table::kind(&o.type_key)) {
         Some(kind) => view()
             .flex_1()
-            .child(title(id.to_owned()))
+            .child(head(id.to_owned()))
             .child(table::table(id.to_owned(), kind))
             .into_element(),
         None => editor(id).into_element(),
     }
+}
+
+/// What is over a page's body: its cover, its icon and name.
+fn head(id: String) -> impl IntoElement {
+    view().child(crate::cover::cover(id.clone())).child(title(id))
 }
 
 /// The icon and the name, and what can be done with the object.
@@ -128,9 +133,10 @@ fn editor(id: &str) -> impl IntoElement {
         .top(px(0.0))
         .left(px(0.0))
         .right(px(0.0))
-        .child(title(id.to_owned()))
+        .child(head(id.to_owned()))
         .child(handle(session.clone(), side));
     let (over, words) = (session.clone(), bar(session.clone()));
+    let covered = crate::cover::room(id);
     let written = rich_editor()
         .editor(Some(session))
         .accessibility_label(Some("Page".into()))
@@ -145,7 +151,7 @@ fn editor(id: &str) -> impl IntoElement {
         })
         .auto_correct(true)
         .auto_capitalize(AutoCapitalize::Sentences)
-        .classes(look())
+        .classes(move || look(TITLE + covered.get()))
         // Over the room the text leaves at its top, so it scrolls with the page.
         .content_layer(above)
         .flex_1();
@@ -158,12 +164,12 @@ fn editor(id: &str) -> impl IntoElement {
         .child(words)
 }
 
-fn look() -> RichEditorClasses {
+fn look(top: f32) -> RichEditorClasses {
     let mut classes = RichEditorClasses::default();
     let pairs = |list: &[(&str, &str)]| {
         Some(list.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect())
     };
-    classes.content = Some("px-12 pt-[88px] pb-24 text-[15px] text-foreground".into());
+    classes.content = Some(format!("px-12 pt-[{top}px] pb-24 text-[15px] text-foreground").into());
     classes.nodes = pairs(&[
         ("block", "py-[2px]"),
         ("line[style=1]", "text-[26px] font-bold pt-3"),
