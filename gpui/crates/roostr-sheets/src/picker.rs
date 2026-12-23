@@ -61,7 +61,7 @@ const JPEG_QUALITY: f64 = 0.92;
 /// picker holds weakly) until the person is done.
 struct Picking {
     reply: oneshot::Sender<Vec<PathBuf>>,
-    /// Set once the picker is presented (presenting waits for the frame that asked to end).
+    /// Set once the picker is presented.
     controller: Option<Retained<UIViewController>>,
     delegate: Option<Retained<PickerDelegate>>,
 }
@@ -79,35 +79,32 @@ pub fn pickers() -> PickFile {
 }
 
 /// Presents `pick`'s picker; resolves to the picked files' copies, none when cancelled (or
-/// when another picker is already up).
+/// when another picker is already up). The app may ask from any thread; UIKit presents it on
+/// the main one, after the frame that asked.
 fn pick(s: &mut State, pick: Pick) -> Task<Vec<PathBuf>> {
     let (reply, picked) = oneshot::channel();
-    if MainThreadMarker::new().is_none() {
-        log::error!("the picker was asked for off the main thread");
-        return Task::ready(Vec::new());
-    }
+    sweep(picked_root());
+    DispatchQueue::main().exec_async(move || begin(pick, reply));
+    s.rt.spawn(async move |_| picked.await.unwrap_or_default())
+}
+
+/// On the main thread: takes the one place a picker has, unless another is up (its `reply` then
+/// goes unsent, which picks nothing).
+fn begin(pick: Pick, reply: oneshot::Sender<Vec<PathBuf>>) {
     if let Some(stale) = PICKING.with_borrow_mut(take_stale) {
         // Dismissed without telling its delegate: that pick picked nothing.
         let _ = stale.reply.send(Vec::new());
     }
-    let busy = PICKING.with_borrow_mut(|slot| {
-        if slot.is_some() {
-            return true;
+    let free = PICKING.with_borrow_mut(|slot| {
+        let free = slot.is_none();
+        if free {
+            *slot = Some(Picking { reply, controller: None, delegate: None });
         }
-        *slot = Some(Picking {
-            reply,
-            controller: None,
-            delegate: None,
-        });
-        false
+        free
     });
-    if busy {
-        return Task::ready(Vec::new());
+    if free {
+        present(pick);
     }
-    sweep(picked_root());
-    // The runtime asked for the picker mid-frame; UIKit presents it after the tick.
-    DispatchQueue::main().exec_async(move || present(pick));
-    s.rt.spawn(async move |_| picked.await.unwrap_or_default())
 }
 
 /// The picker that's up, when UIKit already took it down (an interactive dismissal the picker
