@@ -1,12 +1,14 @@
 //! Roostr on NSH. `roostr-core`'s state is the app's; [`live`] runs it on NSH's engine thread
 //! and tells the views when it changed.
 
+mod about;
 mod band;
 mod blockmenu;
 mod blocks;
 pub mod boot;
 mod cards;
 mod chat;
+mod color;
 mod composer;
 mod controls;
 mod cover;
@@ -27,6 +29,7 @@ mod into;
 mod join;
 mod lines;
 mod links;
+mod linked;
 pub mod live;
 mod menu;
 mod more;
@@ -36,6 +39,7 @@ mod page;
 mod palette;
 mod phone;
 mod pictures;
+mod property;
 mod props;
 mod repeat;
 mod rows;

@@ -67,7 +67,7 @@ pub(crate) fn token(name: &str) -> AdaptiveColor {
 
 /// The person's own color, as in their chat bubbles: it marks where they are.
 pub(crate) fn mine() -> AdaptiveColor {
-    read(|s| settings::hex(&s.store.chat_color)).unwrap_or(theme().primary)
+    read(|s| crate::color::of(&s.store.chat_color)).map_or(theme().primary, Into::into)
 }
 
 /// Behind the tab, the row or the space that is open.

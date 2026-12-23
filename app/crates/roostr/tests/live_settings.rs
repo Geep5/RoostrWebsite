@@ -42,12 +42,12 @@ fn settings_show_the_account_and_a_space_its_people() {
         app.press("text:Geist").unwrap();
         app.wait_for("text:Geist ▾").unwrap();
         // The chat color, and the way back to the usual one.
-        app.clear("id:settings >> label:Color").unwrap();
-        app.type_text("id:settings >> label:Color", "#112233").unwrap();
-        app.press("id:settings >> text:Save").unwrap();
-        app.wait_for_within("id:settings >> text:Reset", SOON).unwrap();
-        app.press("id:settings >> text:Reset").unwrap();
-        app.wait_for_gone("id:settings >> text:Reset", SOON).unwrap();
+        app.press("id:settings >> text:Roostr's own").unwrap();
+        app.press("label:#3B82F6").unwrap();
+        app.wait_for_within("id:settings >> text:#3B82F6", SOON).unwrap();
+        app.press("text:Roostr's own").unwrap();
+        app.wait_for_within("id:settings >> text:Roostr's own", SOON).unwrap();
+        app.press_keys(&["escape"]).unwrap();
         app.press("id:settings >> text:Done").unwrap();
 
         app.press("label:Space settings").unwrap();

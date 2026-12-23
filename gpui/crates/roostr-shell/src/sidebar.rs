@@ -598,8 +598,7 @@ fn props(s: &State, t: &Theme, sh: &Shell, open_id: Option<&str>) -> El {
                 r.name.clone()
             };
             let suffix = store
-                .builtin_ids
-                .contains(&r.id)
+                .is_builtin(&r.id)
                 .then(|| builtin_mark(t, format!("prop-lock:{}", r.id)));
             item_row(
                 t,

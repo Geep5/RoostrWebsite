@@ -10,14 +10,13 @@ use roostr_core::{Object, RepeatFreq, State, Value, api};
 use roostr_props::repeat::{self as rule, AFTER_FREQS, FREQS, date_of, fmt_long, freq_word, hhmm, minutes_of, preview, same_rule, seed};
 
 use crate::live::{act, peek, read};
-use crate::props::{day_picker, faint, plain, popped};
+use crate::props::{day_picker, faint, plain, popped, run};
 use crate::settings::{hint, line, quiet, sure};
 
 type Draft = Signal<roostr_core::repeat::RepeatDraft>;
 
-/// What the row says: the rule, or that there is none.
-pub(crate) fn repeat(id: Rc<str>) -> impl IntoElement {
-    let open = signal(false);
+/// What the row says: the rule, or that there is none. `open` is whether it is being set.
+pub(crate) fn repeat(id: Rc<str>, open: Signal<bool>) -> impl IntoElement {
     let trouble = signal(String::new());
     let of = id.clone();
     let says = computed(move || read(|s| s.store.object(&of).and_then(|o| repeat_of(&o.fields)).map(|r| describe_repeat(&r))));
@@ -36,18 +35,6 @@ fn object(id: &str) -> Option<std::sync::Arc<Object>> {
     read(|s| s.store.object(id))
 }
 
-/// Runs `task`, saying in the row why it failed.
-fn run<T: 'static>(task: roostr_rt::Task<anyhow::Result<T>>, trouble: Signal<String>) {
-    trouble.set(String::new());
-    Owner::detached().run(|| {
-        spawn(async move {
-            if let Err(why) = task.await {
-                trouble.set(why.to_string());
-            }
-        })
-    });
-}
-
 fn editor(id: Rc<str>, open: Signal<bool>, trouble: Signal<String>) -> impl IntoElement {
     let Some(now) = untracked(|| object(&id)) else { return view().into_element() };
     let kept = repeat_of(&now.fields);
@@ -57,11 +44,15 @@ fn editor(id: Rc<str>, open: Signal<bool>, trouble: Signal<String>) -> impl Into
         guest_agents(&now.fields).iter().filter_map(agent).collect()
     });
     if guests.is_empty() {
-        return view()
-            .p(px(12.0))
-            .w(px(300.0))
-            .child(hint("Give this object an Agent first: a repeat needs one to run it."))
-            .into_element();
+        let body = view().p(px(12.0)).gap(px(9.0)).w(px(300.0));
+        // Its agent was taken off: the rule can still go.
+        return match kept {
+            Some(_) => body
+                .child(hint("No agent runs this: give the object an Agent, or turn the repeat off."))
+                .child(turn_off(id, open, trouble)),
+            None => body.child(hint("Give this object an Agent first: a repeat needs one to run it.")),
+        }
+        .into_element();
     }
     let chosen = now.field_str("assignee").to_owned();
     let who = signal(if guests.iter().any(|g| g.0 == chosen) { chosen } else { guests[0].0.clone() });
@@ -121,7 +112,7 @@ fn labelled(name: impl IntoReactive<SharedString>, body: impl IntoElement) -> im
 }
 
 /// One of a few choices, marked while it is the one.
-fn part(name: impl IntoReactive<SharedString>, on: impl Fn() -> bool + 'static, press: impl Fn() + 'static) -> impl IntoElement {
+pub(crate) fn part(name: impl IntoReactive<SharedString>, on: impl Fn() -> bool + 'static, press: impl Fn() + 'static) -> impl IntoElement {
     let on = computed(on);
     button()
         .px(px(7.0))
@@ -289,6 +280,13 @@ fn times(draft: Draft) -> impl IntoElement {
     })
 }
 
+fn turn_off(id: Rc<str>, open: Signal<bool>, trouble: Signal<String>) -> impl IntoElement {
+    sure("Turn off", "Stop repeating?", move || {
+        open.set(false);
+        run(act(|s| api::repeat::clear(&id, s)), trouble);
+    })
+}
+
 /// The buttons: turn it off, skip or start a run, and save.
 fn feet(id: Rc<str>, on: bool, draft: Draft, who: Signal<String>, open: Signal<bool>, trouble: Signal<String>) -> impl IntoElement {
     let of = id.clone();
@@ -312,10 +310,7 @@ fn feet(id: Rc<str>, on: bool, draft: Draft, who: Signal<String>, open: Signal<b
     let mut row = line();
     if on {
         row = row
-            .child(sure("Turn off", "Stop repeating?", move || {
-                open.set(false);
-                run(act(|s| api::repeat::clear(&stop, s)), trouble);
-            }))
+            .child(turn_off(stop, open, trouble))
             .child(when(move || state.with(|s| s.2 && !s.0), move || {
                 let skip = skip.clone();
                 quiet("Skip this run", move || {

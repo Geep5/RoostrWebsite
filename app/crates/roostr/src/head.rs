@@ -11,6 +11,7 @@ use roostr_core::types::{Object, Value, field_str, is_builtin_tool, is_locked_to
 use roostr_core::{State, TypeDef, api};
 use roostr_props::icon as icons;
 
+use crate::about::about;
 use crate::cover::{cover, run};
 use crate::live::{Typed, act, read};
 use crate::more::more;
@@ -23,7 +24,7 @@ const LINE: f32 = 38.0;
 const SIGN: f32 = 34.0;
 
 /// How tall the head is without a cover, its name on one line.
-pub(crate) const TALL: f32 = 28.0 + LINE + 12.0;
+pub(crate) const TALL: f32 = 28.0 + LINE + 12.0 + crate::about::TALL;
 
 /// What the head shows of an object.
 #[derive(Clone, Default, PartialEq)]
@@ -67,6 +68,7 @@ pub(crate) fn head(id: String, enter: impl Fn() + 'static) -> View {
         .group()
         .child(cover(id.clone()))
         .child(title(id.clone(), enter, trouble))
+        .child(about(id.clone()))
         .child(view().px(px(48.0)).child(says(trouble, true)))
         .child(notes(id))
 }

@@ -49,7 +49,7 @@ pub(crate) fn page(id: String) -> impl IntoElement {
             })
         },
     );
-    let (kind, members, bin, gone) = (id.clone(), id.clone(), id.clone(), id);
+    let (kind, members, bin, gone) = (id.clone(), id.clone(), id.clone(), id.clone());
     scroll().flex_1().child(
         view()
             .gap(px(12.0))
@@ -71,7 +71,7 @@ pub(crate) fn page(id: String) -> impl IntoElement {
                             let name = Value::string(t.trim().to_owned());
                             tell(act(|s| api::note::set_field(&named, "name", name, s)), why);
                         }),
-                ),
+                ).child(crate::more::more(id)),
             )
             .child(says(why, true))
             .child(heading("New things are"))

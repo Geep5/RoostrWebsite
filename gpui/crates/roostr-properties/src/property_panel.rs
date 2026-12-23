@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 
-use roostr_core::dates::show_date;
 use roostr_core::objects::object_icon;
 use roostr_core::relations::current_space_id;
 use roostr_core::types::field_str;
@@ -12,16 +11,15 @@ use roostr_core::{QueryRow, Route, State, StoreEvent, Value, api, nav};
 use roostr_ui::theme::ty::Weights as _;
 use roostr_ui::{TagPill, Textarea, TextareaState, Theme, motion, radius, ty};
 use rune::{Color, Cursor, El, col, el, row, text};
-use serde_json::json;
+use roostr_props::property::{DEFINITION_HINT, holders, value_line};
+use roostr_props::rows::{object_ids, plain_list};
 
 use crate::role::{ROLES, role_of_fields};
-use crate::value::number_text;
-use crate::widgets::{empty_note, later, prefix};
+use crate::widgets::{empty_note, later};
 
 /// A row's height before one is drawn (14px text, 8px padding, border).
 const ROW_H_GUESS: f32 = 38.0;
 
-const PLACEHOLDER: &str = "What is this property for? Agents read this.";
 
 /// One property panel's state (GPUI's `PropertyPanel` entity).
 struct PropertyPanelState {
@@ -179,29 +177,10 @@ fn load(s: &mut State, id: &str) -> bool {
         "" => current_space_id(s),
         c => c.to_string(),
     };
-    let default = s
-        .store
-        .channels
-        .first()
-        .map(|c| c.id.clone())
-        .unwrap_or_default();
-    let space_filter = if own == default {
-        json!({ "key": "channel", "condition": "in", "value": [own, ""] })
-    } else {
-        json!({ "key": "channel", "condition": "equal", "value": own })
-    };
-    let task = api::query_all(
-        json!({ "filters": [{ "key": key, "condition": "notEmpty" }, space_filter] }),
-        s,
-    );
+    let task = holders(&key, &own, s);
     let id = id.to_string();
     s.rt.spawn(async move |cx| {
-        let Ok(records) = task.await else { return };
-        let mut rows: Vec<QueryRow> = records
-            .into_iter()
-            .filter(|r| r.id != id && r.type_key != "relation" && r.type_key != "type")
-            .collect();
-        rows.sort_by_key(|r| std::cmp::Reverse(r.updated_at));
+        let Ok(rows) = task.await else { return };
         cx.update(|s| {
             if let Some(p) = s.slot::<PropertyPanels>().0.get_mut(&id) {
                 p.rows = rows;
@@ -211,79 +190,6 @@ fn load(s: &mut State, id: &str) -> bool {
     })
     .detach();
     false
-}
-
-/// Object ids a link value names.
-fn linked_ids(v: Option<&Value>) -> Vec<String> {
-    let Some(v) = v else { return vec![] };
-    if let Some(l) = v.link_value.as_ref().filter(|l| !l.target_id.is_empty()) {
-        return vec![l.target_id.clone()];
-    }
-    v.items()
-        .iter()
-        .filter_map(|i| i.link_value.as_ref().map(|l| l.target_id.clone()))
-        .filter(|s| !s.is_empty())
-        .collect()
-}
-
-fn option_texts(v: Option<&Value>) -> Vec<String> {
-    let Some(v) = v else { return vec![] };
-    if let Some(s) = &v.string_value {
-        return if s.is_empty() {
-            vec![]
-        } else {
-            vec![s.clone()]
-        };
-    }
-    v.items()
-        .iter()
-        .filter_map(|i| i.string_value.clone())
-        .filter(|s| !s.is_empty())
-        .collect()
-}
-
-fn fmt(v: Option<&Value>, format: &str) -> String {
-    let Some(v) = v else { return String::new() };
-    if format == "repeat" {
-        return String::new();
-    }
-    if let Some(b) = v.bool_value {
-        return if b { "☑" } else { "☐" }.into();
-    }
-    if let Some(s) = &v.string_value {
-        return s.clone();
-    }
-    if let Some(n) = v.int_value {
-        return if format == "date" {
-            show_date(n)
-        } else {
-            n.to_string()
-        };
-    }
-    if let Some(f) = v.float_value {
-        return number_text(f);
-    }
-    if v.values_value.is_some() {
-        return v
-            .items()
-            .iter()
-            .map(|i| {
-                i.string_value
-                    .clone()
-                    .or_else(|| i.link_value.as_ref().map(|l| prefix(&l.target_id, 8)))
-                    .unwrap_or_default()
-            })
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(", ");
-    }
-    if let Some(l) = &v.link_value {
-        return prefix(&l.target_id, 8);
-    }
-    if let Some(l) = &v.list_value {
-        return l.values.join(", ");
-    }
-    String::new()
 }
 
 /// A cell opening an object: the kit link in Roostr's look, the cell's own
@@ -373,7 +279,7 @@ pub fn property_panel(
         Textarea::new("pp-definition", &st.definition)
             .on_edit(move |s: &mut State| &mut panel(s, &lens_id).definition)
             .on_change(move |s: &mut State, _| panel(s, &change_id).dirty = true)
-            .placeholder(PLACEHOLDER)
+            .placeholder(DEFINITION_HINT)
             .appearance(false)
             .text_size(13.5)
             .text_color(t.fg)
@@ -503,7 +409,7 @@ pub fn property_panel(
                 .truncate(),
         ));
         let v = r.fields.get(&key);
-        let ids = linked_ids(v);
+        let ids = if format == "object" { object_ids(v) } else { Vec::new() };
         let mut value = row().padding(8.0).center_y().clip_soft(0.0);
         if !ids.is_empty() {
             for id in ids {
@@ -530,7 +436,7 @@ pub fn property_panel(
                 );
             }
         } else if chipped {
-            for o in option_texts(v) {
+            for o in plain_list(v) {
                 let color = options
                     .iter()
                     .find(|x| x.text == o)
@@ -540,7 +446,7 @@ pub fn property_panel(
             }
         } else {
             value = value.child(
-                text(fmt(v, &format))
+                text(value_line(v, &format))
                     .font(ty::ui(14.0))
                     .color(t.fg)
                     .truncate(),
@@ -608,29 +514,4 @@ fn shows_under(t: &Theme, object_id: &str, current: crate::role::Role) -> El {
         picker = picker.child(chip);
     }
     picker
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn formats_values_like_the_web_table() {
-        assert_eq!(fmt(None, "shorttext"), "");
-        assert_eq!(fmt(Some(&Value::string("hi")), "shorttext"), "hi");
-        assert_eq!(fmt(Some(&Value::string("x")), "repeat"), "");
-        let n = Value {
-            float_value: Some(2.5),
-            ..Value::default()
-        };
-        assert_eq!(fmt(Some(&n), "number"), number_text(2.5));
-        let b = Value {
-            bool_value: Some(true),
-            ..Value::default()
-        };
-        assert_eq!(fmt(Some(&b), "checkbox"), "☑");
-        assert!(option_texts(Some(&Value::string(""))).is_empty());
-        assert_eq!(option_texts(Some(&Value::string("Done"))), vec!["Done"]);
-        assert!(linked_ids(None).is_empty());
-    }
 }

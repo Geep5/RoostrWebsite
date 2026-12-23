@@ -427,6 +427,41 @@ pub fn date_label(ms: i64) -> String {
     roostr_core::dates::show_date_with(ms, roostr_core::dates::DateStyle::MonthDayYear)
 }
 
+/// Whether an undone object's due day is past: due today is not late yet.
+pub fn overdue(fields: &Fields, now: i64) -> bool {
+    let day = |ms: i64| {
+        chrono::DateTime::from_timestamp_millis(ms).map(|at| at.with_timezone(&chrono::Local).date_naive())
+    };
+    let due = fields.get("due_date").and_then(Value::as_int).filter(|ms| *ms != 0);
+    let done = fields.get("done").and_then(|d| d.bool_value) == Some(true);
+    !done && due.is_some_and(|due| day(due) < day(now))
+}
+
+/// Where Open takes a web address, an email or a phone number; none for an empty value and
+/// for a property of another kind.
+pub fn href(format: &str, value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    match format {
+        "email" => Some(format!("mailto:{value}")),
+        "phone" => Some(format!("tel:{value}")),
+        "url" if value.starts_with("http://") || value.starts_with("https://") => Some(value.into()),
+        "url" => Some(format!("https://{value}")),
+        _ => None,
+    }
+}
+
+/// How a Skill becomes a Jev Skill, in Markdown; shown on one that has no software.
+pub const SKILL_HELP: &str = "Give this Skill an **Answer** to make it a Jev Skill: its page becomes the question (a numbered list of levels for a Score, bullets for a Choice, `Yes:` / `No:` lines for Yes or no), and agents that have it in their Skills run it with `jev_score`, filling **Writes to** (default: this Skill's name). They need a TypeSafe credential.";
+
+/// Today a Repeat run is what triggers a phone alert: a ticked one without says so.
+pub fn alert_hint(key: &str, fields: &Fields) -> Option<&'static str> {
+    let on = key == "mobile_alert" && fields.get(key).and_then(|v| v.bool_value) == Some(true);
+    (on && repeat_of(fields).is_none()).then_some("Alerts on each Repeat run; this has no Repeat")
+}
+
 /// `Number(raw)` for a typed number ("" is not a value here: onchange of an emptied box is ignored).
 pub fn parse_js_number(raw: &str) -> Option<f64> {
     let t = raw.trim();
@@ -525,4 +560,30 @@ pub fn view_keys(object: &Object, s: &mut State) -> Task<HashSet<String>> {
         }
         keys
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_from_the_day_after() {
+        let day = 86_400_000;
+        let now = chrono::Utc::now().timestamp_millis();
+        let due = |ms, done| Fields::from([("due_date".into(), Value::int(ms)), ("done".into(), Value::bool(done))]);
+        assert!(overdue(&due(now - day, false), now));
+        assert!(!overdue(&due(now - day, true), now));
+        assert!(!overdue(&due(now, false), now));
+        assert!(!overdue(&due(0, false), now));
+    }
+
+    #[test]
+    fn what_open_opens() {
+        assert_eq!(href("url", "roostr.space").as_deref(), Some("https://roostr.space"));
+        assert_eq!(href("url", "http://a.b").as_deref(), Some("http://a.b"));
+        assert_eq!(href("email", " a@b.c ").as_deref(), Some("mailto:a@b.c"));
+        assert_eq!(href("phone", "+1 555").as_deref(), Some("tel:+1 555"));
+        assert_eq!(href("url", " "), None);
+        assert_eq!(href("shorttext", "a.b"), None);
+    }
 }

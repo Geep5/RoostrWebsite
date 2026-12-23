@@ -997,7 +997,7 @@ pub(crate) fn pill(label: String, color: &str) -> AnyElement {
         .into_element()
 }
 
-fn hue(hue: options::Hue) -> Hue {
+pub(crate) fn hue(hue: options::Hue) -> Hue {
     use options::Hue as Of;
     match hue {
         Of::Gray => palette::GRAY,

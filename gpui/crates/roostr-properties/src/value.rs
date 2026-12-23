@@ -931,18 +931,12 @@ fn body(s: &State, t: &Theme, layer: &mut Vec<El>, p: &Rc<Props>, ed: &ValueEdit
         }
         "url" | "email" | "phone" => {
             let value = text_of(p.value.as_ref());
-            let href = match format {
-                "email" => format!("mailto:{value}"),
-                "phone" => format!("tel:{value}"),
-                _ if value.starts_with("http://") || value.starts_with("https://") => value.clone(),
-                _ => format!("https://{value}"),
-            };
             let mut line = row()
                 .items_center()
                 .gap(6.0)
                 .w_full()
                 .child(text_field(t, p, ed).grow(1.0));
-            if !value.is_empty() {
+            if let Some(href) = href(format, &value) {
                 line = line.child(
                     Button::new("open")
                         .ghost()

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use futures::StreamExt as _;
-use nsh_base::{ColorPickerEvent, button, color_area, color_picker, color_slider, dialog, input, theme};
+use nsh_base::{button, dialog, input, theme};
 use nsh_core::prelude::*;
 use roostr_account::compare::compare;
 use roostr_account::export::{ExportFormat, export_all};
@@ -15,6 +15,7 @@ use roostr_core::serving::{MachineRow, fetch_machines, machine_name};
 use roostr_core::devices::{self, DeviceRecord};
 use roostr_core::daemon_api::DaemonApi;
 use roostr_core::lite::VaultEstimate;
+use roostr_core::color::DEFAULT_CHAT_COLOR;
 use roostr_core::mode::{self, Mode};
 use roostr_core::sync_status::{progress_text, sync_progress};
 use roostr_core::types::SyncPhase;
@@ -335,11 +336,6 @@ pub(crate) fn face(picture: String, size: f32) -> AnyElement {
     }
 }
 
-pub(crate) fn hex(color: &str) -> Option<AdaptiveColor> {
-    let hex = roostr_core::color::normalize_hex(color)?;
-    Some(rgb(u32::from_str_radix(&hex[1..], 16).ok()?).into())
-}
-
 fn appearance() -> impl IntoElement {
     let kept = signal(peek(|s| s.ui.theme_name().to_owned()));
     let pick = move |name: &'static str, label: &'static str| {
@@ -391,78 +387,22 @@ fn appearance() -> impl IntoElement {
 
 /// The chat color: picked, or typed as a hex color.
 fn chat_color() -> impl IntoElement {
-    let stored = computed(|| read(|s| s.store.chat_color.clone()));
-    // What is being picked, before it is kept.
-    let picking = signal(None::<Hsla>);
-    let open = signal(false);
-    let state = signal(String::new());
-    let save = move |raw: String| {
-        let saved = act(|s| api::user_prefs::set_chat_color(&raw, s));
-        spawn(async move {
-            match saved.await {
-                Ok(hex) => {
-                    act(|s| s.store.chat_color = hex);
-                    state.set(String::new());
+    let now = computed(|| read(|s| Some(s.store.chat_color.clone()).filter(|c| c != DEFAULT_CHAT_COLOR)).unwrap_or_default());
+    let trouble = signal(String::new());
+    let save = move |hex: String| {
+        let hex = if hex.is_empty() { DEFAULT_CHAT_COLOR.to_owned() } else { hex };
+        let saved = act(|s| api::user_prefs::set_chat_color(&hex, s));
+        trouble.try_set(String::new());
+        Owner::detached().run(|| {
+            spawn(async move {
+                match saved.await {
+                    Ok(hex) => act(|s| s.store.chat_color = hex),
+                    Err(why) => drop(trouble.try_set(why.to_string())),
                 }
-                Err(why) => state.set(why.to_string()),
-            }
-            picking.set(None);
+            })
         });
     };
-    let draft = signal(stored.get_untracked());
-    effect(move || {
-        let now = stored.get();
-        spawn(async move { draft.set(now) });
-    });
-    let color = move || match picking.get() {
-        Some(color) => color.into(),
-        None => stored.with(|c| hex(c)).unwrap_or(theme().primary),
-    };
-    let sign = view().size(px(30.0)).rounded(px(15.0)).bg(color).label("Pick a color");
-    let picker = move || {
-        let first = untracked(|| nsh_core::prelude::color(color()));
-        view().p(px(10.0)).child(
-            color_picker()
-                .default_value(first)
-                .on_change(move |e: &ColorPickerEvent| {
-                    if let ColorPickerEvent::Change(color, _) = e {
-                        picking.set(Some(*color));
-                    }
-                })
-                .on_change_end(move |e: &ColorPickerEvent| {
-                    if let ColorPickerEvent::ChangeEnd(_, written) = e {
-                        save(written.to_string());
-                    }
-                })
-                .gap(px(10.0))
-                .child(
-                    color_area()
-                        .accessibility_label("Shade")
-                        .w(px(220.0))
-                        .h(px(130.0))
-                        .rounded(px(8.0))
-                        .thumb_style(|s| s.size(px(14.0)).rounded(px(7.0)).border_2().border_color(white())),
-                )
-                .child(
-                    color_slider()
-                        .color_space(nsh_base::ColorSpace::Hsb)
-                        .channel(nsh_base::ColorChannel::Hue)
-                        .accessibility_label("Color")
-                        .w(px(220.0))
-                        .h(px(16.0))
-                        .justify_center()
-                        .track_style(|s| s.h(px(10.0)).rounded(px(5.0)))
-                        .thumb_style(|s| s.size(px(14.0)).rounded(px(7.0)).border_2().border_color(white())),
-                ),
-        )
-    };
-    let usual = move || stored.with(|c| roostr_core::color::normalize_hex(c).as_deref() == Some(roostr_core::color::DEFAULT_CHAT_COLOR));
-    line()
-        .child(popped(open, sign, picker))
-        .child(field(draft, "Color", save).w(px(130.0)))
-        .child(quiet("Save", move || save(draft.get_untracked())))
-        .child(when(move || !usual(), move || quiet("Reset", move || save(roostr_core::color::DEFAULT_CHAT_COLOR.to_owned()))))
-        .child(says(state, true))
+    view().child(crate::color::picker(now, "Roostr's own", DEFAULT_CHAT_COLOR, save)).child(says(trouble, true))
 }
 
 fn account() -> impl IntoElement {

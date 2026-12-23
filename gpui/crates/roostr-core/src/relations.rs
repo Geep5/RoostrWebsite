@@ -3,6 +3,7 @@
 
 use anyhow::Result;
 use roostr_rt::Task;
+use serde_json::{Value as Json, json};
 
 use crate::store::Store;
 use crate::types::{Fields, RelationDef, Value, field_str};
@@ -96,6 +97,15 @@ pub fn space_relations<'a>(relations: &'a [RelationDef], space_id: &str) -> Vec<
         }
     }
     out
+}
+
+/// The query filter for `space`'s objects; those with no space are the first one's.
+pub fn space_filter(space: &str, store: &Store) -> Json {
+    if store.channels.first().is_some_and(|c| c.id == space) {
+        json!({ "key": "channel", "condition": "in", "value": [space, ""] })
+    } else {
+        json!({ "key": "channel", "condition": "equal", "value": space })
+    }
 }
 
 /// The active space id, falling back to the default (oldest) space.

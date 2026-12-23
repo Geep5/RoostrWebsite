@@ -5428,6 +5428,7 @@ dependencies = [
  "roostr-core",
  "roostr-host",
  "roostr-properties",
+ "roostr-props",
  "roostr-rt",
  "roostr-ui",
  "roostr-views",

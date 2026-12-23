@@ -9,6 +9,7 @@ use roostr_views::query::DataViewKind;
 use crate::editor::editor;
 use crate::head::head;
 use crate::live::{act, later, read};
+use crate::property::{property_page, type_settings};
 use crate::settings::{hint, quiet};
 use crate::table;
 
@@ -67,12 +68,13 @@ fn body(id: &str, kind: Kind) -> AnyElement {
         Kind::Type => records(id, DataViewKind::Type).into_element(),
         Kind::Query => records(id, DataViewKind::Query).into_element(),
         Kind::Collection => records(id, DataViewKind::Collection).into_element(),
-        Kind::Relation => editor(&id, false).into_element(),
+        Kind::Relation => view().flex_1().child(head(id.clone(), dismiss_keyboard)).child(property_page(id)).into_element(),
         Kind::Document { read_only } => editor(&id, read_only).into_element(),
     }
 }
 
 /// A page that is a table, a board, a gallery or a calendar of objects.
 fn records(id: String, kind: DataViewKind) -> impl IntoElement {
-    view().flex_1().child(head(id.clone(), dismiss_keyboard)).child(table::table(id, kind))
+    let settings = (kind == DataViewKind::Type).then(|| type_settings(id.clone()));
+    view().flex_1().child(head(id.clone(), dismiss_keyboard)).child(settings).child(table::table(id, kind))
 }

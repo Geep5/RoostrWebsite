@@ -13,19 +13,18 @@ use roostr_core::objects::{object_icon, relation_emoji};
 use roostr_core::options::status_icon;
 use roostr_core::page_find;
 use roostr_core::relations::{current_space_id, object_space_id, space_relations};
-use roostr_core::serving::{
-    MachineRow, machine_name, resolve_serving, served_by_machine_id, serving_copy,
-};
-use roostr_core::types::{field_str, is_builtin_tool, is_locked_tool, repeat_of};
+use roostr_core::serving::{MachineRow, fetch_machines};
+use roostr_core::types::{field_str, is_locked_tool, repeat_of};
 use roostr_core::{
-    Fields, Object, QueryRow, RelationDef, Route, State, StoreEvent, Value, api, nav,
+    Fields, Object, RelationDef, Route, State, StoreEvent, Value, api, nav,
 };
 use roostr_rt::Task;
 use roostr_ui::ty::Weights as _;
 use roostr_ui::{Glyph, Theme, checkbox, checkbox_display, glyph, motion, radius, ty};
 use rune::{Color, Cursor, Cx, El, Span, TextHighlight, col, el, rich, row, text};
+use roostr_props::health::{self, Note};
+use roostr_props::judged::{self, Judged, judged};
 use roostr_props::repeat::NO_REPEAT;
-use serde_json::json;
 
 use crate::capability::{
     capability_status, capability_status_badge, capability_status_text, open_capability_status,
@@ -44,29 +43,9 @@ use crate::value::{PropertyValue, commit_pending};
 use crate::widgets::{below, enter, icon_text_el, placeholder, pop_shadow, prefix, tip, ui_glyph};
 
 const REPEAT_KEY: &str = "__repeat__";
-const SKILL_HELP: &str = "Give this Skill an **Answer** to make it a Jev Skill: its page becomes the question (a numbered list of levels for a Score, bullets for a Choice, `Yes:` / `No:` lines for Yes or no), and agents that have it in their Skills run it with `jev_score`, filling **Writes to** (default: this Skill's name). They need a TypeSafe credential.";
 
 
 
-
-/// A Jev note on a value: text, tooltip, the Skill that set it.
-struct Judged {
-    text: String,
-    title: String,
-    skill_id: String,
-}
-
-struct ToolInfo {
-    name: String,
-    error: String,
-    builtin: bool,
-}
-
-struct SkillInfo {
-    name: String,
-    key: String,
-    machines: Vec<String>,
-}
 
 /// One object's pane state (GPUI's `PropertiesPane` entity).
 #[derive(Default)]
@@ -78,13 +57,8 @@ struct PaneState {
     view_keys: HashSet<String>,
     serving: Option<(String, bool)>,
     machines: Vec<MachineRow>,
-    skills: HashMap<String, SkillInfo>,
-    tools: HashMap<String, ToolInfo>,
-    tools_key: String,
-    credentials: HashMap<String, QueryRow>,
-    credentials_key: String,
-    gone_agents: HashSet<String>,
-    missing_agents_key: String,
+    /// The state of what each of [`health::KEYS`] links, by that key.
+    notes: HashMap<&'static str, HashMap<String, Note>>,
     /// The object state the async lookups were last run for.
     loaded_for: Option<(String, i64)>,
     asking: String,
@@ -155,175 +129,28 @@ fn refresh_lookups(s: &mut State, id: &str) {
     })
     .detach();
 
-    // Serving (served_by names the machine and carries the warning), then skills.
-    let serving = resolve_serving(&object.id, s);
-    let skills = api::query_all(json!({ "type": "skill" }), s);
-    let caps = api::query_all(json!({ "type": "capability" }), s);
+    // Serving (served_by names the machine and carries the warning), then the state of what it links.
+    let serving = health::serving(&object.id, s);
+    let machines = fetch_machines(s);
     let oid = object.id.clone();
     s.rt.spawn(async move |cx| {
-        let resolved = serving.await;
-        let machines = resolved
-            .as_ref()
-            .map(|(_, m)| m.clone())
-            .unwrap_or_default();
+        let (serving, machines) = (serving.await, machines.await);
         cx.update(|s| {
             if let Some(p) = pane_mut(s, &oid) {
-                p.serving = resolved.as_ref().ok().map(|(sv, m)| {
-                    let copy = serving_copy(sv, m);
-                    (copy.text, copy.warning)
-                });
-                p.machines = machines.clone();
-            }
-        });
-        let (Ok(skills), Ok(caps)) = (skills.await, caps.await) else {
-            return;
-        };
-        let mut working: HashMap<String, Vec<String>> = HashMap::new();
-        for c in &caps {
-            let m = served_by_machine_id(&c.fields, &machines);
-            let key = field_str(&c.fields, "key").to_string();
-            if m.is_empty() || key.is_empty() || field_str(&c.fields, "status") != "active" {
-                continue;
-            }
-            let name = machine_name(&machines, &m);
-            let list = working.entry(key).or_default();
-            if !list.contains(&name) {
-                list.push(name);
-            }
-        }
-        let map = skills
-            .into_iter()
-            .map(|sk| {
-                let key = field_str(&sk.fields, "key").to_string();
-                let name = match field_str(&sk.fields, "name") {
-                    "" if key.is_empty() => "Skill".to_string(),
-                    "" => key.clone(),
-                    n => n.to_string(),
-                };
-                let machines = if key.is_empty() {
-                    vec![]
-                } else {
-                    working.get(&key).cloned().unwrap_or_default()
-                };
-                (
-                    sk.id,
-                    SkillInfo {
-                        name,
-                        key,
-                        machines,
-                    },
-                )
-            })
-            .collect();
-        cx.update(|s| {
-            if let Some(p) = pane_mut(s, &oid) {
-                p.skills = map;
+                p.serving = serving.ok();
+                p.machines = machines.map(|(_, m)| m).unwrap_or_default();
             }
         });
     })
     .detach();
-
-    // The Tool objects the tools row links, so a broken one shows as such.
-    let tool_ids = plain_list(object.field("tools"));
-    let tools_key = tool_ids.join(",");
-    let pane = pane_mut(s, id).expect("open pane");
-    if tools_key != pane.tools_key || pane.tools.is_empty() {
-        pane.tools_key = tools_key;
-        let task = (!tool_ids.is_empty()).then(|| {
-            api::query_all(
-                json!({ "filters": [{ "key": "id", "condition": "in", "value": tool_ids }] }),
-                s,
-            )
-        });
+    for key in health::KEYS {
+        let found = health::look(key, plain_list(object.field(key)), s);
         let oid = object.id.clone();
         s.rt.spawn(async move |cx| {
-            let rows = match task {
-                Some(t) => t.await.unwrap_or_default(),
-                None => vec![],
-            };
-            let map = rows
-                .into_iter()
-                .map(|r| {
-                    let name = match field_str(&r.fields, "name") {
-                        "" => "Tool".to_string(),
-                        n => n.to_string(),
-                    };
-                    let info = ToolInfo {
-                        name,
-                        error: field_str(&r.fields, "error").to_string(),
-                        builtin: is_builtin_tool(&r.fields),
-                    };
-                    (r.id, info)
-                })
-                .collect();
+            let Ok(found) = found.await else { return };
             cx.update(|s| {
                 if let Some(p) = pane_mut(s, &oid) {
-                    p.tools = map;
-                }
-            });
-        })
-        .detach();
-    }
-
-    // The credential objects the credentials row links, for their status.
-    let cred_ids = plain_list(object.field("credentials"));
-    let cred_key = cred_ids.join(",");
-    let pane = pane_mut(s, id).expect("open pane");
-    if cred_key != pane.credentials_key || pane.credentials.is_empty() {
-        pane.credentials_key = cred_key;
-        let task = (!cred_ids.is_empty()).then(|| {
-            api::query_all(
-                json!({ "filters": [{ "key": "id", "condition": "in", "value": cred_ids }] }),
-                s,
-            )
-        });
-        let oid = object.id.clone();
-        s.rt.spawn(async move |cx| {
-            let rows = match task {
-                Some(t) => t.await.unwrap_or_default(),
-                None => vec![],
-            };
-            cx.update(|s| {
-                if let Some(p) = pane_mut(s, &oid) {
-                    p.credentials = rows.into_iter().map(|r| (r.id.clone(), r)).collect();
-                }
-            });
-        })
-        .detach();
-    }
-
-    // Agents the agent row links that this device does not list: deleted, or not downloaded yet.
-    let missing: Vec<String> = plain_list(object.field("agent"))
-        .into_iter()
-        .filter(|a| s.store.agent(a).is_none())
-        .collect();
-    let missing_key = missing.join(",");
-    let pane = pane_mut(s, id).expect("open pane");
-    if missing_key != pane.missing_agents_key {
-        pane.missing_agents_key = missing_key;
-        let ledger = s.store.fetch_object("__vanished__");
-        let fetches: Vec<_> = missing
-            .iter()
-            .map(|a| (a.clone(), s.store.fetch_object(a)))
-            .collect();
-        let oid = object.id.clone();
-        s.rt.spawn(async move |cx| {
-            let ledger = ledger.await.map(|o| o.fields).unwrap_or_default();
-            let mut gone = HashSet::new();
-            for (a, fetch) in fetches {
-                if ledger.contains_key(&format!("vanished:{a}")) {
-                    gone.insert(a);
-                    continue;
-                }
-                if let Ok(o) = fetch.await
-                    && o.deleted
-                {
-                    gone.insert(a);
-                }
-            }
-            cx.update(|s| {
-                if let Some(p) = pane_mut(s, &oid) {
-                    p.gone_agents = gone;
+                    p.notes.insert(key, found);
                 }
             });
         })
@@ -383,65 +210,19 @@ fn refresh_lookups(s: &mut State, id: &str) {
 
 
 
-fn judged(s: &State, object: &Object, key: &str) -> Option<Judged> {
-    let e = object.field("judged")?.entries()?.get(key)?.entries()?;
-    let text = if let Some(p) = e.get("probability").and_then(|v| v.float_value) {
-        format!("{}% yes", (p * 100.).round())
-    } else {
-        let c = e.get("confidence").and_then(|v| v.float_value)?;
-        format!("{}% sure", (c * 100.).round())
-    };
-    let skill_id = e
-        .get("skill")
-        .and_then(|v| v.string_value.clone())
-        .unwrap_or_default();
-    let skill = s
-        .store
-        .summary(&skill_id)
-        .map(|s| s.name.clone())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "a Jev Skill".into());
-    let agent = e
-        .get("agent")
-        .and_then(|v| v.as_str())
-        .and_then(|a| s.store.agent(a))
-        .map(|a| a.name.clone());
-    let at = e.get("at").and_then(|v| v.int_value).filter(|a| *a != 0);
-    let title = format!(
-        "Set by {skill}{}{}",
-        agent.map(|a| format!(" ({a})")).unwrap_or_default(),
-        at.map(|a| format!(" · {}", roostr_props::repeat::fmt_long(a)))
-            .unwrap_or_default()
-    );
-    Some(Judged {
-        text,
-        title,
-        skill_id,
-    })
-}
-
 fn ask_again(s: &mut State, id: &str, key: &str) {
-    let Some(h) = s.harness.clone() else {
-        if let Some(p) = pane_mut(s, id) {
-            p.ask_error = "Roostr isn't running on this computer.".into();
-        }
-        return;
-    };
+    let task = judged::ask_again(id, key, s);
     let Some(p) = pane_mut(s, id) else { return };
     p.asking = key.to_string();
     p.ask_error.clear();
-    let body = json!({ "object": id, "key": key });
-    let task =
-        s.rt.background(async move { h.post_json("/jev/again", &body).await });
     let id = id.to_string();
     s.rt.spawn(async move |cx| {
         let result = task.await;
         cx.update(|s| {
             let Some(p) = pane_mut(s, &id) else { return };
             p.asking.clear();
-            match result {
-                Err(e) => p.ask_error = e.to_string(),
-                Ok(_) => crate::credentials::changed(&id, s),
+            if let Err(e) = result {
+                p.ask_error = e.to_string();
             }
         });
     })
@@ -1012,13 +793,7 @@ fn row_values(s: &State, c: &RowCx, rel: &RelationDef) -> Vec<String> {
             .pane
             .serving
             .iter()
-            .map(|(line, _)| serving_text(line))
-            .collect();
-    }
-    if key == "credentials" {
-        return list
-            .iter()
-            .map(|id| credential_chip(s, c.pane, id).0)
+            .map(|(line, _)| line.clone())
             .collect();
     }
     if key == "agent" {
@@ -1027,8 +802,8 @@ fn row_values(s: &State, c: &RowCx, rel: &RelationDef) -> Vec<String> {
             .map(|id| agent_chip_name(s, c.pane, id))
             .collect();
     }
-    if key == "skills" || key == "tools" {
-        return list.iter().map(|id| listed_name(c.pane, key, id)).collect();
+    if key == "credentials" || key == "skills" || key == "tools" {
+        return list.iter().map(|id| listed_name(s, c.pane, key, id)).collect();
     }
     if rel.format == "object" {
         return list.iter().map(|id| object_chip_name(s, id)).collect();
@@ -1040,59 +815,15 @@ fn row_values(s: &State, c: &RowCx, rel: &RelationDef) -> Vec<String> {
     vec![shown]
 }
 
-/// The served-by row's line, without its lead-in.
-fn serving_text(line: &str) -> String {
-    line.strip_prefix("served by ").unwrap_or(line).to_string()
-}
-
-/// A credential chip's name, tone (`""`, `"ok"`, `"warn"`, `"pending"`) and tooltip.
-fn credential_chip(s: &State, pane: &PaneState, id: &str) -> (String, &'static str, String) {
-    match pane.credentials.get(id) {
-        None => (
-            s.store
-                .summary(id)
-                .map(|o| o.name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| format!("{}…", prefix(id, 8))),
-            "",
-            "Credential".to_string(),
-        ),
-        Some(row) => {
-            let status = match field_str(&row.fields, "status") {
-                "" => "missing",
-                st => st,
-            };
-            let name = [
-                field_str(&row.fields, "name"),
-                field_str(&row.fields, "service"),
-            ]
-            .into_iter()
-            .find(|x| !x.is_empty())
-            .unwrap_or("Credential")
-            .to_string();
-            let who = [
-                field_str(&row.fields, "account"),
-                field_str(&row.fields, "service"),
-            ]
-            .into_iter()
-            .find(|x| !x.is_empty())
-            .unwrap_or("");
-            let tone = if status == "active" {
-                "ok"
-            } else if status == "broken" {
-                "warn"
-            } else {
-                "pending"
-            };
-            (name, tone, format!("{who} · {}", status.replace('_', " ")))
-        }
-    }
+/// What is known of `id`, linked by the property `key`.
+fn note_of<'a>(pane: &'a PaneState, key: &str, id: &str) -> Option<&'a Note> {
+    pane.notes.get(key)?.get(id)
 }
 
 /// An agent chip's name: the agent's, its id's start once it is gone, else "Loading…".
 fn agent_chip_name(s: &State, pane: &PaneState, id: &str) -> String {
     let a = s.store.agent(id);
-    let gone = a.is_none() && pane.gone_agents.contains(id);
+    let gone = a.is_none() && note_of(pane, "agent", id).is_some();
     match a {
         Some(a) if !a.name.is_empty() => a.name.clone(),
         _ if gone => format!("{}…", prefix(id, 8)),
@@ -1100,14 +831,13 @@ fn agent_chip_name(s: &State, pane: &PaneState, id: &str) -> String {
     }
 }
 
-/// A skill's or tool's chip name (`key` is `skills` or `tools`).
-fn listed_name(pane: &PaneState, key: &str, id: &str) -> String {
-    let name = if key == "skills" {
-        pane.skills.get(id).map(|x| x.name.clone())
-    } else {
-        pane.tools.get(id).map(|x| x.name.clone())
-    };
-    name.unwrap_or_else(|| format!("{}…", prefix(id, 8)))
+/// A login's, skill's or tool's chip name.
+fn listed_name(s: &State, pane: &PaneState, key: &str, id: &str) -> String {
+    let held = || s.store.summary(id).map(|o| o.name.clone()).filter(|n| !n.is_empty());
+    note_of(pane, key, id)
+        .map(|n| n.name.clone())
+        .or_else(held)
+        .unwrap_or_else(|| health::short(id))
 }
 
 /// A linked object's chip name: its name, an agent's, else "Untitled".
@@ -1276,10 +1006,9 @@ fn render_row(
                 .on_change(move |s: &mut State, on: bool| save_value(s, &id, &k, Value::bool(on)))
                 .build(t),
         );
-        // Today a Repeat run is what triggers a phone alert: without one, say so.
-        if key == "mobile_alert" && on && roostr_core::types::repeat_of(&object.fields).is_none() {
+        if let Some(line) = alert_hint(&key, &object.fields) {
             value = value.child(
-                text("Alerts on each Repeat run; this has no Repeat")
+                text(line)
                     .key("mobile-alert-hint")
                     .font(ty::ui(12.))
                     .color(t.muted)
@@ -1335,9 +1064,8 @@ fn render_row(
     } else if key == "served_by" {
         match &c.pane.serving {
             Some((line, warning)) => {
-                let line = serving_text(line);
-                let marks = wash(0, &line);
-                let serving = text(line)
+                let marks = wash(0, line);
+                let serving = text(line.clone())
                     .key("serving")
                     .text_highlights(marks)
                     .font(ty::ui(13.0).lh(22.0))
@@ -1357,8 +1085,10 @@ fn render_row(
             value = value.child(empty());
         }
         for (i, id) in list.iter().enumerate() {
-            let (name, tone, title) = credential_chip(s, c.pane, id);
-            let warn = tone == "warn";
+            let name = listed_name(s, c.pane, &key, id);
+            let note = note_of(c.pane, &key, id);
+            let warn = note.is_some_and(|n| n.bad);
+            let title = note.map_or_else(|| "Credential".to_string(), |n| n.says.clone());
             let chip_el = chip(
                 t,
                 format!("credchip-{id}"),
@@ -1389,7 +1119,7 @@ fn render_row(
         }
         for (i, id) in list.iter().enumerate() {
             let a = s.store.agent(id);
-            let gone = a.is_none() && c.pane.gone_agents.contains(id);
+            let gone = a.is_none() && note_of(c.pane, "agent", id).is_some();
             let loading = a.is_none() && !gone;
             let title = match a {
                 Some(a) => format!("{} · agent", a.name),
@@ -1438,37 +1168,14 @@ fn render_row(
             value = value.child(empty());
         }
         for (i, id) in list.iter().enumerate() {
-            let (name, warn, title, g) = if key == "skills" {
-                let sk = c.pane.skills.get(id);
-                let ok = sk.is_some_and(|x| x.key.is_empty() || !x.machines.is_empty());
-                let warn = sk.is_some_and(|x| !x.key.is_empty()) && !ok;
-                let title = match sk {
-                    None => "Skill".to_string(),
-                    Some(x) if x.key.is_empty() => format!("{} · instructions", x.name),
-                    Some(x) if !x.machines.is_empty() => {
-                        format!("{} · working on {}", x.name, x.machines.join(", "))
-                    }
-                    Some(x) => format!("{} · not working on any computer yet", x.name),
-                };
-                (listed_name(c.pane, &key, id), warn, title, Glyph::PropSkill)
-            } else {
-                let tl = c.pane.tools.get(id);
-                let title = match tl {
-                    None => "Tool".to_string(),
-                    Some(x) if !x.error.is_empty() => format!("{} · {}", x.name, x.error),
-                    Some(x) => format!(
-                        "{} · {}",
-                        x.name,
-                        if x.builtin { "built-in tool" } else { "tool" }
-                    ),
-                };
-                (
-                    listed_name(c.pane, &key, id),
-                    tl.is_some_and(|x| !x.error.is_empty()),
-                    title,
-                    Glyph::PropTool,
-                )
+            let name = listed_name(s, c.pane, &key, id);
+            let note = note_of(c.pane, &key, id);
+            let warn = note.is_some_and(|n| n.bad);
+            let (kind, g) = match key.as_str() {
+                "skills" => ("Skill", Glyph::PropSkill),
+                _ => ("Tool", Glyph::PropTool),
             };
+            let title = note.map_or_else(|| kind.to_string(), |n| format!("{name} · {}", n.says));
             let rm_label = format!("Remove {name}");
             let marks = wash(i, &name);
             let chip_el = chip(
@@ -1552,11 +1259,7 @@ fn render_row(
                     .fill(hex),
             );
         }
-        let overdue = rel.format == "date"
-            && key == "due_date"
-            && v.and_then(Value::as_number)
-                .is_some_and(|ms| ms != 0. && (ms as i64) < now_ms())
-            && object.field("done").and_then(|d| d.bool_value) != Some(true);
+        let overdue = key == "due_date" && overdue(&object.fields, now_ms());
         let (line, marks) = if secret {
             ("••••••••".to_string(), Vec::new())
         } else {

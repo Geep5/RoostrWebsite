@@ -4,10 +4,8 @@
 
 use std::collections::HashMap;
 
-use roostr_core::objects::{builtin_glyph, kind_name, object_icon, type_glyph};
+use roostr_core::objects::{object_icon, type_glyph};
 use roostr_core::relations::current_space_id;
-use roostr_core::repeat::describe_repeat;
-use roostr_core::types::{guest_agents, repeat_of};
 use roostr_core::{Fields, Route, State, StoreEvent, api, lite_ui, nav};
 use roostr_ui::color::brighten;
 use roostr_ui::tags::badge_colors;
@@ -15,10 +13,10 @@ use roostr_ui::ty::Weights as _;
 use roostr_ui::{Button, Glyph, Theme, glyph, motion, radius, ty};
 use roostr_views::config::{sources as source_keys, sources_value};
 use rune::{Cursor, El, ScrollSpec, TextStyle, col, el, row, text};
-use serde_json::json;
+use roostr_props::meta::{self, Kind};
 
 use crate::suggest::{SuggestEvent, TypeSuggest, TypeSuggestState};
-use crate::widgets::{backdrop, below, hover_tint, icon_text_el, later, pop_shadow, prefix, tip};
+use crate::widgets::{backdrop, below, hover_tint, icon_text_el, later, pop_shadow, tip};
 
 #[derive(Clone)]
 struct Backlink {
@@ -83,16 +81,12 @@ fn on_store(s: &mut State, event: &StoreEvent) {
 /// Objects whose fields link to this one: the engine's `$links` (every
 /// link field, list of links and collection membership) holds the id.
 fn load_backlinks(s: &mut State, object_id: &str) {
-    let task = api::query_all(
-        json!({ "filters": [{ "key": "$links", "condition": "in", "value": [object_id] }] }),
-        s,
-    );
+    let task = meta::backlinks(object_id, s);
     let id = object_id.to_string();
     s.rt.spawn(async move |cx| {
         let Ok(records) = task.await else { return };
         let out: Vec<Backlink> = records
             .iter()
-            .filter(|r| r.id != id)
             .map(|r| Backlink {
                 id: r.id.clone(),
                 name: Some(roostr_core::field_str(&r.fields, "name"))
@@ -261,21 +255,7 @@ pub fn object_meta(
     };
     let space = object_space(&object.fields, s);
     let store = &s.store;
-    let type_def = store
-        .types
-        .iter()
-        .find(|t| t.key == object.type_key && t.space == space)
-        .cloned();
-    let type_icon = type_def
-        .as_ref()
-        .map(|t| t.icon.clone())
-        .filter(|i| !i.is_empty())
-        .unwrap_or_else(|| builtin_glyph(&object.type_key).to_string());
-    let type_name = type_def
-        .as_ref()
-        .map(|t| t.name.clone())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| kind_name(&object.type_key));
+    let Kind { id: type_id, icon: type_icon, name: type_name } = meta::kind(&object, &space, s);
     let lead = if type_icon.is_empty() {
         badge_glyph(t, Glyph::BadgeDot)
     } else {
@@ -308,49 +288,21 @@ pub fn object_meta(
         backdrop(layer, "meta-backdrop", move |s: &mut State| close(s, &id));
     }
 
-    line = line.child(match &type_def {
-        Some(td) => {
-            let id = td.id.clone();
+    line = line.child(match type_id {
+        Some(id) => {
             badge(t, "type", lead, type_name, true, "Type")
                 .on_press(move |s: &mut State| nav::navigate(Route::Object(id.clone()), s))
         }
         None => badge(t, "type", lead, type_name, false, "Type"),
     });
 
-    if let Some(rule) = repeat_of(&object.fields) {
-        let mut ids = guest_agents(&object.fields);
-        if let Some(a) = object.field("assignee") {
-            ids.extend(guest_agents(&Fields::from([(
-                "agent".to_string(),
-                a.clone(),
-            )])));
+    if let Some(r) = meta::runner(&object, s) {
+        let runs = r.id.is_some();
+        let mut b = badge(t, "runner", emoji(r.icon), r.name, runs, &r.says);
+        if let Some(id) = r.id {
+            b = b.on_press(move |s: &mut State| nav::navigate(Route::Object(id.clone()), s));
         }
-        let desc = describe_repeat(&rule);
-        line = line.child(match ids.first() {
-            Some(id) => {
-                let a = store.agent(id);
-                let icon = a
-                    .map(|a| a.icon.clone())
-                    .filter(|i| !i.is_empty())
-                    .unwrap_or_else(|| "🤖".into());
-                let name = a
-                    .map(|a| a.name.clone())
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| format!("{}…", prefix(id, 8)));
-                let target = id.clone();
-                let tooltip = format!("{name} runs this · {desc}");
-                badge(t, "runner", emoji(icon), name, true, &tooltip)
-                    .on_press(move |s: &mut State| nav::navigate(Route::Object(target.clone()), s))
-            }
-            None => badge(
-                t,
-                "runner",
-                emoji("↻".into()),
-                "Repeats".into(),
-                false,
-                &format!("Repeats · {desc} · no agent: add one to its Agent property"),
-            ),
-        });
+        line = line.child(b);
     }
 
     if object.type_key == "query" {
@@ -517,7 +469,7 @@ pub fn object_meta(
         let label = motion::rolling_text(
             t,
             format!("backlinks-count-{object_id}"),
-            format!("{n} backlink{}", if n == 1 { "" } else { "s" }),
+            meta::backlinks_label(n),
             n as f64,
             badge_font(),
             badge_colors(t, "").fg,
