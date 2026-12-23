@@ -22,7 +22,7 @@ use crate::chat::panel;
 use crate::editor::{Paper, change};
 use crate::into;
 use crate::links::block_at;
-use crate::shell::is_phone;
+use crate::shell::{margin, touch};
 
 const WIDTH: f32 = 22.0;
 
@@ -211,7 +211,7 @@ pub(crate) fn handle(paper: Paper, side: Side, scroller: ComponentRef<RichEditor
     let of = session.clone();
     let revision = revisions(&session, move || {
         // No mouse to follow: the block being written in.
-        if untracked(is_phone) && side.menu.with_untracked(Option::is_none) {
+        if untracked(touch) && side.menu.with_untracked(Option::is_none) {
             side.at.set(block_at(&of.state(), of.state().selection().from()));
         }
     });
@@ -272,11 +272,13 @@ pub(crate) fn handle(paper: Paper, side: Side, scroller: ComponentRef<RichEditor
         .child(
             view()
                 .absolute()
-                .left(move || px(place.get().map_or(0.0, |r| r.origin.x.0 - WIDTH - 4.0)))
+                // A phone's margin is narrower than the handle and its gap.
+                .left(move || px(place.get().map_or(0.0, |r| (r.origin.x.0 - WIDTH - 4.0).max(0.0))))
                 .top(move || px(place.get().map_or(0.0, |r| r.origin.y.0 + 1.0)))
                 .opacity(move || if place.with(Option::is_some) { 1.0_f32 } else { 0.0 })
-                .w(px(WIDTH))
+                .w(|| px(WIDTH.min(margin().0)))
                 .h(px(24.0))
+                .hit_slop(EdgeInsets { top: px(8.0), bottom: px(8.0), ..EdgeInsets::default() })
                 .items_center()
                 .justify_center()
                 .rounded(px(5.0))

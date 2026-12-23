@@ -69,7 +69,7 @@ pub(crate) fn head(id: String, enter: impl Fn() + 'static) -> View {
         .child(cover(id.clone()))
         .child(title(id.clone(), enter, trouble))
         .child(about(id.clone()))
-        .child(view().px(px(48.0)).child(says(trouble, true)))
+        .child(view().px(crate::shell::margin).child(says(trouble, true)))
         .child(notes(id))
 }
 
@@ -84,7 +84,7 @@ fn title(id: String, enter: impl Fn() + 'static, trouble: Signal<String>) -> imp
         .flex_row()
         .items_start()
         .gap(px(10.0))
-        .px(px(48.0))
+        .px(crate::shell::margin)
         .pt(px(28.0))
         .pb(px(12.0))
         .child(
@@ -178,7 +178,7 @@ fn notes(id: String) -> impl IntoElement {
     let lines = computed(move || read(|s| s.store.object(&id).map(|o| said(&o, s)).unwrap_or_default()));
     dynamic(move || {
         let lines = lines.get();
-        (!lines.is_empty()).then(|| view().gap(px(6.0)).px(px(48.0)).pb(px(12.0)).child(lines.into_iter().map(hint).collect::<Vec<_>>()))
+        (!lines.is_empty()).then(|| view().gap(px(6.0)).px(crate::shell::margin).pb(px(12.0)).child(lines.into_iter().map(hint).collect::<Vec<_>>()))
     })
 }
 

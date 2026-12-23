@@ -93,7 +93,7 @@ pub(crate) fn page(id: String) -> impl IntoElement {
             view()
                 .gap(px(16.0))
                 .max_w(px(820.0))
-                .px(px(48.0))
+                .px(crate::shell::margin)
                 .child(about(facts, got))
                 .child(when(move || facts.with(|f| !f.error.is_empty()), move || bad(move || facts.with(|f| f.error.clone()))))
                 .child(dynamic(move || {

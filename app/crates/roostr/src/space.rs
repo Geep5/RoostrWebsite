@@ -54,7 +54,7 @@ pub(crate) fn page(id: String) -> impl IntoElement {
         view()
             .gap(px(12.0))
             .max_w(px(720.0))
-            .px(px(48.0))
+            .px(crate::shell::margin)
             .pt(px(36.0))
             .pb(px(60.0))
             .child(crate::install::card())

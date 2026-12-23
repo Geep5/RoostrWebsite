@@ -118,10 +118,10 @@ pub(crate) fn board(id: String, holds: bool, with: Cards) -> impl IntoElement {
         .flex_1()
         .min_h(px(0.0))
         .child(when(move || asked() && !grouped(), || {
-            quiet("Choose what to group by under Layout.".to_owned()).p(px(48.0))
+            quiet("Choose what to group by under Layout.".to_owned()).p(crate::shell::margin)
         }))
         .child(when(grouped, move || {
-            scroll().horizontal().flex_1().child(view().flex_row().items_stretch().gap(px(10.0)).px(px(48.0)).pb(px(14.0)).child(each(
+            scroll().horizontal().flex_1().child(view().flex_row().items_stretch().gap(px(10.0)).px(crate::shell::margin).pb(px(14.0)).child(each(
                 columns,
                 |c| c.id.clone(),
                 move |column, _| lane(column.get_untracked(), rel, with),
@@ -247,7 +247,7 @@ pub(crate) fn month(id: String, holds: bool, with: Cards) -> impl IntoElement {
         .flex_1()
         .min_h(px(0.0))
         .gap(px(4.0))
-        .px(px(48.0))
+        .px(crate::shell::margin)
         .pb(px(14.0))
         .child(
             view()
@@ -333,7 +333,7 @@ pub(crate) fn gallery(id: String, holds: bool, with: Cards) -> impl IntoElement 
     let Cards { shown, menu, .. } = with;
     const LEAST: f32 = 190.0;
     let width = signal(px(800.0));
-    let across = computed(move || ((width.get().0 - 96.0) / LEAST).floor().max(1.0) as usize);
+    let across = computed(move || ((width.get().0 - 2.0 * crate::shell::margin().0) / LEAST).floor().max(1.0) as usize);
     let count = move || shown.with(|h| h.0.loaded.rows.len());
     view()
         .flex_1()
@@ -357,7 +357,7 @@ pub(crate) fn gallery(id: String, holds: bool, with: Cards) -> impl IntoElement 
                             None => view().flex_1().min_w(px(0.0)).p(px(11.0)).into_element(),
                         };
                         let line: Vec<AnyElement> = (first..first + n).map(row).collect();
-                        Some(view().flex_row().items_stretch().gap(px(10.0)).px(px(48.0)).pb(px(10.0)).child(line))
+                        Some(view().flex_row().items_stretch().gap(px(10.0)).px(crate::shell::margin).pb(px(10.0)).child(line))
                     })
                 })
             })

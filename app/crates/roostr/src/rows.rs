@@ -163,7 +163,7 @@ pub(crate) fn pick_box(id: String, name: String, picked: Picked, shown: Signal<S
         })
         .child(
             view()
-                .opacity(move || if on.get() { 1.0_f32 } else { 0.25 })
+                .opacity(move || if on.get() { 1.0_f32 } else if crate::shell::touch() { 0.5 } else { 0.25 })
                 .group_hover(|s| s.opacity(1.0))
                 .child(tick_box(move || on.get())),
         )

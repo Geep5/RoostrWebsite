@@ -12,6 +12,7 @@ use roostr_props::repeat::{self as rule, AFTER_FREQS, FREQS, date_of, fmt_long, 
 use crate::live::{act, peek, read};
 use crate::props::{day_picker, faint, plain, popped, run};
 use crate::settings::{hint, line, quiet, sure};
+use crate::shell::words;
 
 type Draft = Signal<roostr_core::repeat::RepeatDraft>;
 
@@ -75,7 +76,7 @@ fn editor(id: Rc<str>, open: Signal<bool>, trouble: Signal<String>) -> impl Into
         let d = draft.get();
         let wrong = rule::invalid(&d);
         if !wrong.is_empty() {
-            return Some(text(wrong).text_size(px(12.5)).text_color(|| theme().destructive).into_element());
+            return Some(text(wrong).text_size(|| words(12.5)).text_color(|| theme().destructive).into_element());
         }
         let runs: Vec<String> = preview(&d, last).into_iter().map(fmt_long).collect();
         let more = if d.after { "Every new message starts the wait again." } else { "…" };
@@ -107,7 +108,7 @@ fn labelled(name: impl IntoReactive<SharedString>, body: impl IntoElement) -> im
     view()
         .flex_row()
         .gap(px(8.0))
-        .child(text(name).text_size(px(12.0)).w(px(52.0)).pt(px(5.0)).text_color(|| theme().muted_foreground))
+        .child(text(name).text_size(|| words(12.0)).w(px(52.0)).pt(px(5.0)).text_color(|| theme().muted_foreground))
         .child(view().flex_1().min_w(px(0.0)).child(body))
 }
 
@@ -121,7 +122,7 @@ pub(crate) fn part(name: impl IntoReactive<SharedString>, on: impl Fn() -> bool 
         .border_1()
         .border_color(move || if on.get() { theme().primary } else { theme().border })
         .on_press(press)
-        .child(text(name).text_size(px(12.5)).text_color(move || if on.get() { theme().popover_foreground } else { theme().muted_foreground }))
+        .child(text(name).text_size(|| words(12.5)).text_color(move || if on.get() { theme().popover_foreground } else { theme().muted_foreground }))
 }
 
 /// A short field that says what was typed once it is left.
@@ -135,7 +136,7 @@ fn short(value: impl Fn() -> String + 'static, label: &'static str, set: impl Fn
         .px(px(7.0))
         .rounded(px(6.0))
         .bg(|| theme().muted)
-        .text_size(px(12.5))
+        .text_size(|| words(12.5))
         .text_color(|| theme().popover_foreground)
 }
 
@@ -270,7 +271,7 @@ fn times(draft: Draft) -> impl IntoElement {
                     button()
                         .accessibility_label("Add time")
                         .on_press(move || draft.update(|d| rule::add_time(d, k)))
-                        .child(text("+ Add time").text_size(px(12.0)).text_color(|| theme().muted_foreground)),
+                        .child(text("+ Add time").text_size(|| words(12.0)).text_color(|| theme().muted_foreground)),
                 );
                 let name = if cycle { format!("{} {}", period_name(unit.get()), k + 1) } else { "At".to_owned() };
                 labelled(name, row).into_element()

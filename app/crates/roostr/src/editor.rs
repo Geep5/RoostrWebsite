@@ -4,7 +4,7 @@
 //! written one edit at a time, in order, shortly after typing stops. Another device's changes
 //! come in once nothing here waits to be written.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use nsh_base::rich_editor::extensions::history;
 use nsh_base::rich_editor::model::{Fragment, Slice};
 use nsh_base::rich_editor::state::{EditorState, EditorStateConfig, TextSelection, Transaction};
 use nsh_base::rich_editor::view::{
-    EditorSession, RichEditor, RichEditorClasses, RichEditorPastedFiles, RichEditorTableMenu, SessionEventKind,
+    EditorSession, RichEditor, RichEditorClasses, RichEditorEvent, RichEditorPastedFiles, RichEditorTableMenu, SessionEventKind,
     rich_editor,
 };
 use nsh_base::theme;
@@ -33,9 +33,12 @@ use crate::handle::{Side, bar, handle, target};
 use crate::live::{act, peek, read};
 use crate::head::{TALL, head};
 use crate::shell::is_phone;
+use crate::sync_dot::sync_now;
 use crate::uploads::{self, dropped};
 use crate::{blockmenu, lines, links, notes, slash};
 
+/// How far down a page is pulled before it syncs.
+const PULL: f32 = 80.0;
 /// How long typing pauses before it is saved.
 const SAVE_AFTER: Duration = Duration::from_millis(350);
 
@@ -134,6 +137,7 @@ pub(crate) fn editor(id: &str, read_only: bool) -> impl IntoElement + use<> {
         .child(editing(crate::grid::edges(paper.clone()).into_element()));
     let (files, focus, blur) = (paper.clone(), paper.toggles.clone(), paper.toggles.clone());
     let (refocus, unfocus) = (session.clone(), session.clone());
+    let pulled = Cell::new(false);
     let written = rich_editor()
         .component_ref(&scroller)
         .editor(Some(session.clone()))
@@ -146,6 +150,15 @@ pub(crate) fn editor(id: &str, read_only: bool) -> impl IntoElement + use<> {
         })
         .on_focus(move |_: &()| focus.focus(true, &refocus))
         .on_blur(move |_: &()| blur.focus(false, &unfocus))
+        // The editor keeps its scroll view to itself, so a pull is known by how far it came.
+        .on_scroll(move |e: &RichEditorEvent| {
+            let RichEditorEvent::Scroll(offset, ..) = e else { return };
+            if offset.y <= px(-PULL) && !pulled.replace(true) {
+                sync_now();
+            } else if offset.y >= px(0.0) {
+                pulled.set(false);
+            }
+        })
         .on_table_menu(move |e: &RichEditorTableMenu| grips.set(Some(*e)))
         .auto_correct(true)
         .auto_capitalize(AutoCapitalize::Sentences)
@@ -215,7 +228,7 @@ fn look(top: f32, phone: bool) -> RichEditorClasses {
     let pairs = |list: &[(&str, &str)]| {
         Some(list.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect())
     };
-    classes.content = Some(format!("px-12 pt-[{top}px] pb-24 text-[15px] text-foreground").into());
+    classes.content = Some(format!("px-{} pt-[{top}px] pb-24 text-[{}px] text-foreground", if phone { 4 } else { 12 }, if phone { 16 } else { 15 }).into());
     classes.nodes = pairs(&[
         ("block", "py-[2px]"),
         // Too narrow for two columns, a phone shows them one under the other.

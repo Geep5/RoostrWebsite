@@ -38,7 +38,7 @@ pub(crate) fn about(id: String) -> impl IntoElement {
         .horizontal()
         .h(px(TALL))
         .flex_grow(0.0)
-        .child(view().h(px(28.0)).flex_row().items_center().gap(px(6.0)).px(px(48.0)).child(kind).child(runner).child(backlinks(id.clone())).child(held(id)))
+        .child(view().h(px(28.0)).flex_row().items_center().gap(px(6.0)).px(crate::shell::margin).child(kind).child(runner).child(backlinks(id.clone())).child(held(id)))
 }
 
 fn look() -> View {

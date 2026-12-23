@@ -19,7 +19,7 @@ use crate::links::block_at;
 use crate::live::{act, read};
 use crate::notes::{learn, misspelled, suggestions};
 use crate::props::{menu_row, plain};
-use crate::shell::is_phone;
+use crate::shell::{touch, words};
 use crate::slash::{ENTRIES, What};
 use crate::{grid, into, lines, pictures};
 
@@ -261,7 +261,7 @@ fn open(paper: Paper, menu: Menu, side: Side) -> impl IntoElement {
                 .w(px(240.0))
                 .label("Block menu")
                 .child((many > 1).then(|| {
-                    text(format!("{many} blocks")).text_size(px(12.0)).px(px(8.0)).py(px(4.0)).text_color(|| theme().primary)
+                    text(format!("{many} blocks")).text_size(|| words(12.0)).px(px(8.0)).py(px(4.0)).text_color(|| theme().primary)
                 }))
                 .child(
                     input()
@@ -272,10 +272,10 @@ fn open(paper: Paper, menu: Menu, side: Side) -> impl IntoElement {
                                 enter(row);
                             }
                         })
-                        .auto_focus(!untracked(is_phone))
+                        .auto_focus(!untracked(touch))
                         .placeholder("Find an action…")
                         .label("Find an action")
-                        .text_size(px(13.0))
+                        .text_size(|| words(13.0))
                         .text_color(|| theme().foreground)
                         .px(px(8.0))
                         .h(px(28.0)),
@@ -290,7 +290,7 @@ fn open(paper: Paper, menu: Menu, side: Side) -> impl IntoElement {
                             .child(each(groups, |g| g.0, move |g, _| {
                                 let (name, now) = g.get_untracked();
                                 menu_row(move || group.set(name)).justify_between().child(plain(name)).child(
-                                    text(format!("{now} ›")).text_size(px(12.0)).text_color(|| theme().muted_foreground),
+                                    text(format!("{now} ›")).text_size(|| words(12.0)).text_color(|| theme().muted_foreground),
                                 )
                             }))
                             .child(each(
@@ -300,7 +300,7 @@ fn open(paper: Paper, menu: Menu, side: Side) -> impl IntoElement {
                             ))
                             .child(when(move || found.with(Vec::is_empty), || {
                                 text("Nothing like that here.")
-                                    .text_size(px(13.0))
+                                    .text_size(|| words(13.0))
                                     .px(px(8.0))
                                     .py(px(6.0))
                                     .text_color(|| theme().muted_foreground)
@@ -342,11 +342,11 @@ fn entry(row: Row, query: Signal<String>, take: impl Fn(Row) + 'static) -> impl 
             text(name)
                 .number_of_lines(1)
                 .flex_1()
-                .text_size(px(13.0))
+                .text_size(|| words(13.0))
                 .text_color(move || if danger { theme().destructive } else { theme().popover_foreground }),
         )
         .child(when(move || !group.is_empty() && query.with(|q| !q.trim().is_empty()), move || {
-            text(group).text_size(px(11.0)).text_color(|| theme().muted_foreground)
+            text(group).text_size(|| words(11.0)).text_color(|| theme().muted_foreground)
         }))
         .child(on.then(|| plain("✓")))
 }

@@ -375,7 +375,7 @@ impl NodeView for Code {
             .border_1()
             .border_color(|| theme().border)
             .bg(|| theme().background)
-            .opacity(move || if over.get() || copied.get() || crate::shell::is_phone() { 1.0_f32 } else { 0.0 })
+            .opacity(move || if over.get() || copied.get() || crate::shell::touch() { 1.0_f32 } else { 0.0 })
             .accessibility_label("Copy code")
             .on_press(move || {
                 let _ = set_clipboard_text(node.with_untracked(Node::text_content));

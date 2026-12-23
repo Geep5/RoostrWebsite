@@ -122,18 +122,18 @@ pub(crate) fn cover(id: String) -> impl IntoElement {
         if shown.with(Shown::banner) {
             return Some(over("Cover").into_element());
         }
-        // Offered while the mouse is over the head; a phone has it in the ⋯ menu.
+        // Offered while the mouse is over the head; a touch screen has it in the ⋯ menu.
         let offer = view()
             .h(px(26.0))
             .justify_center()
             .opacity(move || if open.get() { 1.0_f32 } else { 0.0 })
             .group_hover(|s| s.opacity(1.0))
             .child(text("Add a cover").text_size(px(12.5)).text_color(|| theme().muted_foreground));
-        (!is_phone()).then(|| offer.into_element())
+        (!crate::shell::touch()).then(|| offer.into_element())
     };
     let menu = view()
         .absolute()
-        .right(move || px(if shown.with(Shown::banner) { 14.0 } else { 48.0 }))
+        .right(move || px(if shown.with(Shown::banner) { 14.0 } else { crate::shell::margin().0 }))
         .top(move || px(if shown.with(Shown::banner) { tall() - 40.0 } else { 2.0 }))
         .child(popped(open, dynamic(button), move || menu(of.clone(), shown, open, moving, trouble)));
     let of = id.clone();
@@ -146,7 +146,7 @@ pub(crate) fn cover(id: String) -> impl IntoElement {
         };
         line()
             .min_h(px(FAILED))
-            .px(px(48.0))
+            .px(crate::shell::margin)
             .pt(px(6.0))
             .child(
                 text(move || SharedString::from(format!("No cover was made: {}", shown.with(|c| c.failed.clone()))))

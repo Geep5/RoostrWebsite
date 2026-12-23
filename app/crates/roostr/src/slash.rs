@@ -28,7 +28,9 @@ use crate::props::{Pick, menu_row, picks, plain};
 use crate::uploads;
 
 const KEY: &str = "slash";
-const ROW: f32 = 32.0;
+fn line() -> Points {
+    px(crate::shell::menu_line().0.max(32.0))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum What {
@@ -183,7 +185,7 @@ pub(crate) fn slash(paper: Paper) -> impl IntoElement {
                     .flex_row()
                     .items_center()
                     .gap(px(10.0))
-                    .h(px(ROW))
+                    .h(line)
                     .px(px(8.0))
                     .rounded(px(6.0))
                     .bg(move || if picked.get() == i { theme().accent } else { theme().popover })
@@ -198,8 +200,8 @@ pub(crate) fn slash(paper: Paper) -> impl IntoElement {
             overlay().anchor_bounds(at.clone()).placement(Placement::Bottom).align(Align::Start).offset(px(4.0)).child(
                 panel().w(px(250.0)).child(
                     list(move || found.with(Vec::len), rows).keyboard_taps(KeyboardTaps::Handled)
-                        .estimated_item_size(px(ROW))
-                        .h(move || px((found.with(Vec::len) as f32 * ROW).min(300.0))),
+                        .estimated_item_size(line())
+                        .h(move || px((found.with(Vec::len) as f32 * line().0).min(300.0))),
                 ),
             )
         }))
@@ -210,7 +212,7 @@ pub(crate) fn slash(paper: Paper) -> impl IntoElement {
         }))
         .child(when(move || trouble.with(|t| !t.is_empty()), move || {
             button()
-                .px(px(48.0))
+                .px(crate::shell::margin)
                 .on_press(move || trouble.set(String::new()))
                 .child(text(move || SharedString::from(trouble.get())).text_size(px(12.0)).text_color(|| theme().destructive))
         }))

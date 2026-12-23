@@ -17,7 +17,7 @@ use roostr_page::{clip, picks, to_doc};
 use crate::editor::{Paper, is_open};
 use crate::handle::revisions;
 use crate::links::block_at;
-use crate::shell::is_phone;
+use crate::shell::touch;
 use crate::uploads;
 
 /// How wide the strips beside the text are. The left one ends where the handle begins.
@@ -140,7 +140,7 @@ pub(crate) fn margins(paper: Paper) -> impl IntoElement {
                 press.session.focus();
             })
     };
-    when(move || !is_phone(), move || {
+    when(move || !touch(), move || {
         view()
             .absolute()
             .inset(px(0.0))
@@ -222,7 +222,7 @@ pub(crate) fn held(page: View, paper: Paper) -> View {
     let count = Rc::new(Cell::new(0u64));
     let owner = Owner::current();
     page.on_touch(move |e: &TouchEvent| {
-        if !untracked(is_phone) || !paper.session.is_editable() {
+        if !untracked(touch) || !paper.session.is_editable() {
             return;
         }
         let at = e.points.first().map(|p| p.page);
@@ -282,7 +282,7 @@ async fn hold(session: EditorSession, block: usize, down: Rc<Cell<Option<(Point<
     pick(&session);
 }
 
-/// On a phone, what can be done with the picked lines.
+/// On a touch screen, what can be done with the picked lines.
 pub(crate) fn bar(paper: Paper) -> impl IntoElement {
     let revision = revisions(&paper.session, || {});
     let of = paper.session.clone();
@@ -293,12 +293,12 @@ pub(crate) fn bar(paper: Paper) -> impl IntoElement {
     // The keyboard makes room for the bar.
     let of = paper.session.clone();
     effect(move || {
-        if is_phone() && count.get() > 0 {
+        if touch() && count.get() > 0 {
             let of = of.clone();
             spawn(async move { of.blur() });
         }
     });
-    when(move || is_phone() && count.get() > 0, move || {
+    when(move || touch() && count.get() > 0, move || {
         let paper = paper.clone();
         let does = |name: &'static str, does: Rc<dyn Fn(&Paper)>| {
             let paper = paper.clone();

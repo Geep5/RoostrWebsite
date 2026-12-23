@@ -99,6 +99,7 @@ fn show() {
     let found = global::<Bar>().with_untracked(|b| Some((b.find.object.clone(), b.find.current_hit()?.clone())));
     let Some((object, hit)) = found else { return };
     if page_find::in_properties(&hit.spot) {
+        crate::shell::make_room();
         act(|s| s.pane.set_open(PaneTab::Properties, true, &mut s.ui));
     }
     let parts = global::<Sources>().with_untracked(|s| s.0.iter().filter(|s| *s.object == *object).cloned().collect::<Vec<_>>());

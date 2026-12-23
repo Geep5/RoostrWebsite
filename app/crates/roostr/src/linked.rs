@@ -20,7 +20,7 @@ use roostr_views::query::link_name;
 use crate::live::{act, peek, read};
 use crate::props::{Cell, Pick, faint, named_object, picks, plain, popped, written};
 use crate::settings::{hint, line, quiet, says};
-use crate::shell::{listed, token};
+use crate::shell::{listed, token, touch, words};
 use crate::table::{follow_commits, open};
 
 /// An object's icon and name; an agent's too, which no list holds.
@@ -49,6 +49,8 @@ pub(crate) fn chip(id: String, note: impl Fn() -> Option<Note> + 'static) -> imp
         .h(px(22.0))
         .rounded(px(6.0))
         .max_w(relative(1.0))
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
         .overflow_hidden()
         .bg(|| token("accent"))
         .on_press(move || open(id.clone()))
@@ -146,12 +148,12 @@ pub(crate) fn links(cell: Cell, fixed: bool) -> impl IntoElement {
             };
             view().flex_row().items_center().max_w(relative(1.0)).group().child(shown).child((!fixed).then(|| {
                 button()
-                    .px(px(4.0))
+                    .px(|| px(if touch() { 10.0 } else { 4.0 }))
                     .accessibility_label(format!("Unlink {name}"))
-                    .opacity(move || if bad.get() { 1.0_f32 } else { 0.0 })
+                    .opacity(move || if bad.get() || touch() { 1.0_f32 } else { 0.0 })
                     .group_hover(|s| s.opacity(1.0))
                     .on_press(move || take(linked.with_untracked(|l| l.iter().filter(|l| **l != gone).cloned().collect())))
-                    .child(text("×").text_size(px(12.0)).text_color(|| theme().muted_foreground))
+                    .child(text("×").text_size(|| words(12.0)).text_color(|| theme().muted_foreground))
             }))
         },
     );
@@ -161,7 +163,7 @@ pub(crate) fn links(cell: Cell, fixed: bool) -> impl IntoElement {
             .get()
             .iter()
             .filter_map(|id| notes.with(|n| n.get(id).filter(|n| n.bad).map(|n| format!("{}: {}", n.name, n.says))))
-            .map(|why| text(why).text_size(px(12.0)).line_height(px(17.0)).text_color(|| theme().destructive).into_element())
+            .map(|why| text(why).text_size(|| words(12.0)).line_height(px(17.0)).text_color(|| theme().destructive).into_element())
             .collect();
         (!lines.is_empty()).then(|| view().child(lines))
     });
@@ -250,7 +252,7 @@ pub(crate) fn machine(cell: Cell, fixed: bool) -> impl IntoElement {
     });
     let wrong = dynamic(move || {
         let (why, _) = serving.get().filter(|s| s.1)?;
-        Some(text(format!("Can't be done: {why}")).text_size(px(12.0)).line_height(px(17.0)).text_color(|| theme().destructive))
+        Some(text(format!("Can't be done: {why}")).text_size(|| words(12.0)).line_height(px(17.0)).text_color(|| theme().destructive))
     });
     if fixed {
         return view().child(shown).child(wrong);
@@ -336,7 +338,7 @@ pub(crate) fn project_folder(cell: Cell) -> impl IntoElement {
     let state = dynamic(move || {
         let (ok, line) = found.get()?;
         let color = move || if ok { theme().muted_foreground } else { theme().destructive };
-        Some(text(line).text_size(px(12.0)).line_height(px(17.0)).text_color(color))
+        Some(text(line).text_size(|| words(12.0)).line_height(px(17.0)).text_color(color))
     });
     let button_of = move || {
         let choose = choose.clone();
@@ -351,7 +353,7 @@ pub(crate) fn project_folder(cell: Cell) -> impl IntoElement {
             button()
                 .accessibility_label("About this folder")
                 .on_press(move || about.set(!about.get_untracked()))
-                .child(text("What is this?").text_size(px(12.0)).text_color(|| theme().muted_foreground)),
+                .child(text("What is this?").text_size(|| words(12.0)).text_color(|| theme().muted_foreground)),
         ))
         .child(when(move || about.get(), move || {
             let lines = move || {

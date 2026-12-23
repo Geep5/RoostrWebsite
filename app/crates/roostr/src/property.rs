@@ -19,6 +19,7 @@ use crate::props::{Cell, flipped, plain, popped, run, type_ticks, written};
 use crate::repeat::part;
 use crate::settings::{hint, line, quiet, says};
 use crate::table::{follow_commits, mark, open, pill};
+use crate::shell::words;
 
 /// What a property object says of the property.
 #[derive(Clone, Default, PartialEq)]
@@ -136,7 +137,7 @@ pub(crate) fn property_page(id: String) -> impl IntoElement {
     view()
         .flex_1()
         .min_h(px(0.0))
-        .px(px(48.0))
+        .px(crate::shell::margin)
         .pt(px(8.0))
         .gap(px(10.0))
         .child(written(about, DEFINITION_HINT))
@@ -199,11 +200,11 @@ pub(crate) fn type_settings(id: String) -> impl IntoElement {
                     }
                 })
                 .child(plain(name))
-                .child(text(about).text_size(px(11.5)).text_color(|| theme().muted_foreground))
+                .child(text(about).text_size(|| words(11.5)).text_color(|| theme().muted_foreground))
                 .into_element()
         })
         .collect();
-    view().px(px(48.0)).pt(px(8.0)).pb(px(12.0)).gap(px(6.0)).child(hint("Layout")).child(line().child(cards)).child(says(trouble, true))
+    view().px(crate::shell::margin).pt(px(8.0)).pb(px(12.0)).gap(px(6.0)).child(hint("Layout")).child(line().child(cards)).child(says(trouble, true))
 }
 
 /// Asks before a property goes with every value it has: how many objects lose one.
@@ -258,7 +259,7 @@ pub(crate) fn delete_property(rel: RelationDef, close: impl Fn() + 'static) -> i
                         .opacity(move || if busy.get() || uses.with(Option::is_none) { 0.5_f32 } else { 1.0 })
                         .disabled(move || busy.get() || uses.with(Option::is_none))
                         .on_press(delete)
-                        .child(text(name).text_size(px(13.0)).text_color(white())),
+                        .child(text(name).text_size(|| words(13.0)).text_color(white())),
                 ),
         )
 }

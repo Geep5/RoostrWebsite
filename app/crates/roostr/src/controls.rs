@@ -23,6 +23,7 @@ use crate::rows::finished;
 use crate::settings::{hint, says};
 use crate::table::{Entry, Spec, mark, open, pill};
 use crate::templates;
+use crate::shell::words;
 
 const LAYOUTS: [(&str, &str, &str); 4] =
     [("table", "▤", "Table"), ("kanban", "▥", "Board"), ("calendar", "🗓️", "Calendar"), ("gallery", "▦", "Gallery")];
@@ -125,8 +126,9 @@ fn prop(key: &str, relations: &[RelationDef], chosen: bool) -> Pick {
 }
 
 fn label(line: impl IntoReactive<SharedString>, on: impl Fn() -> bool + 'static) -> impl IntoElement {
+    // They stand in one line, which a phone has just the width for.
     text(line)
-        .text_size(px(12.5))
+        .text_size(px(13.0))
         .px(px(7.0))
         .text_color(move || if on() { theme().primary } else { theme().muted_foreground })
 }
@@ -175,7 +177,7 @@ pub(crate) fn controls(id: String, kind: DataViewKind, spec: Memo<Option<Spec>>,
                         make_and_open(&new, kind, None, entry.trouble);
                     }
                 })
-                .child(text("New").text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(|| theme().primary_foreground)),
+                .child(text("New").text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(|| theme().primary_foreground)),
         )
         .child(templates::choice(id.clone(), kind, move |template| make_and_open(&id, kind, Some(template), entry.trouble)))
 }
@@ -362,7 +364,7 @@ fn layouts(of: Of) -> impl IntoElement {
         });
         Some(
             view()
-                .child(text(title).text_size(px(11.0)).px(px(8.0)).pt(px(8.0)).text_color(|| theme().muted_foreground))
+                .child(text(title).text_size(|| words(11.0)).px(px(8.0)).pt(px(8.0)).text_color(|| theme().muted_foreground))
                 .child(picks(all, move |p| of.set(field, Value::string(p.id)), Some((what.to_owned(), new)))),
         )
     }))
@@ -391,7 +393,7 @@ fn filter_rules(of: Of) -> impl IntoElement {
         .w(move || room(430.0))
         .gap(px(4.0))
         .child(each(move || (0..count.get()).collect::<Vec<_>>(), |i| *i, move |i, _| filter_row(rows.clone(), i.get_untracked())))
-        .child(popped(adding, text("+ Add filter").text_size(px(12.5)).p(px(6.0)).text_color(|| theme().muted_foreground), move || {
+        .child(popped(adding, text("+ Add filter").text_size(|| words(12.5)).p(px(6.0)).text_color(|| theme().muted_foreground), move || {
             let (add, choices) = (add.clone(), choices.clone());
             picks(move |q| choices.choices(q), move |p| {
                 adding.set(false);
@@ -433,7 +435,7 @@ fn filter_row(of: Of, at: usize) -> impl IntoElement {
                 change.refilter(at, |f| Some(if f.key == p.id { f } else { change.relations.with_untracked(|r| FilterRule::of(r, p.id)) }));
             }, None)
         }))
-        .child(popped(choosing, text(says).text_size(px(12.5)).text_color(|| theme().primary), move || {
+        .child(popped(choosing, text(says).text_size(|| words(12.5)).text_color(|| theme().primary), move || {
             let change = change.clone();
             let conditions = relations.with_untracked(|r| conditions_for(r, &rule.get_untracked().key));
             let rows: Vec<AnyElement> = conditions
@@ -573,7 +575,7 @@ fn filter_value(of: Of, at: usize, rule: Memo<FilterRule>) -> AnyElement {
                 .on_blur(move || left())
                 .placeholder(if many { "values, with commas" } else { "value" })
                 .label("Filter value")
-                .text_size(px(13.0))
+                .text_size(|| words(13.0))
                 .text_color(|| theme().foreground)
                 .flex_1()
                 .h(px(24.0)),
@@ -615,7 +617,7 @@ fn sort_rules(of: Of) -> impl IntoElement {
         .w(move || room(400.0))
         .gap(px(2.0))
         .child(each(move || (0..count.get()).collect::<Vec<_>>(), |i| *i, move |i, _| sort_row(rows.clone(), i.get_untracked())))
-        .child(popped(adding, text("+ Add sort").text_size(px(12.5)).p(px(6.0)).text_color(|| theme().muted_foreground), move || {
+        .child(popped(adding, text("+ Add sort").text_size(|| words(12.5)).p(px(6.0)).text_color(|| theme().muted_foreground), move || {
             let (add, choices) = (add.clone(), choices.clone());
             picks(move |q| choices.sortable(q), move |p| {
                 adding.set(false);
@@ -635,7 +637,7 @@ fn sort_row(of: Of, at: usize) -> impl IntoElement {
     let (other, turn, empty, up, gone) = (of.clone(), of.clone(), of.clone(), of.clone(), of);
     let name = move || SharedString::from(names.with(|r| rule.with(|x| if x.key == "name" { "Name".to_owned() } else { label_of(r, &x.key) })));
     let choice = |says: Box<dyn Fn() -> &'static str>, press: Box<dyn Fn()>| {
-        button().on_press(press).child(text(move || SharedString::from(says())).text_size(px(12.5)).text_color(|| theme().primary))
+        button().on_press(press).child(text(move || SharedString::from(says())).text_size(|| words(12.5)).text_color(|| theme().primary))
     };
     view()
         .flex_row()

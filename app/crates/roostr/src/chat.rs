@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use nsh_base::text_view::text_view;
 use nsh_base::{MarkdownOptions, TextViewLinkPressEvent, button, theme};
-use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 use roostr_chat::chat::{ChatMessage, DISCUSSION, chat_messages, object_chat_messages};
 use roostr_chat::compose::{initials_of, origin_label};
@@ -302,18 +301,19 @@ pub(crate) fn chat(id: String) -> impl IntoElement {
             if *chat.thread == *DISCUSSION {
                 ask_harness(&chat);
             }
-            thread(chat, view())
+            thread(chat, "Write a comment…", view())
         }))
     }))
 }
 
-/// A chat this app answers itself, with `between` its messages and the composer.
-pub(crate) fn chat_over(id: String, between: impl IntoElement) -> impl IntoElement {
+/// A chat this app answers itself, with `between` its messages and the composer, whose empty
+/// field says `asks`.
+pub(crate) fn chat_over(id: String, asks: &'static str, between: impl IntoElement) -> impl IntoElement {
     let place = signal(Place::thread(DISCUSSION));
-    thread(Chat::open(id, Place::thread(DISCUSSION), place), between)
+    thread(Chat::open(id, Place::thread(DISCUSSION), place), asks, between)
 }
 
-fn thread(chat: Chat, between: impl IntoElement) -> impl IntoElement {
+fn thread(chat: Chat, asks: &'static str, between: impl IntoElement) -> impl IntoElement {
     finish_runs(&chat);
     let messages = chat.messages;
     let rows = chat.clone();
@@ -349,7 +349,7 @@ fn thread(chat: Chat, between: impl IntoElement) -> impl IntoElement {
             .flex_1()),
         )
         .child(between)
-        .child(when(move || about.with(|a| !a.read_only), move || composer(chat.clone(), attached)))
+        .child(when(move || about.with(|a| !a.read_only), move || composer(chat.clone(), asks, attached)))
 }
 
 /// What is over the messages: an exchange's name, who is in it and why it can't be answered;
@@ -687,7 +687,7 @@ fn chips(chat: &Chat, m: &ChatMessage) -> Option<impl IntoElement + use<>> {
 /// there. The first button and a right click open all of it.
 fn actions(chat: Chat, m: ChatMessage, open: Signal<bool>) -> impl IntoElement {
     let anchor = element_ref();
-    let touch = matches!(os(), Os::Ios | Os::Android);
+    let touch = untracked(crate::shell::touch);
     // Reactions are lines of the object's one chat.
     let reacts = chat.about.with_untracked(|a| !a.exchange && !a.read_only);
     let answers = chat.about.with_untracked(|a| !a.read_only);

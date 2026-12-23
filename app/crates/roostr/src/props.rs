@@ -34,7 +34,7 @@ use crate::chat::panel;
 use crate::linked::{label, links, machine, project_folder};
 use crate::live::{Typed, act, later, peek, read};
 use crate::settings::{hint, line, quiet, says, sure};
-use crate::shell::{is_phone, menu_line};
+use crate::shell::{menu_line, touch, words};
 use crate::table::{hue, pill, tick_box};
 
 /// A property of one object, being shown or changed.
@@ -155,7 +155,7 @@ pub(crate) fn properties(id: String) -> impl IntoElement {
                 view()
                     .child(when(move || section.with(|s| !s.1.is_empty()) || (role == Role::When && repeats.get()), move || {
                         text(role.label())
-                            .text_size(px(11.0))
+                            .text_size(|| words(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(|| theme().muted_foreground)
                             .pt(px(8.0))
@@ -246,13 +246,13 @@ pub(crate) fn texts(id: &str, s: &State) -> Vec<(String, String)> {
 fn named(icon: String, name: String) -> View {
     view().flex_row().items_start().gap(px(8.0)).py(px(3.0)).child(
         view()
-            .w(px(118.0))
+            .w(|| px(if touch() { 126.0 } else { 118.0 }))
             .flex_row()
             .items_center()
             .gap(px(6.0))
             .min_h(value_line)
             .child(crate::shell::icon(move || (icon.clone(), String::new()), 13.0))
-            .child(text(name).text_size(px(12.5)).number_of_lines(1).flex_1().text_color(|| theme().muted_foreground)),
+            .child(text(name).text_size(|| words(12.5)).number_of_lines(1).flex_1().text_color(|| theme().muted_foreground)),
     )
 }
 
@@ -275,7 +275,11 @@ fn row(cell: Cell) -> impl IntoElement {
         .child((!cell.rel.read_only && !cell.locked).then(|| {
             button()
                 .accessibility_label(format!("Remove {}", row_label(&cell.rel)))
-                .opacity(0.0)
+                .opacity(|| if touch() { 1.0_f32 } else { 0.0 })
+                .min_w(|| px(if touch() { 28.0 } else { 0.0 }))
+                .min_h(|| px(if touch() { 36.0 } else { 0.0 }))
+                .items_center()
+                .justify_center()
                 .group_hover(|s| s.opacity(1.0))
                 .on_press(move || gone.remove())
                 .child(text("×").text_color(|| theme().muted_foreground))
@@ -338,11 +342,11 @@ pub(crate) fn inline(object: Rc<str>, rel: RelationDef) -> impl IntoElement {
 }
 
 pub(crate) fn plain(line: impl IntoReactive<SharedString>) -> Text {
-    text(line).text_size(px(13.0)).text_color(|| theme().foreground)
+    text(line).text_size(|| words(13.0)).text_color(|| theme().foreground)
 }
 
 pub(crate) fn faint(line: &'static str) -> impl IntoElement {
-    text(line).text_size(px(13.0)).text_color(|| theme().muted_foreground.opacity(0.6))
+    text(line).text_size(|| words(13.0)).text_color(|| theme().muted_foreground.opacity(0.6))
 }
 
 /// A property's value, changed by a press on it.
@@ -454,7 +458,7 @@ pub(crate) fn written(cell: Cell, empty: &'static str) -> impl IntoElement {
         .auto_focus(opened)
         .placeholder(empty)
         .label(label)
-        .text_size(px(13.0))
+        .text_size(|| words(13.0))
         .line_height(px(20.0))
         .h(move || if long { height.get() } else { px(22.0) })
         .text_color(move || if bad { theme().destructive } else { theme().foreground })
@@ -544,7 +548,7 @@ fn days(open: Signal<bool>, shown: impl IntoElement, at: Memo<Option<i64>>, pick
 }
 
 fn foot(name: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
-    button().p(px(6.0)).on_press(press).child(text(name).text_size(px(12.0)).text_color(|| theme().muted_foreground))
+    button().p(px(6.0)).on_press(press).child(text(name).text_size(|| words(12.0)).text_color(|| theme().muted_foreground))
 }
 
 fn day_cell(item: &CalendarEntry) -> impl IntoElement + use<> {
@@ -558,7 +562,7 @@ fn day_cell(item: &CalendarEntry) -> impl IntoElement + use<> {
         CalendarItemKind::MonthToggle | CalendarItemKind::Month => MONTHS[item.value as usize - 1].to_owned(),
         _ => item.value.to_string(),
     };
-    view().min_w(px(30.0)).h(px(28.0)).items_center().justify_center().child(text(label).text_size(px(12.5)))
+    view().min_w(px(30.0)).h(px(28.0)).items_center().justify_center().child(text(label).text_size(|| words(12.5)))
 }
 
 /// A row in a value's menu.
@@ -649,7 +653,7 @@ fn picks_with(
                 .auto_focus(true)
                 .placeholder(placeholder)
                 .label("Search")
-                .text_size(px(13.0))
+                .text_size(|| words(13.0))
                 .text_color(|| theme().foreground)
                 .px(px(8.0))
                 .h(px(28.0)),
@@ -707,7 +711,7 @@ fn picks_with(
 
 /// How tall a property's line is at least.
 fn value_line() -> Points {
-    px(if is_phone() { 36.0 } else { 24.0 })
+    px(if touch() { 36.0 } else { 24.0 })
 }
 
 pub(crate) fn pick_line() -> Points {
@@ -730,7 +734,7 @@ pub(crate) fn named_object(icon: &str, name: String, bad: bool) -> impl IntoElem
     let mark = if is_image_icon(icon) {
         image(icon.to_owned()).size(px(15.0)).rounded(px(3.0)).into_element()
     } else {
-        text(icon.to_owned()).text_size(px(13.0)).into_element()
+        text(icon.to_owned()).text_size(|| words(13.0)).into_element()
     };
     view().flex_row().items_center().gap(px(6.0)).child(mark).child(
         plain(name).number_of_lines(1).flex_shrink(1.0).text_color(move || if bad { theme().destructive } else { theme().foreground }),
@@ -867,7 +871,7 @@ fn option_editor(
         .px(px(8.0))
         .rounded(px(6.0))
         .bg(|| theme().muted)
-        .text_size(px(13.0))
+        .text_size(|| words(13.0))
         .text_color(|| theme().popover_foreground);
     let colors: Vec<AnyElement> = TAG_COLORS
         .iter()
@@ -906,7 +910,7 @@ fn option_editor(
 /// Adds one of the space's properties, or a new one.
 fn add(object: Rc<str>, rows: Memo<(Sections, bool)>, added: Signal<HashSet<String>>) -> impl IntoElement {
     let open = signal(false);
-    let sign = text("+ Add property").text_size(px(12.5)).text_color(|| theme().muted_foreground);
+    let sign = text("+ Add property").text_size(|| words(12.5)).text_color(|| theme().muted_foreground);
     view().pt(px(8.0)).child(popped(open, sign, move || {
         let of = object.clone();
         let space = peek(|s| s.store.object(&of).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default());
@@ -1042,7 +1046,7 @@ pub(crate) fn make_property(made: impl Fn(String) + Clone + 'static) -> impl Int
                 .px(px(8.0))
                 .rounded(px(7.0))
                 .bg(|| theme().muted)
-                .text_size(px(13.0))
+                .text_size(|| words(13.0))
                 .text_color(|| theme().foreground)
                 .on_submit(move |t: &str| {
                     let t = t.trim();

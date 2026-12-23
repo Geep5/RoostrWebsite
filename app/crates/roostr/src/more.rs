@@ -16,7 +16,7 @@ use crate::live::{act, peek, read};
 use crate::property::delete_property;
 use crate::props::{Pick, picks, popped, types_of};
 use crate::settings::{hint, says};
-use crate::shell::menu_line;
+use crate::shell::{menu_line, words};
 
 pub(crate) fn item(label: impl IntoReactive<SharedString>, on_select: impl Fn() + 'static) -> nsh_base::MenuItemElement {
     menu_item()
@@ -28,7 +28,7 @@ pub(crate) fn item(label: impl IntoReactive<SharedString>, on_select: impl Fn() 
         .rounded(px(6.0))
         .hover(|s| s.bg(|| theme().accent))
         .focus(|s| s.bg(|| theme().accent))
-        .child(text(label).text_size(px(13.0)).text_color(|| theme().popover_foreground))
+        .child(text(label).text_size(|| words(13.0)).text_color(|| theme().popover_foreground))
 }
 
 pub(crate) fn rule() -> impl IntoElement {
@@ -164,7 +164,7 @@ pub(crate) fn more(id: String) -> impl IntoElement {
             }
             let why = blocked.get();
             if !why.is_empty() {
-                let why = text(format!("🔒 Can't delete: {why}")).text_size(px(12.0)).px(px(10.0)).py(px(6.0)).max_w(px(230.0));
+                let why = text(format!("🔒 Can't delete: {why}")).text_size(|| words(12.0)).px(px(10.0)).py(px(6.0)).max_w(px(230.0));
                 return Some(why.text_color(|| theme().muted_foreground).into_element());
             }
             Some(match can.with(|c| c.property.is_some()) {
@@ -204,7 +204,7 @@ fn gone(name: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
         .rounded(px(6.0))
         .hover(|s| s.bg(|| theme().accent))
         .focus(|s| s.bg(|| theme().accent))
-        .child(text(name).text_size(px(13.0)).text_color(|| theme().destructive))
+        .child(text(name).text_size(|| words(13.0)).text_color(|| theme().destructive))
 }
 
 /// Runs what a list was for and closes it, or says there why it failed.

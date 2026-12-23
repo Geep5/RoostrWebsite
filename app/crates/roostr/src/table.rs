@@ -261,7 +261,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
                 .flex_wrap()
                 .items_center()
                 .gap(px(10.0))
-                .px(px(48.0))
+                .px(crate::shell::margin)
                 .pb(px(8.0))
                 .child(
                     input()
@@ -280,7 +280,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
                         .otherwise(move || controls(of.clone(), kind, spec, entry))
                 }),
         )
-        .child(view().px(px(48.0)).child(whole(about, kind)).child(says(entry.trouble, true)).child(dynamic(move || {
+        .child(view().px(crate::shell::margin).child(whole(about, kind)).child(says(entry.trouble, true)).child(dynamic(move || {
             Some(view().pb(px(8.0)).child(hint(empty.get()?)))
         })))
         .child(dynamic(move || {

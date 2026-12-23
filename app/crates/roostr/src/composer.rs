@@ -318,7 +318,7 @@ fn byte_at(text: &str, units: u32) -> usize {
     text.len()
 }
 
-pub(crate) fn composer(chat: Chat, attached: Signal<Vec<Attached>>) -> impl IntoElement {
+pub(crate) fn composer(chat: Chat, asks: &'static str, attached: Signal<Vec<Attached>>) -> impl IntoElement {
     let kept = peek(|s| load_draft(&chat.id, chat.thread_id(), s));
     let end = kept.encode_utf16().count() as u32;
     let draft = Draft {
@@ -429,7 +429,7 @@ pub(crate) fn composer(chat: Chat, attached: Signal<Vec<Attached>>) -> impl Into
                             }
                         })
                         .on_content_size_change(move |size: &Size<Points>| height.set(px(size.height.0.clamp(20.0, TALLEST.0))))
-                        .placeholder("Write a comment…")
+                        .placeholder(asks)
                         .label("Message")
                         .auto_capitalize(AutoCapitalize::Sentences)
                         .text_size(px(14.0))

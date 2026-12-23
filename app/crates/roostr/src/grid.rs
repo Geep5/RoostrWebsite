@@ -10,6 +10,7 @@ use crate::chat::panel;
 use crate::editor::Paper;
 use crate::handle::revisions;
 use crate::props::{menu_row, plain};
+use crate::shell::margin;
 
 /// What can be done to a row and a column of the table starting at `at`.
 pub(crate) fn changes(doc: &Node, at: usize, row: Option<usize>, column: Option<usize>) -> Vec<(&'static str, Grid)> {
@@ -112,7 +113,8 @@ pub(crate) fn edges(paper: Paper) -> impl IntoElement {
                 plus("Add column", |(_, columns)| Grid::Column(columns))
                     .left(move || px(bounds().right().0 + 3.0))
                     .top(move || px(bounds().origin.y.0))
-                    .w(px(16.0))
+                    // All of it in the page's margin.
+                    .w(|| px(16.0_f32.min(margin().0 - 3.0)))
                     .h(move || px(bounds().size.height.0)),
             )
     })

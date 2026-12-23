@@ -20,6 +20,7 @@ use crate::live::{act, later, peek, read};
 use crate::props::{plain, popped};
 use crate::settings::{hint, line, quiet, says};
 use crate::table::{one_line, open, pill};
+use crate::shell::words;
 
 /// Every computer, and the id of this one.
 #[derive(PartialEq)]
@@ -67,7 +68,7 @@ fn run<T: 'static>(task: Task<anyhow::Result<T>>, busy: Signal<bool>, trouble: S
 }
 
 fn toned(line: String, tone: &'static str) -> impl IntoElement {
-    text(line).text_size(px(12.5)).line_height(px(19.0)).text_color(move || match tone {
+    text(line).text_size(|| words(12.5)).line_height(px(19.0)).text_color(move || match tone {
         "error" => theme().destructive,
         "ok" => theme().foreground,
         _ => theme().muted_foreground,
@@ -197,7 +198,7 @@ fn login_menu(id: Rc<str>, named: bool) -> impl IntoElement {
 /// What a signed-out Error offers: its text, and under it each login it names.
 pub(crate) fn signed_out(row: &QueryRow, key: &str) -> Option<AnyElement> {
     let target = login::reconnect_target(row, key)?;
-    let (words, linked) = match &target {
+    let (error_text, linked) = match &target {
         CredentialTarget::Error(error) => (one_line(error), linked_credential_ids(&row.fields)),
         CredentialTarget::Credential(_) => {
             let (words, _, color) = peek(|s| login::credential_cell_badge(&row.id, &row.fields, s));
@@ -208,7 +209,7 @@ pub(crate) fn signed_out(row: &QueryRow, key: &str) -> Option<AnyElement> {
         }
     };
     let CredentialTarget::Error(error) = target else { return None };
-    let shown = text(words).text_size(px(13.0)).number_of_lines(1).text_color(|| theme().destructive);
+    let shown = text(error_text).text_size(|| words(13.0)).number_of_lines(1).text_color(|| theme().destructive);
     let menu = move || view().w(px(320.0)).p(px(12.0)).child(named_logins(error.clone(), linked.clone()));
     Some(popped(signal(false), shown, menu).into_element())
 }

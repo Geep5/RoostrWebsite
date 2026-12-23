@@ -24,7 +24,9 @@ use crate::{join, shell};
 
 /// A typed query waits this long for the next key before it asks the store.
 const TYPED: Duration = Duration::from_millis(150);
-const ROW: f32 = 34.0;
+fn row_line() -> Points {
+    px(crate::shell::menu_line().0.max(34.0))
+}
 
 /// What the palette is open for.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -236,7 +238,7 @@ fn shown(what: Palette) -> impl IntoElement {
                         })
                     }).keyboard_taps(KeyboardTaps::Handled)
                     .element_ref(&scroller)
-                    .estimated_item_size(px(ROW))
+                    .estimated_item_size(row_line())
                     .p(px(6.0))
                     .flex_1(),
                 )
@@ -334,7 +336,7 @@ fn drawn(row: Row, at: usize, picked: Signal<usize>, q: String, take: impl Fn(us
         .flex_row()
         .items_center()
         .gap(px(10.0))
-        .min_h(px(ROW))
+        .min_h(row_line())
         .py(px(5.0))
         .px(px(12.0))
         .rounded(px(8.0))

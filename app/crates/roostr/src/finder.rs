@@ -76,7 +76,7 @@ fn panel() -> impl IntoElement {
                 .flex_1()
                 .min_h(px(0.0))
                 .when(is_phone() && keyboard_height() == px(0.0), |v| v.pb_safe_area())
-                .child(chat_over(chat, answers(now)))
+                .child(chat_over(chat, "Ask Finder…", answers(now)))
                 .into_element(),
         }))
     }))

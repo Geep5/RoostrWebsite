@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 use roostr_core::mode::Mode;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, object_icon};
-use roostr_core::pane::{Column, MIN_WIDTH, PaneTab, max_width};
+use roostr_core::pane::{Column, MIN_WIDTH, PaneLayout, PaneTab, max_width};
 use roostr_core::sync_status::{boot_progress, sync_progress, sync_tip};
 use roostr_core::types::SyncPhase;
 use roostr_core::{Connection, State};
@@ -60,9 +60,24 @@ pub(crate) fn is_phone() -> bool {
     window().width < px(720.0)
 }
 
+/// Whether fingers may be all there is: nothing hovers, and what is pressed has to be bigger.
+pub(crate) fn touch() -> bool {
+    is_phone() || !is_desktop()
+}
+
 /// How tall a line of a menu is at least: a finger needs more than a pointer.
 pub(crate) fn menu_line() -> Points {
-    px(if is_phone() { 40.0 } else { 0.0 })
+    px(if touch() { 40.0 } else { 0.0 })
+}
+
+/// The room at a page's sides.
+pub(crate) fn margin() -> Points {
+    px(if is_phone() { 16.0 } else { 48.0 })
+}
+
+/// Small words, `size` points tall beside a pointer; a phone is read at arm's length.
+pub(crate) fn words(size: f32) -> Points {
+    px(if touch() { size + 2.5 } else { size })
 }
 
 pub(crate) fn token(name: &str) -> AdaptiveColor {
@@ -203,15 +218,33 @@ pub(crate) fn flip_sidebar() {
     });
 }
 
+/// Whether the sidebar leaves a page no room for its chat and properties, as on an iPad held
+/// upright: they come back once the sidebar is hidden.
+fn crowded() -> bool {
+    !is_phone() && window().width < px(1000.0) && !read(sidebar_hidden)
+}
+
 /// Hides the chat and the properties, or shows both.
 pub(crate) fn flip_columns() {
-    act(|s| s.pane.set_all(!s.pane.any_open(), &mut s.ui));
+    let away = untracked(crowded);
+    make_room();
+    act(|s| {
+        let open = away || !s.pane.any_open();
+        s.pane.set_all(open, &mut s.ui);
+    });
+}
+
+/// Hides the sidebar where the chat and the properties have no room beside it.
+pub(crate) fn make_room() {
+    if untracked(crowded) {
+        flip_sidebar();
+    }
 }
 
 fn workspace() -> impl IntoElement {
     shortcuts();
     let hidden = computed(|| read(sidebar_hidden));
-    let aside = computed(|| read(|s| s.pane.any_open()));
+    let aside = computed(|| !crowded() && read(|s| s.pane.any_open()));
     let beside = |on: bool| if on { "Hide sidebar" } else { "Show sidebar" };
     let along = |on: bool| if on { "Hide chat and properties" } else { "Show chat and properties" };
     let has_columns = computed(|| read(|s| matches!(s.nav.route(), Route::Object(_))));
@@ -220,8 +253,8 @@ fn workspace() -> impl IntoElement {
         .flex_row()
         .gap(px(GAP))
         .px(px(GAP))
-        .pb(px(GAP))
-        .pt(move || if title_bar().top.0 > 0.0 { px(0.0) } else { px(GAP) })
+        .pb(|| px(GAP.max(safe_area().bottom.0)))
+        .pt(move || if title_bar().top.0 > 0.0 { px(0.0) } else { px(GAP.max(safe_area().top.0)) })
         .child(when(move || !hidden.get(), || view().flex_row().gap(px(GAP)).child(rail()).child(sidebar::sidebar())))
         .child(
             view()
@@ -249,6 +282,7 @@ fn edge(name: impl Fn() -> &'static str + Copy + 'static, flip: fn()) -> View {
         .h(px(72.0))
         .items_center()
         .justify_center()
+        .hit_slop(EdgeInsets { left: px(8.0), right: px(8.0), ..EdgeInsets::default() })
         .label(move || SharedString::from(name()))
         .tooltip(tips::says(move || tips::with_keys(name(), &name().replace("Show", "Hide"))))
         .on_mouse_enter(move |_: &MouseEvent| {
@@ -515,6 +549,9 @@ fn columns(id: String, room: Signal<f32>) -> impl IntoElement {
     cleanup(|| act(|s| s.pane.publish(false, false, 0, 0)));
     find::properties(&id);
     let layout = computed(move || {
+        if crowded() {
+            return PaneLayout::HIDDEN;
+        }
         // The gaps between the columns are not theirs.
         let room = room.get() - 2.0 * GAP;
         read(|s| s.pane.layout(room))
