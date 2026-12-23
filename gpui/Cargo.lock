@@ -5022,14 +5022,6 @@ dependencies = [
  "hex",
  "image",
  "log",
- "oxc_allocator",
- "oxc_ast",
- "oxc_ast_visit",
- "oxc_diagnostics",
- "oxc_parser",
- "oxc_semantic",
- "oxc_span",
- "oxc_syntax",
  "parking_lot",
  "percent-encoding",
  "regex",
@@ -5037,8 +5029,10 @@ dependencies = [
  "roostr-doc",
  "roostr-files",
  "roostr-host",
+ "roostr-lint",
  "roostr-properties",
  "roostr-rt",
+ "roostr-spell",
  "roostr-ui",
  "rune",
  "rune-kit",
@@ -5154,6 +5148,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "roostr-lint"
+version = "0.1.0"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_diagnostics",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_span",
+ "oxc_syntax",
+]
+
+[[package]]
 name = "roostr-map"
 version = "0.1.0"
 dependencies = [
@@ -5193,6 +5201,27 @@ dependencies = [
  "web-sys",
  "web-time",
  "webpki-roots",
+]
+
+[[package]]
+name = "roostr-phone"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "block2 0.6.2",
+ "futures",
+ "hex",
+ "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications 0.3.2",
+ "parking_lot",
+ "roostr-core",
+ "roostr-engine",
+ "roostr-replica",
+ "roostr-replica-store",
+ "security-framework",
+ "serde_json",
 ]
 
 [[package]]
@@ -5337,6 +5366,7 @@ dependencies = [
  "roostr-core",
  "roostr-host",
  "roostr-rt",
+ "roostr-spell",
  "roostr-ui",
  "rune",
  "serde",
@@ -5381,6 +5411,16 @@ dependencies = [
  "roostr-ui",
  "rune",
  "serde_json",
+]
+
+[[package]]
+name = "roostr-spell"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "parking_lot",
+ "roostr-core",
 ]
 
 [[package]]

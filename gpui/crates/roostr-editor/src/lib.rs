@@ -12,7 +12,6 @@
 pub const GUTTER_W: f32 = 48.;
 
 mod block_menu;
-mod codelint;
 use roostr_doc as doc;
 mod editor;
 use roostr_doc::embed;
@@ -28,8 +27,6 @@ mod marks;
 mod ops;
 mod render;
 mod slash_menu;
-mod spell;
-mod spellcheck;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -57,7 +54,7 @@ pub fn register(s: &mut State) {
     s.on_store(editor::on_store);
     s.on_poll(keys::on_poll);
     roostr_files::register(s);
-    spellcheck::ensure_loaded(s);
+    roostr_spell::ensure_loaded(s);
 }
 
 /// Open `object_id`'s body (once; later calls keep the open one): it loads

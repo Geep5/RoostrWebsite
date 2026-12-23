@@ -40,8 +40,6 @@ use crate::widgets::{
     sync_select,
 };
 
-/// The editor's "Add to dictionary" list (web localStorage `spell-ignore`).
-pub(crate) const IGNORE_KEY: &str = "spell-ignore";
 /// Gives up on a desktop that doesn't answer, so the check never sits on "Checking…" for good.
 const DESK_TIMEOUT: Duration = Duration::from_secs(15);
 /// Follow a Claude sign-in this often until it finishes.
@@ -271,7 +269,7 @@ impl Settings {
             swatch: ColorPickerState::new().default_value(swatch_color),
             theme_select,
             font_select,
-            ignored: read_ignored(s),
+            ignored: roostr_spell::added(&s.ui),
             export_format: ExportFormat::Markdown,
             export_select,
             exporting: false,
@@ -500,13 +498,6 @@ fn apply_profile(me: &mut Settings, p: nostr_profile::Profile) {
     me.saved_name = p.name.unwrap_or_default();
     me.profile_name.set_value(me.saved_name.clone());
     me.name_dirty = false;
-}
-
-fn read_ignored(s: &State) -> Vec<String> {
-    let mut words: Vec<String> = s.ui.get(IGNORE_KEY).unwrap_or_default();
-    words.sort();
-    words.dedup();
-    words
 }
 
 // ----------------------------------------------------------------- profile
@@ -812,11 +803,8 @@ fn check_desktop(s: &mut State) {
 // ----------------------------------------------------------------- dictionary / export
 
 fn unignore(s: &mut State, word: &str) {
-    let word = word.to_lowercase();
-    let mut words: Vec<String> = s.ui.get(IGNORE_KEY).unwrap_or_default();
-    words.retain(|w| *w != word);
-    s.ui.set(IGNORE_KEY, &words);
-    let ignored = read_ignored(s);
+    roostr_spell::remove(word, &mut s.ui);
+    let ignored = roostr_spell::added(&s.ui);
     cur(s).ignored = ignored;
 }
 
