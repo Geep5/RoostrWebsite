@@ -20,13 +20,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use roostr_core::create::default_type_key;
-use roostr_core::filters::space_filter_of;
 use roostr_core::relations::object_space_id;
-use roostr_core::{Object, State, StoreEvent, Value, api, field_str, lite_ui};
+use roostr_core::{Object, State, StoreEvent, Value, field_str, lite_ui};
 use roostr_rt::Task;
 use roostr_ui::{Button, Glyph, Input, InputState, Theme, outline_button, ty};
 use rune::{Cx, Drag, El, Key, KeyEvent, Tx, col, el, row, text};
-use serde_json::json;
 
 pub use roostr_views::query::DataViewKind;
 use roostr_views::config;

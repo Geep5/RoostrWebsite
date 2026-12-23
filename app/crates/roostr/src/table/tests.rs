@@ -74,6 +74,7 @@ impl Vault {
             relation("served_by", "shorttext", "Runs on"),
             relation("due", "date", "Due"),
             relation("target_type", "shorttext", "Of"),
+            RelationDef { object_types: Some(vec!["type-note".into()]), ..relation("about", "object", "About") },
         ];
         Self { objects: Mutex::new(objects), relations, ..Self::default() }
     }
@@ -650,4 +651,47 @@ fn a_view_s_tools_fit_a_phone() {
         assert!(b.origin.x.0 >= 0.0 && b.origin.x.0 + b.size.width.0 <= 390.0, "{inside}: {b:?}");
         app.press_key("escape").unwrap();
     }
+}
+
+#[test]
+fn a_filter_offers_what_its_property_links_and_a_link_opens_beside() {
+    let mut objects = tasks(2);
+    objects[0].fields.insert("about".into(), Value::values(vec![Value::link("n", "about")]));
+    objects.push(object("n", "note", "A note", &[]));
+    objects.push(object("type-note", "type", "Note", &[("key", words("note"))]));
+    objects.push(collection(&["t0"], &[("viewRelations", list(&["about"]))]));
+    let vault = Arc::new(Vault::holding(objects));
+    let mut app = app(&vault, "view");
+    app.wait_for("A note").unwrap();
+    app.hold_keys("mod", true).unwrap();
+    app.press("role:link[📝 A note]").unwrap();
+    app.hold_keys("mod", false).unwrap();
+    app.wait_for("/app of 2 tabs").unwrap();
+
+    app.press("text:Filter").unwrap();
+    app.press("text:+ Add filter").unwrap();
+    app.type_text("label:Search", "About\n").unwrap();
+    app.press("text:Choose…").unwrap();
+    app.type_text("label:Search", "t").unwrap();
+    app.wait(Duration::from_millis(200)).unwrap();
+    let seen = |app: &Headless, what: &str| app.screen().texts().iter().filter(|t| **t == what).count();
+    assert_eq!(seen(&app, "A note"), 2, "in its cell and offered");
+    assert_eq!(seen(&app, "Task 1"), 0, "a task can't be linked there");
+}
+
+#[test]
+fn a_board_makes_the_property_it_groups_by() {
+    let mut objects = tasks(1);
+    objects.push(collection(&["t0"], &[]));
+    let vault = Arc::new(Vault::holding(objects));
+    let mut app = app(&vault, "view");
+    app.wait_for("Task 0").unwrap();
+    app.press("text:Layout").unwrap();
+    app.press("text:▥  Board").unwrap();
+    app.wait_for("Group by").unwrap();
+    app.type_text("label:Search", "Stage").unwrap();
+    app.press("text:+ New tag property “Stage”").unwrap();
+    until(&mut app, "grouped", |_| vault.field("view", "viewGroupKey") == Some(words("stage")));
+    let changes = vault.changes.lock().unwrap();
+    assert!(changes.iter().any(|(what, p)| what == "create" && p["type_key"] == "relation" && p["fields"]["format"]["stringValue"] == "tag"));
 }
