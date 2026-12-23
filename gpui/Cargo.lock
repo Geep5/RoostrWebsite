@@ -5019,14 +5019,6 @@ dependencies = [
  "hex",
  "image",
  "log",
- "oxc_allocator",
- "oxc_ast",
- "oxc_ast_visit",
- "oxc_diagnostics",
- "oxc_parser",
- "oxc_semantic",
- "oxc_span",
- "oxc_syntax",
  "parking_lot",
  "percent-encoding",
  "regex",
@@ -5034,8 +5026,10 @@ dependencies = [
  "roostr-doc",
  "roostr-files",
  "roostr-host",
+ "roostr-lint",
  "roostr-properties",
  "roostr-rt",
+ "roostr-spell",
  "roostr-ui",
  "rune",
  "rune-kit",
@@ -5171,6 +5165,20 @@ dependencies = [
  "roostr-ui",
  "rune",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "roostr-lint"
+version = "0.1.0"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_diagnostics",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_span",
+ "oxc_syntax",
 ]
 
 [[package]]
@@ -5380,6 +5388,7 @@ dependencies = [
  "roostr-core",
  "roostr-host",
  "roostr-rt",
+ "roostr-spell",
  "roostr-ui",
  "rune",
  "serde",
@@ -5419,6 +5428,7 @@ dependencies = [
  "roostr-core",
  "roostr-host",
  "roostr-properties",
+ "roostr-props",
  "roostr-rt",
  "roostr-ui",
  "roostr-views",
@@ -5443,6 +5453,16 @@ dependencies = [
  "roostr-ui",
  "rune",
  "serde_json",
+]
+
+[[package]]
+name = "roostr-spell"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "parking_lot",
+ "roostr-core",
 ]
 
 [[package]]

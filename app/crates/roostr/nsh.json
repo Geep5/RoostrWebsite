@@ -7,7 +7,8 @@
   "root": "App",
   "theme": "theme.json",
   "icon": {
-    "ios": "icons/ios.png"
+    "ios": "icons/ios.png",
+    "macos": "icons/mac.png"
   },
   "schemes": [
     "roostr"
@@ -59,7 +60,8 @@
   },
   "macos": {
     "infoPlist": {
-      "NSMicrophoneUsageDescription": "Roostr listens while you hold the talk button, to send what you say to Finder."
+      "NSMicrophoneUsageDescription": "Roostr listens while you hold the talk button, to send what you say to Finder.",
+      "LSMinimumSystemVersion": "14.0"
     },
     "entitlements": {
       "com.apple.security.device.audio-input": true

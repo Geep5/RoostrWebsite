@@ -6,10 +6,12 @@ use std::sync::Arc;
 use nsh_base::{button, input, theme};
 use nsh_core::prelude::*;
 use roostr_core::objects::object_icon;
+use roostr_core::page_find::TITLE;
 use roostr_core::types::{Object, Value, field_str, is_builtin_tool, is_locked_tool};
 use roostr_core::{State, TypeDef, api};
 use roostr_props::icon as icons;
 
+use crate::about::about;
 use crate::cover::{cover, run};
 use crate::live::{Typed, act, read};
 use crate::more::more;
@@ -22,7 +24,7 @@ const LINE: f32 = 38.0;
 const SIGN: f32 = 34.0;
 
 /// How tall the head is without a cover, its name on one line.
-pub(crate) const TALL: f32 = 28.0 + LINE + 12.0;
+pub(crate) const TALL: f32 = 28.0 + LINE + 12.0 + crate::about::TALL;
 
 /// What the head shows of an object.
 #[derive(Clone, Default, PartialEq)]
@@ -66,6 +68,7 @@ pub(crate) fn head(id: String, enter: impl Fn() + 'static) -> View {
         .group()
         .child(cover(id.clone()))
         .child(title(id.clone(), enter, trouble))
+        .child(about(id.clone()))
         .child(view().px(px(48.0)).child(says(trouble, true)))
         .child(notes(id))
 }
@@ -74,6 +77,7 @@ pub(crate) fn head(id: String, enter: impl Fn() + 'static) -> View {
 fn title(id: String, enter: impl Fn() + 'static, trouble: Signal<String>) -> impl IntoElement {
     let of = id.clone();
     let shown = computed(move || read(|s| s.store.object(&of).map(|o| Shown::of(&o, s)).unwrap_or_default()));
+    crate::find::source(&id, 0, move || vec![(TITLE.to_owned(), shown.with(|h| h.name.clone()))], |_| {});
     let (ticked, signed, named) = (id.clone(), id.clone(), id.clone());
     let enter = std::rc::Rc::new(enter);
     view()
@@ -89,7 +93,7 @@ fn title(id: String, enter: impl Fn() + 'static, trouble: Signal<String>) -> imp
         )
         .child(
             when(move || shown.with(|h| h.fixed), move || {
-                big(text(move || SharedString::from(shown.with(|h| h.name.clone())))).selectable(true).flex_1()
+                big(text(move || SharedString::from(shown.with(|h| h.name.clone())))).selectable(true).bg(crate::find::wash(TITLE.to_owned())).rounded(px(6.0)).flex_1()
             })
             .otherwise(move || name(named.clone(), shown, enter.clone())),
         )
@@ -162,6 +166,8 @@ fn name(id: String, shown: Memo<Shown>, enter: std::rc::Rc<impl Fn() + 'static>)
         })
         .on_content_size_change(move |size: &Size<Points>| tall.set(px(size.height.0.max(LINE))))
         .h(move || tall.get())
+        .bg(crate::find::wash(TITLE.to_owned()))
+        .rounded(px(6.0))
         .placeholder("Untitled")
         .label("Name")
         .flex_1()

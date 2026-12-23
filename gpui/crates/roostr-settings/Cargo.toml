@@ -9,6 +9,7 @@ publish.workspace = true
 roostr-core.workspace = true
 roostr-account.workspace = true
 roostr-rt.workspace = true
+roostr-spell.workspace = true
 roostr-ui.workspace = true
 rune.workspace = true
 serde.workspace = true

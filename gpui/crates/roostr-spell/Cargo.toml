@@ -1,0 +1,12 @@
+[package]
+name = "roostr-spell"
+description = "English spellcheck and the words a person added to it"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+roostr-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+parking_lot.workspace = true

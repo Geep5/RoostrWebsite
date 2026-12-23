@@ -1,5 +1,4 @@
-//! Settings and a space's page over a running store (`cargo test -- --ignored`). They show the
-//! real account, so this only reads: nothing pressed here writes.
+//! Settings and a space's page over a private store (`cargo test -- --ignored`), with no harness.
 
 mod store;
 
@@ -15,7 +14,6 @@ const SOON: Duration = Duration::from_secs(20);
 #[ignore = "needs a running store"]
 fn settings_show_the_account_and_a_space_its_people() {
     let (store, space) = Store::open();
-    let npub = store.call("/api/settings", None)["npub"].as_str().unwrap().to_owned();
     let page = store.make(&space, "Settings test (throwaway)", "page", json!({}));
     let binned = store.make(&space, "Binned test (throwaway)", "page", json!({}));
     store.mutate(json!({ "action": "delete", "object_id": binned }));
@@ -24,11 +22,12 @@ fn settings_show_the_account_and_a_space_its_people() {
         app.wait_for("Settings test (throwaway)").unwrap();
         app.press_keys(&["mod+,"]).unwrap();
         app.wait_for("Choose a picture").unwrap();
+        app.wait_for("text:/^Built 20/").unwrap();
         for (section, shows) in [
-            ("Account", npub.as_str()),
+            ("Account", "Public key"),
             ("This device", "This computer holds your whole account."),
             ("Relays", "text:wss://roostr-relay.fly.dev"),
-            ("Claude plan", "Kept fresh by"),
+            ("Dictionary", "No words added yet."),
             ("OpenAI", "sk-…"),
             ("Export", "As Markdown"),
         ] {
@@ -38,11 +37,28 @@ fn settings_show_the_account_and_a_space_its_people() {
         }
         app.press("id:settings >> text:Appearance").unwrap();
         app.press("id:settings >> text:Light").unwrap();
+        // A font picked is set, and kept on this device.
+        app.press("id:settings >> text:IBM Plex Sans ▾").unwrap();
+        app.press("text:Geist").unwrap();
+        app.wait_for("text:Geist ▾").unwrap();
+        // The chat color, and the way back to the usual one.
+        app.press("id:settings >> text:Roostr's own").unwrap();
+        app.press("label:#3B82F6").unwrap();
+        app.wait_for_within("id:settings >> text:#3B82F6", SOON).unwrap();
+        app.press("text:Roostr's own").unwrap();
+        app.wait_for_within("id:settings >> text:Roostr's own", SOON).unwrap();
+        app.press_keys(&["escape"]).unwrap();
         app.press("id:settings >> text:Done").unwrap();
 
         app.press("label:Space settings").unwrap();
         app.wait_for_within("People", SOON).unwrap();
         app.wait_for_within("Binned test (throwaway)", SOON).unwrap();
-        app.wait_for("Delete this space for good").unwrap();
+        app.wait_for("text:/^This is key 1\\./").unwrap();
+        // The account's only space stays; with another it can go.
+        app.wait_for("This is your only space, so it can't be deleted.").unwrap();
+        // No computer runs Roostr for this account.
+        app.wait_for_within("Install a computer", SOON).unwrap();
+        app.press("label:Hide for now").unwrap();
+        app.wait_for_gone("Install a computer", SOON).unwrap();
     });
 }

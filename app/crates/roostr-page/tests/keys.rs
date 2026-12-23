@@ -5,7 +5,8 @@ use std::sync::Arc;
 use nsh_base::rich_editor::model::Node;
 use nsh_base::rich_editor::state::{EditorState, EditorStateConfig, KeyEvent, TextSelection, Transaction};
 use roostr_core::types::{Block, BlockContent, CustomContent, TextContent, style};
-use roostr_page::{keys, schema, to_doc};
+use roostr_page::columns::{Side, carry};
+use roostr_page::{insert, keys, schema, to_doc};
 
 const KINDS: [(&str, u32); 9] = [
     ("p", style::PARAGRAPH),
@@ -44,7 +45,7 @@ fn page(lines: &str) -> EditorState {
     }
     let config = EditorStateConfig::new(schema().clone())
         .doc(to_doc(&blocks))
-        .plugins(keys::plugins(Arc::new(|id| id == "b0")));
+        .plugins(keys::plugins(Arc::new(|id| id == "b0"), Arc::new(|_| {})));
     let state = EditorState::create(config).unwrap();
     // The caret, taken out of the text.
     let mut at = None;
@@ -171,4 +172,66 @@ fn backspace_at_the_start_makes_a_plain_line_then_joins_the_one_above() {
 fn delete_at_the_end_brings_the_next_line_up() {
     key("p a|\n- b\n  - kid", "Delete", "p a|b\n- kid");
     key("- a|\n  - b", "Delete", "- a|b");
+}
+
+/// The text the caret is in, and how far into it.
+fn caret(state: &EditorState) -> (String, usize) {
+    let at = state.doc().resolve(state.selection().head()).unwrap();
+    (at.parent().text_content(), at.parent_offset)
+}
+
+fn with_caret(state: &EditorState, text: &str, end: bool) -> EditorState {
+    let mut at = None;
+    state.doc().descendants(&mut |node: &Node, pos, _, _| {
+        if node.is_textblock() && node.text_content() == text {
+            at = Some(pos + 1 + if end { node.content().size() } else { 0 });
+        }
+        true
+    });
+    let mut tr = state.tr();
+    let selection = TextSelection::create(tr.doc(), at.expect("the text is there"), None);
+    tr.set_selection(selection);
+    state.apply(tr).unwrap()
+}
+
+#[test]
+fn a_table_s_keys_stay_in_the_table() {
+    let mut state = page("p before\np |");
+    let mut tr = state.tr();
+    let at = tr.selection().from();
+    assert!(insert::place(&mut tr, at..at, &insert::table(2, 2)));
+    state = state.apply(tr).unwrap();
+    for (n, text) in ["a", "b", "c", "d"].into_iter().enumerate() {
+        if n > 0 {
+            state = press(&state, "Tab", false);
+        }
+        let mut tr = state.tr();
+        tr.insert_text(text, None, None);
+        state = state.apply(tr).unwrap();
+    }
+    assert_eq!(caret(&press(&with_caret(&state, "a", true), "Enter", false)).0, "c");
+    assert_eq!(caret(&press(&with_caret(&state, "c", true), "Tab", true)).0, "b");
+    // The edge of a cell is where deleting ends.
+    let edge = press(&with_caret(&state, "b", false), "Backspace", false);
+    assert_eq!((caret(&edge), edge.doc() == state.doc()), (("b".into(), 0), true));
+    let edge = press(&with_caret(&state, "a", true), "Delete", false);
+    assert!(edge.doc() == state.doc());
+    // Tab in the last cell makes a row.
+    let more = press(&with_caret(&state, "d", true), "Tab", false);
+    assert_eq!((caret(&more), more.doc().text_content()), ((String::new(), 0), "beforeabcd".into()));
+    assert!(more.doc().content().size() > state.doc().content().size());
+}
+
+#[test]
+fn lines_of_one_column_never_join_those_of_another() {
+    let state = page("p left|\np right\np after");
+    let mut tr = state.tr();
+    assert!(carry(&mut tr, &[8], 0, Side::Right));
+    let state = state.apply(tr).unwrap();
+    assert_eq!(state.doc().child(0).ty().name(), "row");
+    for (text, end, key) in [("right", false, "Backspace"), ("left", true, "Delete"), ("after", false, "Backspace")] {
+        let pressed = press(&with_caret(&state, text, end), key, false);
+        assert_eq!(pressed.doc().child(0), state.doc().child(0), "{key} in {text}");
+        assert!(pressed.doc().text_content().contains("leftright"));
+    }
 }

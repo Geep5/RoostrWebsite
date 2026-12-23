@@ -5,8 +5,12 @@
 use base64::Engine as _;
 use base64::alphabet::URL_SAFE;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use roostr_rt::Task;
 use serde::Serialize;
 use serde_json::Value as Json;
+
+use crate::State;
+use crate::harness::HarnessError;
 
 const B64: GeneralPurpose = GeneralPurpose::new(
     &URL_SAFE,
@@ -96,6 +100,42 @@ pub fn join_url(link: &SpaceJoinLink) -> String {
     format!("https://roostr.space/j#{}", encode_join_link(link))
 }
 
+/// The join link in what was pasted or typed: a whole address, or only its last part.
+pub fn blob_in(text: &str) -> Option<&str> {
+    let blob = text.trim();
+    let blob = blob.split_once("/j#").map_or(blob, |(_, blob)| blob);
+    decode_join_link(blob).map(|_| blob)
+}
+
+/// Whether this app can ask to join a space: it holds an account's key, or reaches the harness
+/// that does.
+pub fn can_ask(s: &State) -> bool {
+    s.harness.is_some()
+        || (crate::account::account(s).is_some()
+            && s.store.settings.as_ref().is_some_and(|x| x.has_key))
+}
+
+/// Asks the owner of `link`'s space to let this account in: its npub, gift-wrapped (NIP-59).
+pub fn ask(link: &SpaceJoinLink, s: &State) -> Task<anyhow::Result<()>> {
+    const PATH: &str = "/join-requests/send";
+    if let Some(account) = crate::account::account(s) {
+        return s.rt.background(account.send_join_request(link));
+    }
+    let harness = s.harness.clone();
+    let body = serde_json::to_value(link).expect("a join link serializes");
+    s.rt.background(async move {
+        let harness = harness.ok_or_else(|| anyhow::anyhow!("This app has no account to ask with."))?;
+        let sent = harness.post_json(PATH, &body).await.map(|_| ());
+        sent.map_err(|error| match error.downcast_ref::<HarnessError>() {
+            Some(e) if e.message == format!("{PATH}: HTTP {}", e.status) => {
+                anyhow::anyhow!("Cannot send join request ({})", e.status)
+            }
+            Some(e) => anyhow::anyhow!("{}", e.message),
+            None => error,
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +168,10 @@ mod tests {
             Some(nameless)
         );
         assert_eq!(decode_join_link("r1.abc"), None);
+        // A pasted address, its last part alone, and what is no link.
+        assert_eq!(blob_in(&format!(" https://roostr.space/j#{blob} ")), Some(blob.as_str()));
+        assert_eq!(blob_in(&blob), Some(blob.as_str()));
+        assert_eq!(blob_in("https://roostr.space/j#r2.zzz"), None);
         assert_eq!(decode_join_link("r2.!!"), None);
     }
 }

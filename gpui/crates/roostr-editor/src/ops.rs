@@ -952,7 +952,7 @@ impl Editor {
         self.spell_task = Some(s.rt.spawn(async move |cx| {
             cx.timer(Duration::from_millis(350)).await;
             let Some(Some((dict, texts, ignored))) = update_editor(&cx, &oid, |e, s| {
-                let dict = crate::spellcheck::dictionary();
+                let dict = roostr_spell::dictionary();
                 if dict.is_none() {
                     // Not loaded yet: come back once it is.
                     e.schedule_spell_later(s);
@@ -965,12 +965,14 @@ impl Editor {
                     .filter(|(id, _)| e.style_of(id) != Some(style::CODE))
                     .map(|(id, t)| (id.clone(), t.text().to_string()))
                     .collect();
-                Some((dict?, texts, crate::spellcheck::ignored(&s.ui)))
+                Some((dict?, texts, roostr_spell::ignored(&s.ui)))
             }) else {
                 return;
             };
             let found = cx
-                .background(async move { crate::spellcheck::check_all(&dict, &texts, &ignored) })
+                .background(async move {
+                    texts.iter().map(|(id, text)| (id.clone(), dict.check_text(text, &ignored))).collect::<Vec<_>>()
+                })
                 .await;
             update_editor(&cx, &oid, |e, _| {
                 e.misspelled = found
@@ -997,14 +999,14 @@ impl Editor {
         if self.read_only || self.style_of(id) == Some(style::CODE) {
             return false;
         }
-        let Some(dict) = crate::spellcheck::dictionary() else {
+        let Some(dict) = roostr_spell::dictionary() else {
             return false;
         };
         let Some(index) = self.texts.get(id).map(|t| t.cursor()) else {
             return false;
         };
         let text = self.live(id).0;
-        let ignored = crate::spellcheck::ignored(&s.ui);
+        let ignored = roostr_spell::ignored(&s.ui);
         for miss in dict.check_text(&text, &ignored) {
             if index >= miss.from && index <= miss.to {
                 let options = dict.suggestions(&miss.word, 5, &ignored);
@@ -1042,7 +1044,7 @@ impl Editor {
         let Some(menu) = self.spell_menu.take() else {
             return;
         };
-        crate::spellcheck::add_to_dictionary(&menu.word, &mut s.ui);
+        roostr_spell::add(&menu.word, &mut s.ui);
         self.schedule_spell(s);
     }
 
@@ -1074,7 +1076,7 @@ impl Editor {
             };
             let texts: Vec<String> = blocks.iter().map(|(_, t)| t.clone()).collect();
             let problems = cx
-                .background(async move { crate::codelint::lint_tool_code(&texts) })
+                .background(async move { roostr_lint::lint_tool_code(&texts) })
                 .await;
             update_editor(&cx, &oid, |e, _| {
                 if run != e.lint_run {

@@ -396,6 +396,7 @@ pub(crate) fn composer(chat: Chat, attached: Signal<Vec<Attached>>) -> impl Into
                     let add = add.clone();
                     button()
                         .accessibility_label("Attach files")
+                        .tooltip(crate::tips::tip("Attach files"))
                         .on_press(move || files::pick(add.clone(), attached))
                         .child(text_sign("+"))
                 }))
@@ -439,6 +440,7 @@ pub(crate) fn composer(chat: Chat, attached: Signal<Vec<Attached>>) -> impl Into
                 .child(
                     button()
                         .accessibility_label("Send")
+                        .tooltip(crate::tips::tip("Send"))
                         .disabled(move || !ready.can_send())
                         .on_press(move || press.send())
                         .child(text_sign("↑")),
@@ -594,6 +596,7 @@ fn answering(chat: &Chat) -> impl IntoElement {
             .child(
                 button()
                     .accessibility_label("Don't reply")
+                    .tooltip(crate::tips::tip("Don't reply"))
                     .on_press(move || {
                         replying.set(None);
                         private.set(String::new());

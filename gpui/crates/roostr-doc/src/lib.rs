@@ -368,10 +368,23 @@ pub fn slice_text(slice: &[Block]) -> String {
                     .and_then(|m| m.get("url").or_else(|| m.get("name")).cloned())
                     .unwrap_or_default(),
             };
+            if b.content.table.is_some() {
+                // A row is a line, its cells apart by tabs.
+                let kids = |b: &Block| b.children_ids.iter().filter_map(|c| by_id.get(c.as_str()).copied()).collect();
+                let lists: Vec<&Block> = kids(b);
+                for row in lists.into_iter().flat_map(kids).filter(|r| r.content.table_row.is_some()) {
+                    let cell = |c: &Block| c.content.text.as_ref().map_or(String::new(), |t| t.text.replace('\n', " "));
+                    let cells: Vec<String> = kids(row).into_iter().map(cell).collect();
+                    lines.push(format!("{}{}", "  ".repeat(depth), cells.join("\t")));
+                }
+                continue;
+            }
+            // Columns one after the other, each block as if it stood by itself.
+            let beside = b.content.layout.is_some();
             if t.is_some() || !body.is_empty() {
                 lines.push(format!("{}{prefix}{body}", "  ".repeat(depth)));
             }
-            walk(by_id, &b.children_ids, depth + 1, lines);
+            walk(by_id, &b.children_ids, depth + usize::from(!beside), lines);
         }
     }
     let roots: Vec<String> = slice_roots(slice).iter().map(|b| b.id.clone()).collect();

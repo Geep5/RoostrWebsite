@@ -13,8 +13,11 @@ roostr-doc.workspace = true
 roostr-files.workspace = true
 roostr-finder.workspace = true
 roostr-nostr.workspace = true
+roostr-lint.workspace = true
 roostr-map.workspace = true
 roostr-props.workspace = true
+roostr-spell.workspace = true
+roostr-replica.workspace = true
 roostr-views.workspace = true
 roostr-page.workspace = true
 roostr-rt.workspace = true
@@ -39,11 +42,9 @@ env_logger = "0.11"
 nsh-platform-apple.workspace = true
 roostr-phone.workspace = true
 roostr-sheets.workspace = true
-roostr-replica.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 roostr-engine.workspace = true
-roostr-replica.workspace = true
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = [
@@ -52,6 +53,7 @@ web-sys = { version = "0.3", features = [
     "EventTarget",
     "History",
     "Location",
+    "Storage",
     "VisibilityState",
     "Window",
 ] }

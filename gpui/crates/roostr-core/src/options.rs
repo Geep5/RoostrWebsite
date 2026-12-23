@@ -8,12 +8,13 @@
 
 use std::sync::LazyLock;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use regex::Regex;
 use roostr_rt::Task;
 use serde_json::json;
 
 use crate::icons::Glyph;
+use crate::relations::space_filter;
 use crate::types::{Fields, RelationDef, RelationOption, Value};
 use crate::{State, api};
 
@@ -141,12 +142,29 @@ pub fn options_value(options: &[RelationOption]) -> Value {
     )
 }
 
-fn save(relation_id: &str, options: &[RelationOption], s: &mut State) -> Task<Result<()>> {
-    let set = api::note::set_field(relation_id, "options", options_value(options), s);
+/// `rel` as the store has it now: an option may have changed since it was read.
+fn now(rel: &RelationDef, s: &State) -> Vec<RelationOption> {
+    let held = s.store.relations.iter().find(|r| r.id == rel.id);
+    held.unwrap_or(rel).options.clone()
+}
+
+/// Changes `rel`'s options with `f` and saves them. They show at once: another change made
+/// before the write comes back builds on this one.
+fn change(
+    rel: &RelationDef,
+    f: impl FnOnce(&mut Vec<RelationOption>),
+    s: &mut State,
+) -> Task<Result<()>> {
+    let mut options = now(rel, s);
+    f(&mut options);
+    let set = api::note::set_field(&rel.id, "options", options_value(&options), s);
+    if let Some(held) = s.store.relations.iter_mut().find(|r| r.id == rel.id) {
+        held.options = options;
+    }
     s.rt.spawn(async move |cx| {
-        set.await?;
+        let result = set.await;
         cx.update(|s| s.store.refresh_all());
-        Ok(())
+        result.map(|_| ())
     })
 }
 
@@ -157,11 +175,10 @@ pub fn add_option(rel: &RelationDef, text: &str, s: &mut State) -> Task<Result<R
         id: uuid::Uuid::new_v4().to_string(),
         text: text.trim().to_string(),
         color: TAG_COLORS[pick].name.to_string(),
-        order_id: format!("{:06}", rel.options.len()),
+        order_id: format!("{:06}", now(rel, s).len()),
     };
-    let mut all = rel.options.clone();
-    all.push(option.clone());
-    let save = save(&rel.id, &all, s);
+    let added = option.clone();
+    let save = change(rel, |all| all.push(added), s);
     s.rt.spawn(async move |_| {
         save.await?;
         Ok(option)
@@ -174,65 +191,44 @@ pub fn set_option_color(
     color: &str,
     s: &mut State,
 ) -> Task<Result<()>> {
-    let all: Vec<RelationOption> = rel
-        .options
-        .iter()
-        .map(|o| {
-            if o.id == id {
-                RelationOption {
-                    color: color.to_string(),
-                    ..o.clone()
-                }
-            } else {
-                o.clone()
-            }
-        })
-        .collect();
-    save(&rel.id, &all, s)
+    let recolor = |all: &mut Vec<RelationOption>| {
+        if let Some(option) = all.iter_mut().find(|o| o.id == id) {
+            option.color = color.to_string();
+        }
+    };
+    change(rel, recolor, s)
 }
 
-/// Rewrite `rel.key` on every object whose value contains `text`, then save `next`.
-fn rewrite(
-    rel: &RelationDef,
-    text: String,
-    replace: Option<String>,
-    next: Vec<RelationOption>,
-    s: &mut State,
-) -> Task<Result<()>> {
+/// `value` with the option `from` renamed to `to`, or taken out when there is no `to`.
+fn reworded(value: &Value, from: &str, to: Option<&str>) -> Value {
+    let one = std::slice::from_ref(value);
+    // A choice written by an older Roostr is a bare text.
+    let items = if value.string_value.is_some() { one } else { value.items() };
+    let next = items.iter().filter_map(|i| match i.as_str() {
+        Some(text) if text == from => to.map(Value::string),
+        _ => Some(i.clone()),
+    });
+    Value::values(next.collect())
+}
+
+/// Rewrites option `text` of `rel` on every object of its space that has it.
+fn rewrite(rel: &RelationDef, text: String, to: Option<String>, s: &mut State) -> Task<Result<()>> {
     // "in" = value-list intersects the set; "equal" would miss multi-tag objects.
-    let query = api::query(
-        json!({ "filters": [{ "key": rel.key, "condition": "in", "value": [text] }], "limit": 500 }),
-        s,
-    );
+    let mut filters = vec![json!({ "key": rel.key, "condition": "in", "value": [text] })];
+    // Another space's property of the same key keeps its own options.
+    if let Some(space) = rel.space.as_deref().filter(|s| !s.is_empty()) {
+        filters.push(space_filter(space, &s.store));
+    }
+    let rows = api::query_all(json!({ "filters": filters }), s);
     let key = rel.key.clone();
-    let rel_id = rel.id.clone();
     s.rt.spawn(async move |cx| {
-        for row in query.await?.records {
-            let items = row
-                .fields
-                .get(&key)
-                .map(|v| v.items().to_vec())
-                .unwrap_or_default();
-            let items: Vec<Value> = match &replace {
-                Some(clean) => items
-                    .into_iter()
-                    .map(|i| {
-                        if i.string_value.as_deref() == Some(text.as_str()) {
-                            Value::string(clean)
-                        } else {
-                            i
-                        }
-                    })
-                    .collect(),
-                None => items
-                    .into_iter()
-                    .filter(|i| i.string_value.as_deref() != Some(text.as_str()))
-                    .collect(),
-            };
-            cx.update(|s| api::note::set_field(&row.id, &key, Value::values(items), s))
+        for row in rows.await? {
+            let Some(value) = row.fields.get(&key) else { continue };
+            let value = reworded(value, &text, to.as_deref());
+            cx.update(|s| api::note::set_field(&row.id, &key, value, s))
                 .await?;
         }
-        cx.update(|s| save(&rel_id, &next, s)).await
+        Ok(())
     })
 }
 
@@ -240,36 +236,40 @@ fn rewrite(
 /// for an unknown id, blank or unchanged text.
 pub fn rename_option(rel: &RelationDef, id: &str, next: &str, s: &mut State) -> Task<Result<()>> {
     let clean = next.trim().to_string();
-    let Some(prev) = rel.options.iter().find(|o| o.id == id) else {
+    let options = now(rel, s);
+    let Some(prev) = options.iter().find(|o| o.id == id) else {
         return Task::ready(Ok(()));
     };
     if clean.is_empty() || prev.text == clean {
         return Task::ready(Ok(()));
     }
-    let all = rel
-        .options
-        .iter()
-        .map(|o| {
-            if o.id == id {
-                RelationOption {
-                    text: clean.clone(),
-                    ..o.clone()
-                }
-            } else {
-                o.clone()
+    if options.iter().any(|o| o.id != id && o.text == clean) {
+        return Task::ready(Err(anyhow!("There is already an option called {clean}.")));
+    }
+    let rewritten = rewrite(rel, prev.text.clone(), Some(clean.clone()), s);
+    let (rel, id) = (rel.clone(), id.to_string());
+    s.rt.spawn(async move |cx| {
+        rewritten.await?;
+        let rename = |all: &mut Vec<RelationOption>| {
+            if let Some(option) = all.iter_mut().find(|o| o.id == id) {
+                option.text = clean;
             }
-        })
-        .collect();
-    rewrite(rel, prev.text.clone(), Some(clean), all, s)
+        };
+        cx.update(|s| change(&rel, rename, s)).await
+    })
 }
 
 /// Delete an option and strip it from every carrying object.
 pub fn delete_option(rel: &RelationDef, id: &str, s: &mut State) -> Task<Result<()>> {
-    let Some(prev) = rel.options.iter().find(|o| o.id == id) else {
+    let Some(prev) = now(rel, s).into_iter().find(|o| o.id == id) else {
         return Task::ready(Ok(()));
     };
-    let all = rel.options.iter().filter(|o| o.id != id).cloned().collect();
-    rewrite(rel, prev.text.clone(), None, all, s)
+    let rewritten = rewrite(rel, prev.text, None, s);
+    let rel = rel.clone();
+    s.rt.spawn(async move |cx| {
+        rewritten.await?;
+        cx.update(|s| change(&rel, |all| all.retain(|o| o.id != prev.id), s)).await
+    })
 }
 
 #[cfg(test)]
@@ -294,5 +294,14 @@ mod tests {
         ] {
             assert!(tag_color(name).is_some(), "{name}");
         }
+    }
+
+    #[test]
+    fn an_option_is_renamed_or_taken_out_of_a_value() {
+        let tags = |items: &[&str]| Value::values(items.iter().map(|i| Value::string(*i)).collect());
+        assert_eq!(reworded(&tags(&["a", "b"]), "a", Some("c")), tags(&["c", "b"]));
+        assert_eq!(reworded(&tags(&["a", "b"]), "a", None), tags(&["b"]));
+        // A bare text is a choice too, and is not lost.
+        assert_eq!(reworded(&Value::string("a"), "a", Some("c")), tags(&["c"]));
     }
 }

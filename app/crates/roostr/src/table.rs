@@ -17,6 +17,7 @@ use nsh_core::prelude::*;
 use nsh_core::{AccessibilityRole, AccessibilityState, Checked, AuxClickButton, AuxClickEvent, MouseEvent, PressEvent, TouchEvent};
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, type_icon};
+use roostr_core::page_find::{self, cell_of};
 use roostr_core::relations::{current_space_id, object_space_id};
 use roostr_core::serving::{MachineRow, machine_name};
 use roostr_core::types::{QueryRow, RelationDef, Value, field_str, is_locked_tool};
@@ -242,6 +243,15 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
         none.then(|| spec.with(|s| s.as_ref().map(|s| nothing(s, holds, search.with(String::is_empty)))).unwrap_or_default())
     });
     let about = id.clone();
+    let grid_shown = computed(move || layout.with(|l| !matches!(l.as_str(), "kanban" | "calendar" | "gallery")));
+    crate::find::source(&id, 1, move || spots(&shown.get().0, spec, grid_shown.get()), move |hit| {
+        let Some((row, key)) = cell_of(&hit.spot) else { return };
+        let at = shown.with_untracked(|r| r.0.loaded.rows.iter().position(|r| r.id == row));
+        if let (Some(at), Some(table)) = (at, entry.table.api::<DataTableApi>()) {
+            table.scroll_to_row(at as u32, None);
+            table.scroll_to_column(key.to_owned(), None);
+        }
+    });
     view()
         .flex_1()
         .min_h(px(0.0))
@@ -631,6 +641,24 @@ fn texts(held: &Held, spec: Memo<Option<Spec>>) -> DataTableRows {
     out
 }
 
+/// The cells as finding text reads them, row by row; cards show their names.
+fn spots(held: &Held, spec: Memo<Option<Spec>>, cells: bool) -> Vec<(String, String)> {
+    let cols = spec.with(|s| s.as_ref().filter(|_| cells).map(|s| s.cols.clone()).unwrap_or_default());
+    let mut out = Vec::new();
+    peek(|s| {
+        for row in &held.loaded.rows {
+            out.push((page_find::cell(&row.id, "name"), row_name(row)));
+            for col in cols.iter().filter(|c| format_of(&held.relations, &c.key) != "checkbox") {
+                let text = one_line(&cell_value(s, row, &col.key, &held.relations, &held.loaded.serving));
+                if !text.is_empty() {
+                    out.push((page_find::cell(&row.id, &col.key), text));
+                }
+            }
+        }
+    });
+    out
+}
+
 pub(crate) fn one_line(line: &str) -> String {
     line.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -770,6 +798,7 @@ fn entry_cell(at: &DataTableCell, entry: Entry, view_id: &Rc<str>, kind: DataVie
 fn cell(held: &Held, row: &QueryRow, at: &DataTableCell, with: Look, places: &Places) -> AnyElement {
     let Look { shown, picked, editing, .. } = with;
     let key = at.key.as_ref();
+    let found = crate::find::wash(page_find::cell(&row.id, key));
     match key {
         PICK => {
             return pick_box(row.id.clone(), row_name(row), picked, shown)
@@ -777,7 +806,7 @@ fn cell(held: &Held, row: &QueryRow, at: &DataTableCell, with: Look, places: &Pl
                 .into_element();
         }
         PLUS => return boxed().into_element(),
-        "name" => return name_cell(row, at, with),
+        "name" => return name_cell(row, at, with).bg(found).into_element(),
         _ => {}
     }
     if let Some(offer) = crate::status::signed_out(row, key) {
@@ -793,7 +822,7 @@ fn cell(held: &Held, row: &QueryRow, at: &DataTableCell, with: Look, places: &Pl
     if format == "checkbox" {
         return tick(row, key, label, editable, with).flex_1().px(px(10.0)).into_element();
     }
-    let value = value_of(held, row, at, boxed());
+    let value = value_of(held, row, at, boxed().bg(found));
     let Some(rel) = find_rel(&held.relations, key).filter(|_| editable).cloned() else { return value };
     let (rel, id) = (Rc::new(rel), row.id.clone());
     let me = (id.clone(), key.to_owned());
@@ -828,7 +857,7 @@ fn cell(held: &Held, row: &QueryRow, at: &DataTableCell, with: Look, places: &Pl
 }
 
 /// A row's name, after its icon, or its tick for what is done or not.
-fn name_cell(row: &QueryRow, at: &DataTableCell, with: Look) -> AnyElement {
+fn name_cell(row: &QueryRow, at: &DataTableCell, with: Look) -> View {
     let Look { shown, picked, .. } = with;
     let task = peek(|s| s.store.layout_of(&row.type_key)) == "task";
     let lead = match task {
@@ -842,7 +871,6 @@ fn name_cell(row: &QueryRow, at: &DataTableCell, with: Look) -> AnyElement {
         .on_press(move |e: &PressEvent| picked.press(&id, e.modifiers, shown))
         .child(lead)
         .child(line(at.text.clone()).font_weight(FontWeight::MEDIUM))
-        .into_element()
 }
 
 /// Which computer serves a row: a press chooses another, and says why the one it has can't.
@@ -969,7 +997,7 @@ pub(crate) fn pill(label: String, color: &str) -> AnyElement {
         .into_element()
 }
 
-fn hue(hue: options::Hue) -> Hue {
+pub(crate) fn hue(hue: options::Hue) -> Hue {
     use options::Hue as Of;
     match hue {
         Of::Gray => palette::GRAY,

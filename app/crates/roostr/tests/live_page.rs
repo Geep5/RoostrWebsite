@@ -91,6 +91,6 @@ fn edit(store: &Store, id: &str) {
     // The handle at a line's side carries it.
     app.hover("Two").unwrap();
     app.wait(Duration::from_millis(300)).unwrap();
-    app.drag("label:Block", Point::new(px(20.0), px(90.0)), DragOptions::default()).unwrap();
+    app.drag("label:Block", Point::new(px(20.0), px(200.0)), DragOptions::default()).unwrap();
     saved(&mut app, &["0 One, from the phone", "8 Task done 🐓", "  8 Sub", "6 Two"]);
 }

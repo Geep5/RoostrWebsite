@@ -116,7 +116,7 @@ pub(crate) fn cover(id: String) -> impl IntoElement {
         computed(move || read(|s| s.store.object(&id).is_some_and(|o| cover::can_have_cover(&o))))
     };
     let button = move || {
-        if !can.get() || shown.with(|c| c.making) || moving.with(Option::is_some) {
+        if !can.get() || shown.with(|c| c.making || !c.failed.is_empty()) || moving.with(Option::is_some) {
             return None;
         }
         if shown.with(Shown::banner) {

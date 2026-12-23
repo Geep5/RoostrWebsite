@@ -16,7 +16,16 @@ pub(crate) fn no_account(s: &State) -> bool {
     s.store.settings.as_ref().is_some_and(|s| !s.has_key)
 }
 
-fn card(name: &'static str) -> View {
+/// The app's own picture.
+pub(crate) fn logo() -> &'static str {
+    static LOGO: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let bytes = base64::Engine::encode(&base64::prelude::BASE64_STANDARD, include_bytes!("../icons/logo.png"));
+        format!("data:image/png;base64,{bytes}")
+    });
+    &LOGO
+}
+
+pub(crate) fn card(name: &'static str) -> View {
     view()
         .w_full()
         .max_w(px(420.0))
@@ -25,16 +34,16 @@ fn card(name: &'static str) -> View {
         .child(text(name).self_center().text_size(px(26.0)).font_weight(FontWeight::BOLD))
 }
 
-fn framed(card: impl IntoElement) -> impl IntoElement {
+pub(crate) fn framed(card: impl IntoElement) -> impl IntoElement {
     // The first tap on a button presses it, also while the keyboard shows.
     scroll().keyboard_taps(KeyboardTaps::Handled).flex_1().child(view().flex_1().min_h(px(520.0)).items_center().justify_center().p(px(16.0)).child(card))
 }
 
-fn note(line: impl IntoReactive<SharedString>) -> impl IntoElement {
+pub(crate) fn note(line: impl IntoReactive<SharedString>) -> impl IntoElement {
     text(line).text_size(px(13.0)).line_height(px(20.0)).text_center().text_color(|| theme().muted_foreground)
 }
 
-fn wrong(why: Signal<String>) -> impl IntoElement {
+pub(crate) fn wrong(why: Signal<String>) -> impl IntoElement {
     when(move || why.with(|w| !w.is_empty()), move || {
         text(move || SharedString::from(why.get()))
             .text_size(px(13.0))
@@ -61,7 +70,7 @@ fn secret(value: Signal<String>, hint: &'static str, submit: Rc<dyn Fn()>) -> im
         .text_color(|| theme().foreground)
 }
 
-fn wide(name: impl IntoReactive<SharedString>, main: bool, ready: impl Fn() -> bool + Clone + 'static, press: Rc<dyn Fn()>) -> impl IntoElement {
+pub(crate) fn wide(name: impl IntoReactive<SharedString>, main: bool, ready: impl Fn() -> bool + Clone + 'static, press: Rc<dyn Fn()>) -> impl IntoElement {
     let shown = ready.clone();
     button()
         .h(px(42.0))
@@ -185,6 +194,7 @@ fn ask(made: Signal<Option<String>>, busy: Signal<bool>, why: Signal<String>, en
     let go: Rc<dyn Fn()> = Rc::new(move || enter(key.get_untracked()));
     let own = read(mode::current) == Mode::Replica;
     card("Roostr")
+        .child(image(logo()).self_center().size(px(64.0)).rounded(px(15.0)))
         .child(note(
             "Sign in with your private key. Your notes sync end-to-end encrypted: the key stays on this device, and only it can open them.",
         ))
@@ -298,12 +308,28 @@ pub(crate) fn pair() -> impl IntoElement {
         Err(error) => why.set(error.to_string()),
     });
     let saved = transport::saved_key().is_some();
+    let lapsed = read(|s| s.get::<crate::boot::Lapsed>().is_some());
     framed(
         card("Pair this browser")
+            .child(lapsed.then(|| note("The pairing ended or was removed. Pair again to go on.").into_element()))
             .child(note("Lets this page use the Roostr on this computer for 24 hours. A code works once, for five minutes."))
             .child(dynamic(move || {
                 let code = shown.get()?;
-                Some(wide("Pair", true, move || !busy.get(), Rc::new(move || by_code(code.clone()))))
+                let copied = code.clone();
+                Some(
+                    view()
+                        .gap(px(10.0))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(10.0))
+                                .child(text(code.clone()).selectable(true).text_size(px(15.0)))
+                                .child(crate::settings::copied("Copy", move || copied.clone())),
+                        )
+                        .child(wide("Pair", true, move || !busy.get(), Rc::new(move || by_code(code.clone())))),
+                )
             }))
             .child(secret(code, "Code from the Roostr terminal", typed_code.clone()))
             .child(wide("Pair with the code", false, move || !busy.get() && code.with(|c| !c.trim().is_empty()), typed_code))
@@ -320,7 +346,9 @@ pub(crate) fn pair() -> impl IntoElement {
             })
             .child(secret(key, "nsec1…", typed_key.clone()))
             .child(wide("Pair with this key", false, move || !busy.get() && key.with(|k| !k.trim().is_empty()), typed_key))
-            .child(wrong(why)),
+            .child(wrong(why))
+            .child(note("No Roostr on this computer? This browser can keep its own copy, with your key."))
+            .child(quiet("Use Roostr in this browser", || crate::settings::live_in(Mode::Replica))),
     )
 }
 

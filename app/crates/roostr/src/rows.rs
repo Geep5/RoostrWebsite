@@ -9,7 +9,7 @@ use nsh_core::keymap::Modifiers;
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityRole, PressEvent};
 use roostr_core::nav::{Route, navigate};
-use roostr_core::objects::{relation_emoji, type_glyph};
+use roostr_core::objects::relation_emoji;
 use roostr_core::protected::blockers_for;
 use roostr_core::relations::{is_reserved_key, object_space_id, space_relations};
 use roostr_core::types::RelationDef;
@@ -20,7 +20,7 @@ use roostr_views::query::{remove_members, row_name};
 
 use crate::chat::panel;
 use crate::live::{act, peek};
-use crate::props::{Bulk, Cell, Pick, editor, faint, menu_row, picks, plain, popped};
+use crate::props::{Bulk, Cell, Pick, editor, faint, menu_row, picks, plain, popped, types_of};
 use crate::settings::says;
 use crate::table::{Shown, open, tick_box};
 
@@ -216,6 +216,7 @@ pub(crate) fn bar(view_id: Rc<str>, picked: Picked, holds: bool) -> impl IntoEle
         .child(
             button()
                 .accessibility_label("Pick none")
+                .tooltip(crate::tips::tip("Pick none"))
                 .on_press(move || picked.none())
                 .child(text("×").text_color(|| theme().muted_foreground)),
         )
@@ -255,18 +256,7 @@ fn menu(view_id: Rc<str>, picked: Picked, holds: bool, close: Rc<dyn Fn()>) -> i
         Some(match at.get() {
             At::Top => top(view_id.clone(), ids, holds, at, blocked, finish, close.clone()).into_element(),
             At::Types => {
-                let types = move |q: &str| {
-                    peek(|s| {
-                        let here = s.store.types.iter().filter(|t| t.space.is_empty() || t.space == space);
-                        here.filter(|t| t.name.to_lowercase().contains(q)).map(|t| Pick {
-                            id: t.key.clone(),
-                            icon: if t.icon.is_empty() { type_glyph(&s.store, &t.key, &space) } else { t.icon.clone() },
-                            name: if t.name.is_empty() { t.key.clone() } else { t.name.clone() },
-                            color: None,
-                            chosen: false,
-                        }).collect()
-                    })
-                };
+                let types = move |q: &str| types_of(&space, q).into_iter().map(|t| t.2).collect();
                 picks(types, move |p| finish(peek(|s| bulk::retype(ids.to_vec(), p.id, s))), None).into_element()
             }
             At::Properties => {

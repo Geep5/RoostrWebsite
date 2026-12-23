@@ -210,6 +210,7 @@ fn does(sign: impl Fn() -> &'static str + 'static, name: &'static str, press: im
         .rounded(px(7.0))
         .hover(|s| s.bg(|| theme().accent))
         .accessibility_label(name)
+        .tooltip(crate::tips::tip(name))
         .on_press(press)
         .child(text(move || SharedString::from(sign())).text_size(px(14.0)).text_color(|| theme().muted_foreground))
 }

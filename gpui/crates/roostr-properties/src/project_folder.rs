@@ -11,7 +11,7 @@ use roostr_core::create::this_machine_id;
 use roostr_core::types::field_str;
 use roostr_ui::{Alert, KitSize, Theme, outline_button, radius, ty};
 use rune::{Cx, El, col, text};
-use serde_json::{Value as Json, json};
+use roostr_props::folder::{self, folder_computer};
 
 use crate::widgets::later;
 
@@ -64,10 +64,7 @@ fn check(s: &mut State, id: &str, path: String) {
     }
     f.checked = path.clone();
     f.status = None;
-    let Some(h) = s.harness.clone() else { return };
-    let body = json!({ "path": path });
-    let task =
-        s.rt.background(async move { h.post_json("/workspace/check", &body).await });
+    let task = folder::check(&path, s);
     let id = id.to_string();
     s.rt.spawn(async move |cx| {
         let Ok(r) = task.await else { return };
@@ -78,13 +75,7 @@ fn check(s: &mut State, id: &str, path: String) {
             if f.checked != path {
                 return;
             }
-            let ok = r.get("ok").and_then(Json::as_bool) == Some(true);
-            let text = if ok {
-                r.get("summary").and_then(Json::as_str).unwrap_or("")
-            } else {
-                r.get("error").and_then(Json::as_str).unwrap_or("Not found")
-            };
-            f.status = Some((ok, text.to_string()));
+            f.status = Some(r);
         });
     })
     .detach();
@@ -100,13 +91,11 @@ fn uncheck(s: &mut State, id: &str) {
 
 /// Opens the macOS folder window through the harness; the picked path goes to `on_save`.
 fn choose(s: &mut State, id: &str, on_save: Rc<dyn Fn(&mut State, String)>) {
-    let Some(h) = s.harness.clone() else { return };
+    let task = folder::choose(s);
     let Some(f) = s.slot::<Folders>().0.get_mut(id) else {
         return;
     };
     f.picking = true;
-    let task =
-        s.rt.background(async move { h.post_json("/workspace/pick", &json!({})).await });
     let id = id.to_string();
     s.rt.spawn(async move |cx| {
         let result = task.await;
@@ -115,21 +104,10 @@ fn choose(s: &mut State, id: &str, on_save: Rc<dyn Fn(&mut State, String)>) {
                 return;
             };
             f.picking = false;
-            let status = match result {
-                Ok(r) => match r.get("path").and_then(Json::as_str) {
-                    Some(path) => {
-                        on_save(s, path.to_string());
-                        return;
-                    }
-                    None => r
-                        .get("error")
-                        .and_then(Json::as_str)
-                        .map(|e| (false, e.to_string())),
-                },
-                Err(e) => Some((false, e.to_string())),
-            };
-            if let Some(status) = status {
-                f.status = Some(status);
+            match result {
+                Ok(Some(path)) => on_save(s, path),
+                Ok(None) => {}
+                Err(e) => f.status = Some((false, e.to_string())),
             }
         });
     })
@@ -167,7 +145,7 @@ pub(crate) fn project_folder(
     };
     // The computer the folder must be on: the agent's own, or for any
     // other object the computer its agents run on.
-    let served_by = folder_computer(&object, |a| s.store.agent(a).map(|a| a.served_by.clone()));
+    let served_by = folder_computer(&object, s);
     let is_agent = object.type_key == "agent";
     let path = field_str(&object.fields, "repo_path").trim().to_string();
     let local = !me.here.is_empty() && me.here == served_by;
@@ -204,22 +182,8 @@ pub(crate) fn project_folder(
         })
         .build(t)
         .self_start()
-    } else if !served_by.is_empty() {
-        folder_note(
-            t,
-            if is_agent {
-                "The folder must be on this agent's computer; it checks it there, and a problem shows on its Error."
-            } else {
-                "The folder must be on the computer this object's agents run on; it's checked there, and a problem shows on this object's Error."
-            },
-        )
-    } else if is_agent {
-        folder_note(t, "Set Served by first - the folder must be on that computer.")
     } else {
-        folder_note(
-            t,
-            "Its agents need a Served by first - the folder must be on that computer.",
-        )
+        folder_note(t, folder::where_note(is_agent, !served_by.is_empty()))
     });
     if let Some((ok, line)) = me.status.clone() {
         root = root.child(
@@ -232,29 +196,5 @@ pub(crate) fn project_folder(
             .build(t),
         );
     }
-    root.child(folder_note(
-        t,
-        if is_agent {
-            "Optional. When set, the agent works there: it's told the folder is its project (and its git repo), reads its AGENTS.md, and its shell starts there."
-        } else {
-            "Optional. When set, this object's agents work there for it, instead of their own Project folder: they're told it's the project (and its git repo), read its AGENTS.md, and their shell starts there."
-        },
-    ))
-}
-
-/// The computer an object's Project folder must be on: its own Served by,
-/// else (an object agents work on) the first of its agents that has one.
-pub(crate) fn folder_computer(
-    object: &roostr_core::types::Object,
-    agent_served_by: impl Fn(&str) -> Option<String>,
-) -> String {
-    let own = field_str(&object.fields, "served_by");
-    if !own.is_empty() || object.type_key == "agent" {
-        return own.to_string();
-    }
-    roostr_core::types::guest_agents(&object.fields)
-        .iter()
-        .filter_map(|id| agent_served_by(id))
-        .find(|s| !s.is_empty())
-        .unwrap_or_default()
+    root.child(folder_note(t, folder::about(is_agent)))
 }

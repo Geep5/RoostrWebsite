@@ -275,6 +275,7 @@ pub(crate) fn chat_page(id: String) -> impl IntoElement {
         .child(
             button()
                 .accessibility_label("Open its page")
+                .tooltip(crate::tips::tip("Open its page"))
                 .self_center()
                 .px(px(12.0))
                 .py(px(8.0))
@@ -365,6 +366,7 @@ fn over(chat: &Chat) -> impl IntoElement {
             .child(
                 button()
                     .accessibility_label("Back to the chat")
+                    .tooltip(crate::tips::tip("Back to the chat"))
                     .px(px(4.0))
                     .on_press(move || place.set(Place::thread(DISCUSSION)))
                     .child(text("‹").text_size(px(20.0)).text_color(|| theme().primary)),
@@ -671,6 +673,7 @@ fn chips(chat: &Chat, m: &ChatMessage) -> Option<impl IntoElement + use<>> {
                 .border_color(move || if mine { theme().primary } else { theme().border })
                 .bg(move || if mine { theme().primary.opacity(0.15) } else { theme().card })
                 .accessibility_label(format!("{emoji} from {names}"))
+                .tooltip(crate::tips::says(move || names.clone()))
                 .on_press(move || chat.react(&id, &emoji))
                 .child(text(r.emoji.clone()).text_size(px(12.0)))
                 .child(quiet(r.authors.len().to_string()))
@@ -696,6 +699,7 @@ fn actions(chat: Chat, m: ChatMessage, open: Signal<bool>) -> impl IntoElement {
             .rounded(px(6.0))
             .hover(|s| s.bg(|| theme().accent))
             .accessibility_label(name)
+            .tooltip(crate::tips::tip(name))
             .child(text(label).text_size(px(13.0)).text_color(|| theme().muted_foreground))
     };
     let more = move || open.set(!open.get_untracked());
@@ -747,7 +751,8 @@ fn all_actions(chat: &Chat, m: &Rc<ChatMessage>, reacts: bool, answers: bool, op
             .justify_center()
             .rounded(px(17.0))
             .hover(|s| s.bg(|| theme().accent))
-            .accessibility_label(label)
+            .accessibility_label(label.clone())
+            .tooltip(crate::tips::says(move || label.clone()))
             .child(text(sign).text_size(px(size)))
     };
     let picked = react.clone();

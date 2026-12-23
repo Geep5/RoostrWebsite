@@ -19,7 +19,7 @@ use roostr_rt::Task;
 use rune::TextEdit;
 
 use crate::block_menu::BlockMenuState;
-use crate::codelint::LintProblem;
+use roostr_lint::LintProblem;
 use crate::doc::{self, History, Op, Place};
 use crate::file_block::FileBlock;
 use crate::link_picker::{LinkPickerState, LinkPromptState};
@@ -379,7 +379,7 @@ impl Editor {
             refresh_again: false,
         };
         editor.load(s);
-        crate::spellcheck::ensure_loaded(s);
+        roostr_spell::ensure_loaded(s);
         editor
     }
 

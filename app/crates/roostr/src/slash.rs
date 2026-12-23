@@ -8,7 +8,7 @@ use futures::channel::mpsc::unbounded;
 use nsh_base::rich_editor::extensions::suggestion::{
     SuggestionOptions, SuggestionTrigger, set_suggestion_open, suggestion, suggestion_state,
 };
-use nsh_base::rich_editor::state::{Plugin, Transaction};
+use nsh_base::rich_editor::state::Plugin;
 use nsh_base::rich_editor::view::{EditorSession, SessionEventKind};
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
@@ -16,13 +16,16 @@ use roostr_core::objects::{object_icon, relation_emoji};
 use roostr_core::relations::{empty_value_for, object_space_id, space_relations};
 use roostr_core::types::{Block, is_system_type, style};
 use roostr_core::{State, api};
-use roostr_page::insert;
+use roostr_doc::embed;
+use roostr_page::insert::{self, As, Pasted};
 use roostr_props::rows::row_label;
 
 use crate::chat::panel;
-use crate::files::{Want, choose as choose_files, upload};
-use crate::live::{act, peek, read};
-use crate::props::{Pick, picks, plain};
+use crate::editor::{Paper, change};
+use crate::files::{Want, choose as choose_files};
+use crate::live::{act, read};
+use crate::props::{Pick, menu_row, picks, plain};
+use crate::uploads;
 
 const KEY: &str = "slash";
 const ROW: f32 = 32.0;
@@ -60,10 +63,11 @@ pub(crate) const ENTRIES: [Entry; 17] = [
     ("≔", "Property", "relation field", What::Property),
 ];
 
-/// Follows a `/` typed at a line's start or after a space.
+/// Follows a `/` typed at a line's start, after a space, a bracket or a quote.
 pub(crate) fn plugin() -> Plugin {
     let mut trigger = SuggestionTrigger::default();
     trigger.char = "/".to_owned();
+    trigger.allowed_prefixes = Some([" ", "(", "[", "\"", "'", "“", "‘", "\n"].map(str::to_owned).to_vec());
     let mut options = SuggestionOptions::default();
     options.key = KEY.to_owned();
     options.trigger = trigger;
@@ -85,7 +89,9 @@ struct Choosing {
     place: Bounds<Points>,
 }
 
-pub(crate) fn slash(id: String, session: EditorSession, trouble: Signal<String>) -> impl IntoElement {
+pub(crate) fn slash(paper: Paper) -> impl IntoElement {
+    let (id, session, trouble) = (paper.id.to_string(), paper.session.clone(), paper.trouble);
+    let space = paper.space();
     let typed = signal(None::<Typed>);
     let picked = signal(0usize);
     let choosing = signal(None::<Choosing>);
@@ -99,16 +105,16 @@ pub(crate) fn slash(id: String, session: EditorSession, trouble: Signal<String>)
         hits.sort_by_key(|(_, name, ..)| !name.to_lowercase().starts_with(&q));
         hits
     });
-    let (page, of) = (id.clone(), session.clone());
+    let of = session.clone();
     let take = move |at: usize| {
         let (Some(entry), Some(typed)) = (found.with_untracked(|f| f.get(at).copied()), typed.get_untracked()) else {
             return;
         };
         match entry.3 {
-            What::Line(kind) => change(&of, |tr| insert::become_kind(tr, typed.at.clone(), kind)),
+            What::Line(kind) => drop(change(&of, |tr| insert::become_kind(tr, typed.at.clone(), kind))),
             What::Table => put(&of, typed.at, &insert::table(3, 3)),
             What::Divider(look) => put(&of, typed.at, &insert::divider(look)),
-            What::File => add_files(page.clone(), of.clone(), typed.at, trouble),
+            What::File => add_files(paper.clone(), typed.at),
             what => {
                 let place = of.page_coords_at_pos(typed.at.start).unwrap_or_default();
                 // The `/` goes; the choice comes where the caret is then.
@@ -199,8 +205,8 @@ pub(crate) fn slash(id: String, session: EditorSession, trouble: Signal<String>)
         }))
         .child(dynamic(move || {
             let now = choosing.get()?;
-            let (id, session) = (id.clone(), session.clone());
-            Some(untracked(|| choose(id, session, now, choosing)))
+            let (id, session, space) = (id.clone(), session.clone(), space.clone());
+            Some(untracked(|| choose(id, space, session, now, choosing)))
         }))
         .child(when(move || trouble.with(|t| !t.is_empty()), move || {
             button()
@@ -208,16 +214,6 @@ pub(crate) fn slash(id: String, session: EditorSession, trouble: Signal<String>)
                 .on_press(move || trouble.set(String::new()))
                 .child(text(move || SharedString::from(trouble.get())).text_size(px(12.0)).text_color(|| theme().destructive))
         }))
-}
-
-pub(crate) fn change(session: &EditorSession, f: impl FnOnce(&mut Transaction) -> bool) {
-    let mut tr = session.state().tr();
-    if f(&mut tr) {
-        tr.scroll_into_view();
-        if let Err(why) = session.dispatch(tr) {
-            log::error!("a page edit was refused: {why}");
-        }
-    }
 }
 
 fn put(session: &EditorSession, at: Range<usize>, held: &[Block]) {
@@ -230,37 +226,99 @@ fn put_here(session: &EditorSession, held: &[Block]) {
     put(session, at..at, held);
 }
 
-/// The picked files as File objects, each a block; what fails says so.
-fn add_files(page: String, session: EditorSession, typed: Range<usize>, trouble: Signal<String>) {
-    change(&session, |tr| tr.delete(typed.start, typed.end).is_ok());
-    spawn(async move {
-        for file in choose_files(Want::Files).await {
-            put_file(&page, &session, file.name, file.mime, file.bytes, trouble).await;
-        }
-    });
+/// Asks for files, and puts them where the `/` was.
+fn add_files(paper: Paper, typed: Range<usize>) {
+    paper.change(|tr| tr.delete(typed.start, typed.end).is_ok());
+    // The menu is gone by the time they are chosen.
+    let put = async move {
+        let files = choose_files(Want::Files).await.into_iter().map(|f| (f.name, f.mime, f.bytes)).collect();
+        uploads::add_here(&paper, files);
+    };
+    Owner::detached().run(|| spawn(put));
 }
 
-/// A file as a File object, shown where the caret is.
-pub(crate) async fn put_file(
-    page: &str,
-    session: &EditorSession,
-    name: String,
-    mime: String,
-    bytes: Vec<u8>,
-    trouble: Signal<String>,
-) {
-    let space = peek(|s| s.store.object(page).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default());
-    match upload(name.clone(), mime.clone(), bytes, space).await {
-        Ok(id) => put_here(session, &insert::file(&id, &name, &mime)),
-        Err(why) => trouble.set(why),
-    }
+/// What a link that was pasted by itself should be. It is something already: choosing nothing
+/// keeps that.
+pub(crate) fn paste_as(paper: Paper, pasted: Signal<Option<Pasted>>) -> impl IntoElement {
+    // Typing on is choosing nothing. The paste itself is told after it was made.
+    let of = paper.session.clone();
+    let made = signal(None);
+    effect(move || {
+        if pasted.with(Option::is_some) {
+            let doc = of.state().doc().clone();
+            spawn(async move { made.set(Some(doc)) });
+        }
+    });
+    let revision = crate::handle::revisions(&paper.session, || {});
+    let of = paper.session.clone();
+    dynamic(move || {
+        let link = pasted.get()?;
+        revision.get();
+        let same = made.with(|m| {
+            m.as_ref().is_none_or(|doc: &nsh_base::rich_editor::model::Node| {
+                doc.text_content() == of.state().doc().text_content() && doc.content().size() == of.state().doc().content().size()
+            })
+        });
+        if !same {
+            spawn(async move { pasted.set(None) });
+            return None;
+        }
+        let session = of.clone();
+        let at = if link.block { link.at } else { link.at + link.url.encode_utf16().count() };
+        let place = match link.block {
+            true => session.page_node_rect(at),
+            false => session.page_coords_at_pos(at),
+        }?;
+        let plays = embed::processor_for_url(&link.url).is_some();
+        let now = match (link.block, plays) {
+            (true, true) => As::Player,
+            (true, false) => As::Card,
+            (false, _) => As::Link,
+        };
+        let row = |to: As, name: &'static str| {
+            let (session, link) = (session.clone(), link.clone());
+            menu_row(move || {
+                pasted.set(None);
+                if to != now {
+                    change(&session, |tr| insert::paste_as(tr, &link, to));
+                }
+                session.focus();
+            })
+            .justify_between()
+            .child(plain(name))
+            .child((to == now).then(|| plain("✓")))
+        };
+        Some(
+            overlay()
+                .anchor_bounds(move || place)
+                .placement(Placement::Bottom)
+                .align(Align::Start)
+                .offset(px(4.0))
+                .on_press_outside(move |_: &Point<Points>| pasted.set(None))
+                .on_cancel(move || pasted.set(None))
+                .child(
+                    panel()
+                        .w(px(170.0))
+                        .child(text("Paste as").text_size(px(11.0)).px(px(8.0)).py(px(4.0)).text_color(|| theme().muted_foreground))
+                        .child(plays.then(|| row(As::Player, "Player")))
+                        .child(row(As::Card, "Bookmark"))
+                        .child(row(As::Link, "Link"))
+                        .child(row(As::Text, "Text")),
+                ),
+        )
+    })
 }
 
 /// The object or the property that goes in, searched for where the `/` was.
-fn choose(id: String, session: EditorSession, now: Choosing, choosing: Signal<Option<Choosing>>) -> impl IntoElement {
+fn choose(
+    id: String,
+    space: String,
+    session: EditorSession,
+    now: Choosing,
+    choosing: Signal<Option<Choosing>>,
+) -> impl IntoElement {
     let property = now.what == What::Property;
     let of = id.clone();
-    let space = peek(|s| s.store.object(&id).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default());
     let all = move |q: &str| read(|s| if property { properties(&space, q, s) } else { objects(&of, &space, q, s) });
     let pick = move |p: Pick| {
         choosing.set(None);

@@ -10,6 +10,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 roostr-core.workspace = true
 roostr-doc.workspace = true
 roostr-files.workspace = true
+roostr-lint.workspace = true
+roostr-spell.workspace = true
 roostr-rt.workspace = true
 roostr-ui.workspace = true
 roostr-properties.workspace = true
@@ -28,14 +30,6 @@ percent-encoding.workspace = true
 hex = "0.4"
 url = "2"
 unicode-segmentation = "1"
-oxc_allocator = "0.154"
-oxc_ast = "0.154"
-oxc_ast_visit = "0.154"
-oxc_diagnostics = "0.154"
-oxc_parser = "0.154"
-oxc_semantic = "0.154"
-oxc_span = "0.154"
-oxc_syntax = "0.154"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs.workspace = true

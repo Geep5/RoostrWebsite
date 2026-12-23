@@ -19,7 +19,7 @@ pub(crate) fn toggle() {
 
 /// Finder over the window, while it is open. The page behind stays usable: Finder opens pages.
 pub(crate) fn finder() -> impl IntoElement {
-    on_key_with("mod+j", KeyOptions { when: When::Always, ..Default::default() }, |_| toggle());
+    on_key_with(crate::tips::keys_of("Finder"), KeyOptions { when: When::Always, ..Default::default() }, |_| toggle());
     when(|| read(is_open), || {
         let phone = computed(is_phone);
         let tall = move || match phone.get() {
@@ -30,7 +30,7 @@ pub(crate) fn finder() -> impl IntoElement {
         view()
             .test_id("finder")
             .absolute()
-            .left(move || px(if phone.get() { 0.0 } else { 70.0 }))
+            .left(move || px(if phone.get() { 0.0 } else { crate::shell::rail_ends() + 8.0 }))
             .bottom(move || if phone.get() { keyboard_height() } else { px(6.0) })
             .w(move || if phone.get() { window().width } else { px(380.0) })
             .h(tall)
@@ -102,6 +102,7 @@ fn talk(now: Memo<Option<Shown>>) -> impl IntoElement {
         .hover(|s| s.opacity(0.8))
         .role(AccessibilityRole::Button)
         .label("Hold to talk")
+        .tooltip(crate::tips::tip("Hold to talk"))
         // Held until the finger lifts, wherever it slides meanwhile.
         .claim_touches(TouchClaim::on_start())
         .keep_touches(true)

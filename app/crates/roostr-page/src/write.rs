@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use nsh_base::rich_editor::model::{Attrs, Fragment, Mark, Node};
-use roostr_core::types::{Block, BlockContent, TextContent, style};
+use roostr_core::types::{Block, BlockContent, TextContent, layout, style};
 use serde_json::{Value, json};
 
 use crate::schema::{MARKS, schema};
@@ -19,7 +19,7 @@ pub fn to_doc(blocks: &[Block]) -> Node {
         .filter_map(|id| page.node(id, &mut seen))
         .collect();
     if nodes.is_empty() {
-        nodes.push(make("block", Attrs::new(), vec![make("line", Attrs::new(), vec![])]));
+        nodes.push(crate::keys::blank());
     }
     make("doc", Attrs::new(), nodes)
 }
@@ -45,29 +45,100 @@ impl PageBlocks<'_> {
         if !seen.insert(id.to_owned()) {
             return None;
         }
-        let mut attrs = Attrs::new();
-        attrs.insert("id".into(), json!(block.id));
-        attrs.insert("align".into(), json!(block.align));
-        attrs.insert("background".into(), json!(block.background_color));
-        attrs.insert("fields".into(), json!(block.fields));
+        let attrs = looks(block, "id", &block.id);
+        if let Some(columns) = self.columns(block) {
+            let mut nodes = Vec::new();
+            for column in columns {
+                if seen.insert(column.id.clone()) {
+                    let inside = column.children_ids.iter().filter_map(|b| self.node(b, seen)).collect();
+                    nodes.push(make("column", looks(column, "id", &column.id), inside));
+                }
+            }
+            return Some(make("row", attrs, nodes));
+        }
+        if let Some(table) = self.table(block, seen) {
+            return Some(make("block", attrs, vec![table]));
+        }
         let Some(text) = plain_text(&block.content) else {
             let mut held = Vec::new();
             self.subtree(block, seen, &mut held);
+            // The node around it has the id.
+            held[0].id.clear();
             let body = Attrs::from([("blocks".to_owned(), json!(held))]);
             return Some(make("block", attrs, vec![make("sealed", body, vec![])]));
         };
-        let mut body = Attrs::new();
-        body.insert("checked".into(), json!(text.checked));
-        body.insert("color".into(), json!(text.color));
-        let name = if text.style == style::CODE {
-            "code"
-        } else {
-            body.insert("style".into(), json!(text.style));
-            "line"
-        };
-        let mut content = vec![make(name, body, runs(text))];
+        let mut content = vec![body(text)];
         content.extend(block.children_ids.iter().filter_map(|c| self.node(c, seen)));
         Some(make("block", attrs, content))
+    }
+
+    /// The columns of a row of them; none for any other block.
+    fn columns(&self, block: &Block) -> Option<Vec<&Block>> {
+        let is = |b: &Block, kind: u32| only_layout(&b.content) == Some(kind);
+        let kids: Vec<&Block> = block.children_ids.iter().filter_map(|c| self.by_id.get(c.as_str()).copied()).collect();
+        (is(block, layout::ROW) && !kids.is_empty() && kids.iter().all(|c| is(c, layout::COLUMN))).then_some(kids)
+    }
+
+    /// A table whose every row has a cell of text for every column. Any other stays sealed, so
+    /// nothing in it is dropped.
+    fn table(&self, block: &Block, seen: &mut HashSet<String>) -> Option<Node> {
+        let only = BlockContent { table: block.content.table.clone(), ..Default::default() };
+        if block.content.table.is_none() || block.content != only {
+            return None;
+        }
+        let get = |id: &String| self.by_id.get(id.as_str()).copied();
+        let bare = |b: &Block| {
+            let looks = b.align.is_none() && b.background_color.is_none() && b.fields.is_none();
+            looks.then_some(())
+        };
+        let [columns, rows] = &block.children_ids[..] else { return None };
+        let (columns, rows) = (get(columns)?, get(rows)?);
+        let lists = (only_layout(&columns.content), only_layout(&rows.content));
+        if lists != (Some(layout::TABLE_COLUMNS), Some(layout::TABLE_ROWS)) || rows.children_ids.is_empty() {
+            return None;
+        }
+        let mut used = vec![columns.id.clone(), rows.id.clone()];
+        bare(columns)?;
+        bare(rows)?;
+        for id in &columns.children_ids {
+            let column = get(id)?;
+            column.content.table_column.as_ref()?;
+            bare(column)?;
+            used.push(column.id.clone());
+            if !column.children_ids.is_empty() {
+                return None;
+            }
+        }
+        let mut lines = Vec::new();
+        for id in &rows.children_ids {
+            let row = get(id)?;
+            bare(row)?;
+            let header = row.content.table_row.as_ref()?.is_header;
+            let name = if header == Some(true) { "head" } else { "cell" };
+            if row.children_ids.len() != columns.children_ids.len() {
+                return None;
+            }
+            let mut cells = Vec::new();
+            for (id, column) in row.children_ids.iter().zip(&columns.children_ids) {
+                let cell = get(id)?;
+                let text = plain_text(&cell.content).filter(|t| t.style != style::CODE)?;
+                if *id != format!("{}-{column}", row.id) || !cell.children_ids.is_empty() {
+                    return None;
+                }
+                used.push(id.clone());
+                cells.push(make(name, looks(cell, "column", column), vec![body(text)]));
+            }
+            used.push(row.id.clone());
+            let attrs = Attrs::from([("id".to_owned(), json!(row.id)), ("header".to_owned(), json!(header.filter(|on| *on)))]);
+            lines.push(make("tr", attrs, cells));
+        }
+        let mut once = HashSet::new();
+        if used.iter().any(|id| seen.contains(id) || !once.insert(id)) {
+            return None;
+        }
+        let ids = Attrs::from([("columns".to_owned(), json!(columns.id)), ("rows".to_owned(), json!(rows.id))]);
+        seen.extend(used);
+        Some(make("table", ids, lines))
     }
 
     fn subtree(&self, block: &Block, seen: &mut HashSet<String>, out: &mut Vec<Block>) {
@@ -86,7 +157,38 @@ impl PageBlocks<'_> {
     }
 }
 
-fn make(name: &str, attrs: Attrs, content: Vec<Node>) -> Node {
+/// `block`'s attributes as its node keeps them, `id` under `name`.
+fn looks(block: &Block, name: &str, id: &str) -> Attrs {
+    Attrs::from([
+        (name.to_owned(), json!(id)),
+        ("align".to_owned(), json!(block.align)),
+        ("background".to_owned(), json!(block.background_color)),
+        ("fields".to_owned(), json!(block.fields)),
+    ])
+}
+
+/// The layout a block is, when it is that and nothing else.
+fn only_layout(content: &BlockContent) -> Option<u32> {
+    let is = content.layout.as_ref()?.style;
+    let layout = Some(roostr_core::types::LayoutContent { style: is });
+    (*content == BlockContent { layout, ..Default::default() }).then_some(is)
+}
+
+/// The line or code block of `text`.
+fn body(text: &TextContent) -> Node {
+    // The store fills in what was not said: a block is the same node before and after.
+    let mut attrs = Attrs::from([
+        ("checked".to_owned(), json!(text.checked.filter(|on| *on))),
+        ("color".to_owned(), json!(text.color.as_ref().filter(|c| !c.is_empty()))),
+    ]);
+    if text.style == style::CODE {
+        return make("code", attrs, runs(text));
+    }
+    attrs.insert("style".into(), json!(text.style));
+    make("line", attrs, runs(text))
+}
+
+pub(crate) fn make(name: &str, attrs: Attrs, content: Vec<Node>) -> Node {
     schema()
         .node(name, Some(attrs), Fragment::from(content), Vec::new())
         .expect("the page schema has this node")

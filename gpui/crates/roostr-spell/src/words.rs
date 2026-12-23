@@ -1,4 +1,4 @@
-//! Basic English spellcheck over the editor's text blocks (port of `spell.ts`).
+//! Basic English spellcheck (port of `spell.ts`).
 //!
 //! Word lists are embedded at compile time; the caller owns the user's ignore list.
 

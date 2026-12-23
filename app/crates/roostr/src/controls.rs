@@ -151,6 +151,8 @@ pub(crate) fn controls(id: String, kind: DataViewKind, spec: Memo<Option<Spec>>,
     view()
         .flex_row()
         .flex_wrap()
+        // Beside open columns the page is narrow: what has no room goes under the rest.
+        .flex_shrink(1.0)
         .items_center()
         .child(first)
         .child(popped(layout, label("Layout", || false), move || layouts(a.clone())))
@@ -375,7 +377,9 @@ fn groupings(relations: &[RelationDef]) -> Vec<&RelationDef> {
 }
 
 fn cross(name: impl Into<SharedString>, press: impl Fn() + 'static) -> impl IntoElement {
-    button().px(px(6.0)).accessibility_label(name.into()).on_press(press).child(text("×").text_color(|| theme().muted_foreground))
+    let name = name.into();
+    let said = name.to_string();
+    button().px(px(6.0)).accessibility_label(name).tooltip(crate::tips::says(move || said.clone())).on_press(press).child(text("×").text_color(|| theme().muted_foreground))
 }
 
 fn filter_rules(of: Of) -> impl IntoElement {
@@ -657,6 +661,7 @@ fn sort_row(of: Of, at: usize) -> impl IntoElement {
         .child((at > 0).then(|| {
             button()
                 .accessibility_label("Sort by this first")
+                .tooltip(crate::tips::tip("Sort by this first"))
                 .on_press(move || up.resort(|r| if at < r.len() { r.swap(at, at - 1) }))
                 .child(text("⤒").text_color(|| theme().muted_foreground))
         }))

@@ -1,0 +1,16 @@
+[package]
+name = "roostr-lint"
+description = "Problems in a Tool's code, found before its harness runs it"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+oxc_allocator = "0.154"
+oxc_ast = "0.154"
+oxc_ast_visit = "0.154"
+oxc_diagnostics = "0.154"
+oxc_parser = "0.154"
+oxc_semantic = "0.154"
+oxc_span = "0.154"
+oxc_syntax = "0.154"

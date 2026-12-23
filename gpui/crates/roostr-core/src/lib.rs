@@ -31,6 +31,7 @@ pub mod lite_ui;
 pub mod live;
 pub mod markdown;
 pub mod mode;
+pub mod moves;
 pub mod nav;
 pub mod objects;
 pub mod options;

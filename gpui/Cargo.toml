@@ -22,6 +22,8 @@ roostr-finder = { path = "crates/roostr-finder" }
 roostr-views = { path = "crates/roostr-views" }
 roostr-chat = { path = "crates/roostr-chat" }
 roostr-doc = { path = "crates/roostr-doc" }
+roostr-lint = { path = "crates/roostr-lint" }
+roostr-spell = { path = "crates/roostr-spell" }
 roostr-editor = { path = "crates/roostr-editor" }
 roostr-sets = { path = "crates/roostr-sets" }
 roostr-discussion = { path = "crates/roostr-discussion" }

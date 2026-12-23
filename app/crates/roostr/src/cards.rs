@@ -64,6 +64,7 @@ fn card() -> View {
 
 fn title(row: &QueryRow, lines: u32) -> impl IntoElement + use<> {
     view()
+        .bg(crate::find::wash(roostr_core::page_find::cell(&row.id, "name")))
         .flex_row()
         .items_start()
         .gap(px(6.0))

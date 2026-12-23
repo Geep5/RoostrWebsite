@@ -83,7 +83,6 @@ pub(crate) struct Shell {
     pub(crate) delete_blocker: (String, String),
     /// The delete-property confirmation.
     pub(crate) delete_prop: Option<crate::header::DeleteProp>,
-    pub(crate) space_order_moved: bool,
     /// A Personal space is being created for an empty vault.
     pub(crate) seeding_personal: bool,
     /// [`crate::open_when_ready`]'s route, waiting for the space pick.
@@ -111,7 +110,6 @@ impl Default for Shell {
             type_search: roostr_ui::InputState::new(),
             delete_blocker: (String::new(), String::new()),
             delete_prop: None,
-            space_order_moved: false,
             seeding_personal: false,
             pending_route: None,
         }

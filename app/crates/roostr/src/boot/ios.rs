@@ -21,27 +21,36 @@ use roostr_replica::ReplicaBackend;
 use super::{Asked, Stage, register};
 use crate::live::act;
 
+/// Whether the phone keeps its own copy; a simulator run may name a store instead.
+pub fn own() -> bool {
+    std::env::var_os("GLON_DATA").is_none()
+}
+
 pub fn state() -> State {
+    let mut s = State::unopened();
+    register(&mut s, None);
+    open_vault(&mut s);
+    follow_taps();
+    follow_links();
+    s
+}
+
+/// Opens the phone's copy, or says why it can't.
+pub fn open_vault(s: &mut State) {
     let backend = match roostr_phone::open() {
         Ok(backend) => backend,
         Err(error) => {
             log::error!("could not open the replica: {error:#}");
-            let mut s = State::unopened();
-            s.put(Stage::Failed(format!("{error:#}")));
-            register(&mut s, None);
-            return s;
+            return s.put(Stage::Failed(format!("{error:#}")));
         }
     };
-    let mut s = State::new(Arc::new(backend.clone()), None);
-    register(&mut s, None);
-    let sync = backend.clone();
-    s.sync_now = Some(SyncNow(Rc::new(move |_| sync.resume())));
-    reminders::follow(backend.clone(), &mut s);
-    follow_taps();
-    follow_links();
+    s.put(Stage::Opening);
+    let again = backend.clone();
+    s.sync_now = Some(SyncNow(Rc::new(move |_| again.resume())));
+    s.open(Arc::new(backend.clone()), None);
+    reminders::follow(backend.clone(), s);
     follow_network(backend.clone());
     follow_front(backend);
-    s
 }
 
 /// Opens `route` with the next poll that has a space picked.

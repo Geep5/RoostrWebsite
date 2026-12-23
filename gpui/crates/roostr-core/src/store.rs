@@ -677,6 +677,11 @@ impl Store {
             })
     }
 
+    /// Whether a type or a property is Roostr's own: built in, or a default every space gets.
+    pub fn is_builtin(&self, id: &str) -> bool {
+        self.builtin_ids.contains(id)
+    }
+
     pub fn agent(&self, id: &str) -> Option<&AgentRef> {
         self.agents.iter().find(|a| a.id == id)
     }

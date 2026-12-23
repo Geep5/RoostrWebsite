@@ -81,8 +81,6 @@ struct Entry {
     name: String,
     /// A task's tick.
     done: Option<bool>,
-    /// Roostr's own: it can't be deleted.
-    locked: bool,
 }
 
 /// A pinned object's cover and how far down it is looked at.
@@ -333,7 +331,6 @@ fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>
                 icon: object_icon(&s.store, &o.icon, &o.type_key, space),
                 name: or_untitled(&o.name),
                 done: (s.store.layout_of(&o.type_key) == "task").then_some(o.done == Some(true)),
-                locked: false,
             })
         }));
         if out.len() == from {
@@ -347,7 +344,6 @@ fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>
                 icon: if t.icon.is_empty() { type_icon(&s.store, &t.key, space) } else { t.icon.clone() },
                 name: if t.name.is_empty() { t.key.clone() } else { t.name.clone() },
                 done: None,
-                locked: t.builtin,
             })
         }));
     }
@@ -360,7 +356,6 @@ fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>
                 icon: r.icon_emoji.clone().filter(|i| !i.is_empty()).unwrap_or_else(|| format_glyph(&r.format).to_string()),
                 name: if r.name.is_empty() { r.key.clone() } else { r.name.clone() },
                 done: None,
-                locked: s.store.builtin_ids.contains(&r.id),
             })
             .collect();
         found.sort_by_key(|e| e.name.to_lowercase());
@@ -395,7 +390,6 @@ fn records(s: &State, pin: &str, held: &Held, out: &mut Vec<Line>) {
         name: row_name(r),
         done: (s.store.layout_of(&r.type_key) == "task")
             .then(|| r.fields.get("done").and_then(|v| v.bool_value) == Some(true)),
-        locked: false,
     };
     match config::view_type(fields) {
         "calendar" if is_set(&held.object) => out.push(Line::Month { pin: pin.to_owned() }),
@@ -448,7 +442,10 @@ fn draw(line: Line, shown: Shown) -> AnyElement {
         Line::Month { pin } => calendar(pin, holds).into_element(),
         Line::Partial { space, .. } => partial(space, size).into_element(),
         Line::Section { name, open } => section(name, open, shut, size).into_element(),
-        Line::Object(entry) => object_row(entry, 8.0, size).into_element(),
+        Line::Object(entry) => {
+            let lock = crate::property::lock(&entry.id);
+            object_row(entry, 8.0, size).child(lock).into_element()
+        }
         Line::Note(line) => view().px(px(16.0)).py(px(4.0)).child(small(line)).into_element(),
         Line::Gap(_) => view().h(px(6.0)).into_element(),
     }
@@ -502,7 +499,7 @@ fn press_row(id: String, inset: f32, size: Size) -> View {
         .pl(px(inset))
         .pr(px(8.0))
         .rounded(px(7.0))
-        .bg(move || if open() { theme().accent } else { theme().background })
+        .bg(move || if open() { crate::shell::here_fill() } else { theme().background })
         .hover(|s| s.bg(|| theme().accent))
         .on_press(move || go(&id))
 }
@@ -513,13 +510,9 @@ fn object_row(entry: Entry, inset: f32, size: Size) -> View {
         Some(done) => tick(entry.id.clone(), &entry.name, done, size).into_element(),
         None => view().w(px(size.sign + 3.0)).items_center().child(icon(move || shown.clone(), size.sign)).into_element(),
     };
-    let lock = entry.locked.then(|| {
-        text("🔒").text_size(px(size.small - 3.0)).opacity(0.55).label("Comes with Roostr, can't be deleted")
-    });
     press_row(entry.id, inset, size)
         .child(mark)
         .child(text(entry.name).text_size(px(size.text)).number_of_lines(1).flex_1())
-        .child(lock)
 }
 
 fn tick(id: String, name: &str, done: bool, size: Size) -> impl IntoElement {
@@ -718,7 +711,7 @@ fn small_card(entry: Entry, cover: Option<Cover>, size: Size) -> impl IntoElemen
     let shown = (entry.icon, entry.name.clone());
     let id = entry.id;
     card_shape(if tall { 56.0 } else { 34.0 }, size)
-        .border_color(move || if open() { theme().primary } else { theme().border })
+        .border_color(move || if open() { crate::shell::mine() } else { theme().border })
         .on_press(move || go(&id))
         .child(cover.map(|cover| behind(cover).right(px(0.0)).w(relative(0.5)).opacity(0.7)))
         .child(
@@ -838,6 +831,7 @@ fn plus(label: &'static str, size: Size) -> impl IntoElement {
         .justify_center()
         .rounded(px(5.0))
         .hover(|s| s.bg(|| theme().accent))
+        .tooltip(crate::tips::tip(label))
         .child(text("+").text_size(px(size.sign)).text_color(|| theme().muted_foreground))
 }
 
@@ -898,7 +892,6 @@ fn new_property(size: Size) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use roostr_core::types::{LiteStatus, ObjectSummary, Space};
-    use roostr_core::TypeDef;
 
     use super::*;
 
@@ -911,17 +904,6 @@ mod tests {
         s.store.channels = vec![Space { id: "space".into(), pinned_ids: vec!["pin".into()], ..Space::default() }];
         let pin = ObjectSummary { id: "pin".into(), channel_id: "space".into(), ..ObjectSummary::default() };
         s.store.summaries = vec![pin];
-        let kind = |id: &str, builtin| TypeDef {
-            id: id.into(),
-            key: id.into(),
-            name: String::new(),
-            icon: String::new(),
-            layout: "page".into(),
-            default_template_id: String::new(),
-            space: "space".into(),
-            builtin,
-        };
-        s.store.types = vec![kind("page", true), kind("recipe", false)];
         let fields = [("viewType", Value::string("gallery")), ("channel", Value::string("space")), ("cover", Value::link("file", "cover"))];
         let object = Object {
             id: "pin".into(),
@@ -934,7 +916,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gallery_counts_what_it_does_not_show_and_the_built_in_is_marked() {
+    fn a_gallery_counts_what_it_does_not_show() {
         let (s, holds) = space();
         let open = HashMap::from([("pin".to_owned(), false)]);
         let lines = lines(&s, &holds, &open, &HashMap::new());
@@ -944,14 +926,6 @@ mod tests {
         });
         assert_eq!(gallery, Some((8, 2)));
         assert!(matches!(&lines[0], Line::Pin { cover: Some((file, _)), .. } if file == "file"));
-        let locked: Vec<_> = lines
-            .iter()
-            .filter_map(|l| match l {
-                Line::Object(e) => Some((e.name.as_str(), e.locked)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(locked, [("page", true), ("recipe", false)]);
     }
 
     #[test]

@@ -1830,8 +1830,7 @@ fn space_home(
             let id = r.id.clone();
             let mark = s
                 .store
-                .builtin_ids
-                .contains(&r.id)
+                .is_builtin(&r.id)
                 .then(|| shell::builtin_mark(t, format!("m-prop-lock-{}", r.id)));
             m_row(
                 t,

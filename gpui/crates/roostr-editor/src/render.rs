@@ -539,7 +539,7 @@ fn rich_text(
     }
     if let Some(problems) = e.lint.get(id) {
         for p in problems.iter().filter(|p| p.to <= live.text().len()) {
-            let color = if p.severity == crate::codelint::Severity::Error {
+            let color = if p.severity == roostr_lint::Severity::Error {
                 t.red
             } else {
                 t.lint_warning
@@ -884,7 +884,7 @@ fn render_text_block(
     {
         tree = tree.child(col().ml(f.gutter_w()).mt(4.).mb(2.).px(10.).children(
             problems.iter().map(|p| {
-                let dot = if p.severity == crate::codelint::Severity::Error {
+                let dot = if p.severity == roostr_lint::Severity::Error {
                     t.red
                 } else {
                     t.lint_warning
