@@ -218,6 +218,7 @@ fn tinted(name: &'static str, color: &'static str, press: impl Fn() + 'static) -
     let dot = move || if color.is_empty() { theme().muted } else { AdaptiveColor::from(rgb_hex(color)) };
     menu_item()
         .on_select(press)
+        .min_h(crate::shell::menu_line)
         .flex_row()
         .items_center()
         .gap(px(8.0))

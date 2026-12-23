@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use nsh_base::{button, dialog, input, theme};
-use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
 use roostr_account::export::{ExportFormat, export_all};
 use roostr_account::local::{self, AgentAuth, PlanStatus, with_status};
@@ -19,6 +18,7 @@ use roostr_core::types::SyncPhase;
 use roostr_core::{State, api, io, lite_ui, profile};
 use serde_json::{Value as Json, json};
 
+use crate::files::{self, Want};
 use crate::live::{act, peek, read};
 use crate::props::{Pick, picks, popped};
 use crate::shell::is_phone;
@@ -94,7 +94,7 @@ fn panel(phone: bool) -> impl IntoElement {
             _ => export().into_element(),
         }))
     });
-    let page = scroll().flex_1().child(view().gap(px(12.0)).px(px(20.0)).pb(px(28.0)).child(body));
+    let page = scroll().keyboard_taps(KeyboardTaps::Handled).flex_1().child(view().gap(px(12.0)).px(px(20.0)).pb(px(28.0)).child(body));
     let inside = match phone {
         true => view()
             .flex_1()
@@ -254,12 +254,9 @@ fn profile_section() -> impl IntoElement {
         spawn(async move { show(saved.await, "Saved") });
     };
     let choose = move || {
-        let mut request = FilePickRequest::default();
-        request.limit = 1;
-        let picked = pick_files(request);
         spawn(async move {
-            let Some(file) = picked.await.into_iter().next() else { return };
-            match image_to_avatar(file.data.bytes()) {
+            let Some(file) = files::choose(Want::Picture).await.into_iter().next() else { return };
+            match image_to_avatar(&file.bytes) {
                 Ok(data) => save(profile::patch("picture", &data)),
                 Err(why) => state.set(why.to_string()),
             }

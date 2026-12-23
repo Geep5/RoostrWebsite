@@ -13,7 +13,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use roostr_core::nav::Route;
-use roostr_core::objects::{is_image_icon, object_icon};
+use roostr_core::objects::object_icon;
+use roostr_core::pages::{Kind, kind_of};
 use roostr_core::types::{Object, Value, field_str, is_builtin_tool, is_locked_tool};
 use roostr_core::{ObjectSlot, State, StoreEvent, api, cover::CoverAsk};
 use roostr_discussion::DiscussionOptions;
@@ -23,34 +24,6 @@ use roostr_ui::{
     Button, Glyph, Images, KitSize, Placement, Textarea, TextareaState, Theme, glyph, ty,
 };
 use rune::{Cx, El, Tx, col, el, row, text};
-
-/// What the page body shows (decided by the object's type).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Kind {
-    Space,
-    Chat,
-    File,
-    Type,
-    Relation,
-    Query,
-    Collection,
-    Document { read_only: bool },
-}
-
-pub(crate) fn kind_of(object: &Object) -> Kind {
-    match object.type_key.as_str() {
-        "channel" => Kind::Space,
-        "chat" => Kind::Chat,
-        "file" => Kind::File,
-        "type" => Kind::Type,
-        "relation" => Kind::Relation,
-        "query" | "set" => Kind::Query,
-        "collection" => Kind::Collection,
-        _ => Kind::Document {
-            read_only: is_locked_tool(&object.fields),
-        },
-    }
-}
 
 /// (`hasDiscussion`, `hasPane`) from the object page's rules. Every page
 /// but a chat object (whose page IS its discussion) has the pane with both
@@ -382,25 +355,11 @@ fn title_entered(s: &mut State, id: &str, tx: &mut Tx) {
     }
 }
 
-/// Emoji and image icons are mutually exclusive.
 fn set_icon(s: &mut State, id: &str, value: &str) {
     if let Some(p) = page_mut(s, id) {
         p.show_emoji = false;
     }
-    let (set, clear) = if is_image_icon(value) {
-        ("iconImage", "iconEmoji")
-    } else {
-        ("iconEmoji", "iconImage")
-    };
-    let set_task = api::note::set_field(id, set, Value::string(value), s);
-    let id = id.to_string();
-    s.rt.spawn(async move |cx| {
-        if set_task.await.is_ok() {
-            let clear_task = cx.update(|s| api::note::delete_field(&id, clear, s));
-            let _ = clear_task.await;
-        }
-    })
-    .detach();
+    roostr_props::icon::set(id, value, s).detach_and_log_err(&s.rt);
 }
 
 fn toggle_done(s: &mut State, id: &str, done: bool) {
@@ -753,17 +712,6 @@ mod tests {
             type_key: type_key.into(),
             ..Object::default()
         }
-    }
-
-    #[test]
-    fn kinds_follow_the_type() {
-        assert_eq!(kind_of(&object("channel")), Kind::Space);
-        assert_eq!(kind_of(&object("set")), Kind::Query);
-        assert_eq!(kind_of(&object("query")), Kind::Query);
-        assert_eq!(
-            kind_of(&object("page")),
-            Kind::Document { read_only: false }
-        );
     }
 
     #[test]

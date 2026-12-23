@@ -21,10 +21,11 @@
 mod support;
 
 use std::collections::{HashMap, HashSet};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt as _;
@@ -522,6 +523,117 @@ fn an_offline_edit_is_sent_on_reconnect() {
         );
         assert_eq!(other.records().root(|_| true).await.unwrap(), root);
         other.stop();
+    });
+}
+
+/// A way to `relay` that counts the connections made through it: every one, and those open.
+struct Door {
+    url: String,
+    made: Arc<AtomicUsize>,
+    open: Arc<AtomicUsize>,
+}
+
+impl Door {
+    fn to(relay: &LocalRelay) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let door = Self {
+            url: format!("ws://{}", listener.local_addr().unwrap()),
+            made: Arc::default(),
+            open: Arc::default(),
+        };
+        let (port, made, open) = (relay.port, door.made.clone(), door.open.clone());
+        std::thread::spawn(move || {
+            for near in listener.incoming().flatten() {
+                let far = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                made.fetch_add(1, Ordering::SeqCst);
+                open.fetch_add(1, Ordering::SeqCst);
+                let (mut near2, mut far2) = (near.try_clone().unwrap(), far.try_clone().unwrap());
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut far2, &mut near2);
+                    let _ = near2.shutdown(Shutdown::Both);
+                });
+                let open = open.clone();
+                std::thread::spawn(move || {
+                    let (mut near, mut far) = (near, far);
+                    let _ = std::io::copy(&mut near, &mut far);
+                    let _ = far.shutdown(Shutdown::Both);
+                    open.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        door
+    }
+}
+
+#[test]
+fn resuming_twice_connects_again_once_and_stays_live() {
+    let _turn = ENGINE_TURN.lock();
+    block_on(async {
+        let relay = LocalRelay::start();
+        let door = Door::to(&relay);
+        let keys = Keys::generate();
+        let sync = bare_sync(&keys, &door.url).await;
+        sync.start().await.unwrap();
+        assert_eq!(door.made.load(Ordering::SeqCst), 1);
+
+        sync.resume();
+        sync.resume();
+        assert!(eventually(WAIT, async || door.made.load(Ordering::SeqCst) == 2).await, "connects again");
+        roostr_nostr::sleep(Duration::from_secs(3)).await;
+        assert_eq!(door.made.load(Ordering::SeqCst), 2, "once for both");
+        assert_eq!(door.open.load(Ordering::SeqCst), 1, "the old connection is closed");
+
+        // Another device's edit still arrives by itself.
+        let dir = tempfile::tempdir().unwrap();
+        let (other, store) = record_replica(dir.path(), &[relay.url.as_str()], &keys).await;
+        let made = other.mutate("create", params(json!({ "name": "Elsewhere" }))).await.unwrap();
+        assert!(journal_drains(&store).await);
+        let id = made["id"].as_str().unwrap();
+        assert!(eventually(WAIT, async || sync.records().view(id).await.unwrap().is_some()).await);
+        other.stop();
+
+        sync.stop();
+        sync.resume();
+        roostr_nostr::sleep(Duration::from_secs(1)).await;
+        assert_eq!(door.open.load(Ordering::SeqCst), 0, "a stopped sync stays stopped");
+    });
+}
+
+#[test]
+fn a_start_that_failed_offline_connects_on_resume_and_sends_what_waited() {
+    let _turn = ENGINE_TURN.lock();
+    block_on(async {
+        let mut relay = LocalRelay::start();
+        relay.down();
+        let keys = Keys::generate();
+        let dir = tempfile::tempdir().unwrap();
+        let (b, store) = record_replica(dir.path(), &[relay.url.as_str()], &keys).await;
+        let made = b.mutate("create", params(json!({ "name": "Written offline" }))).await.unwrap();
+        let id = made["id"].as_str().unwrap();
+        // A space with its types and properties: more than a relay takes in a second.
+        b.mutate("channel_create", params(json!({ "name": "Made offline" }))).await.unwrap();
+        assert!(store.journal().await.unwrap().len() > 30);
+        // Two while there is still no network: they fail and keep the edit.
+        b.resume();
+        b.resume();
+        roostr_nostr::sleep(Duration::from_secs(2)).await;
+        assert!(!store.journal().await.unwrap().is_empty(), "kept until a relay accepts it");
+        // Signing out would erase the only copy.
+        let refused = b.account().unwrap().logout().await.unwrap_err().to_string();
+        assert!(refused.contains("Unpublished changes"), "{refused}");
+
+        relay.up();
+        b.resume();
+        assert!(journal_drains(&store).await, "sent once resumed with a network");
+
+        let other = bare_sync(&keys, &relay.url).await;
+        other.start().await.unwrap();
+        let view = other.records().view(id).await.unwrap().unwrap();
+        assert_eq!(view["fields"]["name"]["stringValue"], "Written offline", "{view}");
+        other.stop();
+        b.account().unwrap().logout().await.unwrap();
+        assert!(b.keys().is_none(), "signed out once all was sent");
+        b.stop();
     });
 }
 

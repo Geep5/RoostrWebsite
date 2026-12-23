@@ -3,6 +3,7 @@
 
 pub mod capability;
 pub mod credentials;
+pub mod icon;
 pub mod repeat;
 pub mod role;
 pub mod rows;

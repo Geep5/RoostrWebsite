@@ -28,7 +28,7 @@ use roostr_views::query::{link_name, string_items};
 
 use crate::chat::panel;
 use crate::live::{Typed, act, later, peek, read};
-use crate::shell::{listed, token};
+use crate::shell::{listed, menu_line, token};
 use crate::table::{pill, tick_box};
 
 /// A property of one object, being shown or changed.
@@ -495,17 +495,21 @@ pub(crate) fn picks(
                     };
                     Some(view().flex_row().flex_1().items_center().justify_between().child(label).child(p.chosen.then(|| plain("✓"))))
                 }))
-            })
-            .estimated_item_size(px(30.0))
-            .h(move || px((found.with(Vec::len) as f32 * 30.0).min(240.0))),
+            }).keyboard_taps(KeyboardTaps::Handled)
+            .estimated_item_size(pick_line())
+            .h(move || px((found.with(Vec::len) as f32 * pick_line().0).min(240.0))),
         )
+}
+
+fn pick_line() -> Points {
+    px(menu_line().0.max(30.0))
 }
 
 pub(crate) fn menu_row(press: impl Fn() + 'static) -> nsh_base::ButtonElement {
     button()
         .flex_row()
         .items_center()
-        .h(px(30.0))
+        .h(pick_line)
         .px(px(8.0))
         .rounded(px(6.0))
         .hover(|s| s.bg(|| theme().accent))
@@ -799,7 +803,7 @@ fn add(object: Rc<str>, rows: Memo<(Sections, bool)>, added: Signal<HashSet<Stri
 }
 
 /// What the new property `name` holds: a press makes it in `space`.
-fn formats(name: String, space: String, made: impl Fn(RelationDef) + Clone + 'static) -> impl IntoElement {
+pub(crate) fn formats(name: String, space: String, made: impl Fn(RelationDef) + Clone + 'static) -> impl IntoElement {
     let head = plain(format!("{name} holds")).px(px(8.0)).py(px(6.0)).text_color(|| theme().muted_foreground);
     let rows: Vec<AnyElement> = FORMAT_NAMES
         .iter()

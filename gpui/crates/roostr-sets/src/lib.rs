@@ -20,13 +20,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use roostr_core::create::default_type_key;
-use roostr_core::filters::space_filter_of;
 use roostr_core::relations::object_space_id;
-use roostr_core::{Object, State, StoreEvent, Value, api, field_str, lite_ui};
+use roostr_core::{Object, State, StoreEvent, Value, field_str, lite_ui};
 use roostr_rt::Task;
 use roostr_ui::{Button, Glyph, Input, InputState, Theme, outline_button, ty};
 use rune::{Cx, Drag, El, Key, KeyEvent, Tx, col, el, row, text};
-use serde_json::json;
 
 pub use roostr_views::query::DataViewKind;
 use roostr_views::config;
@@ -425,63 +423,18 @@ fn toggle_picker(s: &mut State, id: &str) {
     let Some(object) = s.store.object(id) else {
         return;
     };
-    let default = s
-        .store
-        .channels
-        .first()
-        .map(|c| c.id.clone())
-        .unwrap_or_default();
-    // Self-contained spaces: only this space's objects are addable.
-    let task = api::query(
-        json!({"filters": [space_filter_of(&object.fields, &default)], "limit": 200}),
-        s,
-    );
-    let members = config::member_ids(&object.fields);
-    let current = object.id.clone();
-    let view = id.to_string();
-    s.rt.spawn(async move |cx| {
-        let Ok(res) = task.await else { return };
-        const HIDDEN: &[&str] = &[
-            "program",
-            "typescript",
-            "json",
-            "proto",
-            "relation",
-            "collection",
-            "query",
-            "set",
-            "type",
-            "template",
-            "agent",
-            "skill",
-        ];
-        let candidates = res
-            .records
-            .iter()
-            .filter(|r| {
-                r.id != current
-                    && !members.contains(&r.id)
-                    && !HIDDEN.contains(&r.type_key.as_str())
-            })
-            .map(|r| {
-                let name = field_str(&r.fields, "name");
-                let name = if name.is_empty() {
-                    r.id.chars().take(8).collect()
-                } else {
-                    name.to_string()
-                };
-                (r.id.clone(), name, r.type_key.clone())
-            })
-            .collect();
-        cx.update(|s| {
-            if let Some(v) = dv_mut(s, &view) {
-                v.candidates = candidates;
-                v.picking = true;
-                v.pick_query.focus();
-            }
-        });
-    })
-    .detach();
+    let candidates = common::addable(&object, s)
+        .into_iter()
+        .map(|o| {
+            let name = if o.name.is_empty() { o.id.chars().take(8).collect() } else { o.name.clone() };
+            (o.id.clone(), name, o.type_key.clone())
+        })
+        .collect();
+    if let Some(v) = dv_mut(s, id) {
+        v.candidates = candidates;
+        v.picking = true;
+        v.pick_query.focus();
+    }
 }
 
 /// Anytype collection New: create an object of the space's Default type and link it.

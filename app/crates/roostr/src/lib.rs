@@ -1,6 +1,7 @@
 //! Roostr on NSH. `roostr-core`'s state is the app's; [`live`] runs it on NSH's engine thread
 //! and tells the views when it changed.
 
+mod band;
 mod blocks;
 pub mod boot;
 mod cards;
@@ -8,10 +9,14 @@ mod chat;
 mod composer;
 mod controls;
 mod cover;
+mod emoji;
+mod file;
 mod files;
+mod finder;
 mod gate;
 mod graph;
 mod handle;
+mod head;
 pub mod live;
 mod more;
 mod page;
@@ -29,6 +34,7 @@ mod status;
 mod sync_dot;
 mod table;
 mod tabs;
+mod templates;
 
 /// When this app was built.
 pub(crate) const BUILT: &str = env!("ROOSTR_BUILT");

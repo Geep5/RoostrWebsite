@@ -2,11 +2,9 @@
 //! read it), layout (Page | Task) and templates, with Anytype's template
 //! gallery overlay (mini previews, default badge, duplicate, delete, new).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use roostr_core::create::apply_template;
-use roostr_core::types::style;
-use roostr_core::{Fields, Object, Route, State, Value, api, nav};
+use roostr_core::{Object, Route, State, Value, api, nav};
 use roostr_ui::theme::ty::Weights as _;
 use roostr_ui::{
     Button, ButtonCustomVariant, Dialog, Glyph, Tag, Theme, glyph, radius, shadow, ty,
@@ -14,7 +12,7 @@ use roostr_ui::{
 use rune::{
     Color, Cursor, Effect, El, ScrollSpec, Spring, SpringPair, Transition, col, el, row, text,
 };
-use serde_json::json;
+use roostr_views::templates::{self, Line, Template};
 
 use crate::widgets::{later, note, rule, tip};
 
@@ -26,22 +24,6 @@ const LAYOUTS: [(&str, &str, &str); 2] = [
     ("page", "Page", "Title, icon, and blocks"),
     ("task", "Task", "Checkbox bound to Done"),
 ];
-
-#[derive(Clone)]
-struct Template {
-    id: String,
-    name: String,
-}
-
-#[derive(Clone)]
-enum Line {
-    Divider,
-    Head(String),
-    Check(String),
-    List(String),
-    Custom(String),
-    Para(String),
-}
 
 /// One type panel's state (GPUI's `TypePanel` entity).
 #[derive(Default)]
@@ -104,21 +86,10 @@ fn set_layout(s: &mut State, object_id: &str, id: &str) {
 }
 
 fn load_templates(s: &mut State, object_id: &str, previews: bool) {
-    let task = api::query(
-        json!({ "type": "template", "filters": [{ "key": "target_type", "condition": "equal", "value": object_id }], "limit": 50 }),
-        s,
-    );
+    let task = templates::of_type(object_id, s);
     let id = object_id.to_string();
     s.rt.spawn(async move |cx| {
-        let Ok(res) = task.await else { return };
-        let list: Vec<Template> = res
-            .records
-            .into_iter()
-            .map(|r| Template {
-                name: roostr_core::field_str(&r.fields, "name").to_string(),
-                id: r.id,
-            })
-            .collect();
+        let Ok(list) = task.await else { return };
         cx.update(|s| {
             let Some(p) = panel(s, &id) else { return };
             p.templates = list;
@@ -138,67 +109,11 @@ fn load_templates(s: &mut State, object_id: &str, previews: bool) {
     .detach();
 }
 
-/// Marks `id` and every block under it.
-fn mark(id: &str, tpl: &Object, skip: &mut HashSet<String>) {
-    if !skip.insert(id.to_string()) {
-        return;
-    }
-    if let Some(b) = tpl.block(id) {
-        for c in &b.children_ids {
-            mark(c, tpl, skip);
-        }
-    }
-}
-
-/// First content blocks of a template, flattened for the mini preview
-/// (discussion blocks and what hangs under them left out).
-fn preview_lines(tpl: &Object) -> Vec<Line> {
-    let mut skip = HashSet::new();
-    for b in &tpl.blocks {
-        if b.content
-            .custom
-            .as_ref()
-            .is_some_and(|c| c.content_type == "discussion")
-        {
-            mark(&b.id, tpl, &mut skip);
-        }
-    }
-    let mut lines = Vec::new();
-    for b in &tpl.blocks {
-        if skip.contains(&b.id) || lines.len() >= 7 {
-            continue;
-        }
-        if let Some(c) = &b.content.custom {
-            lines.push(if c.content_type == "divider" {
-                Line::Divider
-            } else {
-                Line::Custom(if c.content_type.is_empty() {
-                    "block".into()
-                } else {
-                    c.content_type.clone()
-                })
-            });
-        } else if let Some(t) = &b.content.text {
-            let text = t.text.clone();
-            lines.push(match t.style {
-                style::HEADER1 | style::HEADER2 | style::HEADER3 => Line::Head(text),
-                style::CHECKBOX => Line::Check(text),
-                style::BULLET | style::NUMBERED => Line::List(text),
-                _ => Line::Para(text),
-            });
-        }
-    }
-    lines
-}
-
 fn load_preview(s: &mut State, object_id: &str, template_id: String) {
     let task = s.store.fetch_object(&template_id);
     let id = object_id.to_string();
     s.rt.spawn(async move |cx| {
-        let lines = match task.await {
-            Ok(tpl) => preview_lines(&tpl),
-            Err(_) => vec![],
-        };
+        let lines = task.await.map(|tpl| templates::preview(&tpl)).unwrap_or_default();
         cx.update(|s| {
             if let Some(p) = panel(s, &id) {
                 p.previews.insert(template_id, lines);
@@ -206,15 +121,6 @@ fn load_preview(s: &mut State, object_id: &str, template_id: String) {
         });
     })
     .detach();
-}
-
-fn template_fields(object: &Object) -> Fields {
-    let mut f = Fields::from([("target_type".to_string(), Value::string(object.id.clone()))]);
-    let space = object.field_str("channel");
-    if !space.is_empty() {
-        f.insert("channel".into(), Value::string(space));
-    }
-    f
 }
 
 fn open_gallery(s: &mut State, object_id: &str) {
@@ -236,12 +142,7 @@ fn add_template(s: &mut State, object_id: &str) {
         return;
     };
     close_gallery(s, object_id);
-    let task = api::note::create(
-        "New template",
-        Some("template"),
-        Some(template_fields(&object)),
-        s,
-    );
+    let task = templates::add(&object, "New template", s);
     s.rt.spawn(async move |cx| {
         if let Ok(id) = task.await {
             cx.update(|s| nav::navigate(Route::Object(id), s));
@@ -254,26 +155,18 @@ fn duplicate(s: &mut State, object_id: &str, t: Template) {
     let Some(object) = s.store.object(object_id) else {
         return;
     };
-    let name = format!(
-        "{} copy",
-        if t.name.is_empty() {
-            "Untitled"
-        } else {
-            &t.name
-        }
-    );
-    let task = api::note::create(&name, Some("template"), Some(template_fields(&object)), s);
+    let task = templates::duplicate(&object, &t, s);
     let panel_id = object_id.to_string();
     s.rt.spawn(async move |cx| {
-        let Ok(id) = task.await else { return };
-        let apply = cx.update(|s| apply_template(&id, &t.id, s));
-        let _ = apply.await;
+        let made = task.await;
         cx.update(|s| {
             if panel(s, &panel_id).is_none() {
                 return;
             }
             load_templates(s, &panel_id, false);
-            load_preview(s, &panel_id, id);
+            if let Ok(id) = made {
+                load_preview(s, &panel_id, id);
+            }
         });
     })
     .detach();
@@ -283,17 +176,7 @@ fn set_default(s: &mut State, object_id: &str, id: String) {
     let Some(object) = s.store.object(object_id) else {
         return;
     };
-    let task = if object.field_str("default_template_id") == id {
-        api::note::delete_field(object_id, "default_template_id", s)
-    } else {
-        api::note::set_field(object_id, "default_template_id", Value::string(id), s)
-    };
-    s.rt.spawn(async move |cx| {
-        if task.await.is_ok() {
-            cx.update(|s| s.store.refresh_all());
-        }
-    })
-    .detach();
+    templates::set_default(&object, &id, s).detach_and_log_err(&s.rt);
 }
 
 /// The "Delete this template?" question was answered Delete.
@@ -301,24 +184,19 @@ fn remove(s: &mut State, object_id: &str) {
     let Some(id) = panel(s, object_id).and_then(|p| p.confirm_delete.take()) else {
         return;
     };
-    let is_default = s
-        .store
-        .object(object_id)
-        .is_some_and(|o| o.field_str("default_template_id") == id);
+    let Some(object) = s.store.object(object_id) else {
+        return;
+    };
+    let task = templates::remove(&object, &id, s);
     let panel_id = object_id.to_string();
     s.rt.spawn(async move |cx| {
-        if is_default {
-            let t = cx.update(|s| api::note::delete_field(&panel_id, "default_template_id", s));
-            let _ = t.await;
+        if let Err(error) = task.await {
+            log::error!("delete template: {error:#}");
         }
-        let t = cx.update(|s| api::note::delete(&id, s));
-        let _ = t.await;
         cx.update(|s| {
-            if panel(s, &panel_id).is_none() {
-                return;
+            if panel(s, &panel_id).is_some() {
+                load_templates(s, &panel_id, false);
             }
-            load_templates(s, &panel_id, false);
-            s.store.refresh_all();
         });
     })
     .detach();

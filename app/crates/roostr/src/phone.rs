@@ -13,13 +13,14 @@ use roostr_core::dates::short_date;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::object_icon;
 use roostr_core::sync_status::first_load;
+use roostr_core::types::SyncPhase;
 
 use crate::live::{act, read};
 use crate::palette::{self, Palette};
 use crate::shell::{icon, listed, token};
 use crate::sidebar::{self, Carried, dropping, ghost};
 use crate::sync_dot::{sync_dot, sync_now};
-use crate::{chat, gate, page, props, settings, tabs};
+use crate::{chat, finder, gate, page, props, settings, tabs};
 
 /// A page over the spaces.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -84,7 +85,7 @@ impl Place {
         let route = s.nav.route().clone();
         let object = route.object_id().and_then(|id| s.store.summary(id));
         let space = object.map(|o| o.channel_id.as_str()).filter(|c| !c.is_empty()).unwrap_or(s.nav.space());
-        Self { space: space.to_owned(), own_chat: object.is_some_and(|o| o.type_key == "chat"), route }
+        Self { space: space.to_owned(), own_chat: route.object_id().is_some_and(|id| chat::is_chat(id, s)), route }
     }
 }
 
@@ -246,7 +247,7 @@ fn act_on(sign: impl IntoReactive<SharedString>, name: impl Fn() -> SharedString
 /// `list`, which syncs when it is pulled down.
 fn pulled<S: Scrollable>(list: S) -> S {
     let busy = signal(false);
-    list.refreshing(move || busy.get()).on_refresh(move || {
+    list.keyboard_taps(KeyboardTaps::Handled).refreshing(move || busy.get()).on_refresh(move || {
         busy.set(true);
         sync_now();
         spawn(async move {
@@ -374,6 +375,7 @@ fn spaces() -> NavPage {
         .child(text(format!("Built {}", crate::BUILT)).text_size(px(11.0)).text_center().mt(px(8.0)).text_color(|| theme().muted_foreground));
     let tools = tools()
         .child(sync_dot())
+        .child(act_on("🧭", || "Finder".into(), finder::toggle))
         .child(act_on("+", || "New space".into(), || push(Screen::NewSpace)))
         .child(act_on("⚙︎", || "Settings".into(), settings::open));
     bar(|| "Spaces".to_owned(), tools).child(pulled(scroll().flex_1().bg(|| token("gutter")).child(list)))
@@ -418,7 +420,13 @@ fn loading() -> impl IntoElement {
         move || {
             let far = move || load.with(|l| l.as_ref().and_then(|l| l.0));
             let percent = move || SharedString::from(far().map(|p| format!("{p}%")).unwrap_or_default());
-            let detail = move || load.with(|l| l.as_ref().map(|l| format!("{}. Spaces appear as they arrive.", l.1)).unwrap_or_default());
+            // Nothing more comes until it connects again.
+            let stopped = computed(|| read(|s| s.store.status.phase == SyncPhase::Error));
+            let title = move || SharedString::from(if stopped.get() { "Can't sync right now" } else { "Loading your spaces" });
+            let detail = move || {
+                let said = load.with(|l| l.as_ref().map(|l| l.1.clone()).unwrap_or_default());
+                if stopped.get() { said } else { format!("{said}. Spaces appear as they arrive.") }
+            };
             let muted = || theme().muted_foreground;
             view()
                 .gap(px(10.0))
@@ -429,17 +437,17 @@ fn loading() -> impl IntoElement {
                 .child(
                     view()
                         .flex_row()
-                        .child(text("Loading your spaces").text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD).flex_1())
+                        .child(text(title).text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD).flex_1())
                         .child(text(percent).text_size(px(13.0)).text_color(muted)),
                 )
-                .child(
+                .child(when(move || !stopped.get(), move || {
                     progress()
                         .value(move || far().unwrap_or(0) as f32)
                         .indeterminate(move || far().is_none())
                         .accessibility_label("Loading your spaces")
                         .track_style(|s| s.h(px(6.0)).rounded(px(3.0)).overflow_hidden().bg(|| theme().muted))
-                        .indicator_style(|s| s.h_full().rounded(px(3.0)).bg(|| theme().primary)),
-                )
+                        .indicator_style(|s| s.h_full().rounded(px(3.0)).bg(|| theme().primary))
+                }))
                 .child(text(detail).text_size(px(12.0)).text_color(muted))
         },
     )
@@ -502,7 +510,7 @@ fn below() -> impl IntoElement {
         .border_t_1()
         .border_color(|| theme().border)
         .child(search)
-        // Finder's button goes here: `.child(round("🧭", "Finder", ..))`.
+        .child(round("🧭", "Finder", finder::toggle))
         .child(round("+", "New object", || palette::open(Palette::Make)))
 }
 
@@ -557,7 +565,7 @@ fn properties_page(id: String) -> NavPage {
 }
 
 fn chat_page(id: String) -> NavPage {
-    bar(name_of(&id), tools().child(sync_dot())).child(under_tabs(view().flex_1().pb_safe_area().child(chat::chat(id))))
+    bar(name_of(&id), tools().child(sync_dot())).header_title(chat::heading(id.clone())).child(under_tabs(view().flex_1().pb_safe_area().child(chat::chat(id))))
 }
 
 #[cfg(test)]

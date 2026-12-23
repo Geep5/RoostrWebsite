@@ -620,7 +620,10 @@ impl ReplicaBackend {
     /// Reconnect every relay and reconcile (foregrounding, network changes).
     pub fn resume(&self) {
         if let Some(session) = self.inner.session() {
-            session.sync.resume();
+            match &session.records {
+                Some(records) => records.resume(),
+                None => session.sync.resume(),
+            }
         }
     }
 
@@ -981,6 +984,18 @@ impl Inner {
         });
     }
 
+    /// Whether something written here has reached no relay yet: a change, or with record sync a
+    /// record's patch. Erasing this copy would lose it.
+    async fn unsent(&self) -> Result<bool> {
+        if !self.store.pending_publishes().await?.is_empty() {
+            return Ok(true);
+        }
+        match self.records.get() {
+            Some(records) => Ok(!records.store().journal().await?.is_empty()),
+            None => Ok(false),
+        }
+    }
+
     async fn logout(self: &Arc<Self>) -> Result<()> {
         {
             let mut st = self.state.lock();
@@ -990,8 +1005,7 @@ impl Inner {
             st.logging_out = true;
         }
         let result = async {
-            let pending = self.store.pending_publishes().await?;
-            if !pending.is_empty() {
+            if self.unsent().await? {
                 bail!(
                     "Unpublished changes remain on this device. Connect to a relay or explicitly export them before logging out."
                 );
@@ -2123,7 +2137,7 @@ impl Inner {
             st.logging_out = true;
         }
         let result = async {
-            if !self.store.pending_publishes().await?.is_empty() {
+            if self.unsent().await? {
                 bail!("Changes on this device are not sent yet. Switch once they are.");
             }
             self.stop();

@@ -8,10 +8,13 @@ use roostr_core::protected::blockers_for;
 use roostr_core::{api, create, pins};
 
 use crate::live::{act, peek, read};
+use crate::shell::menu_line;
 
 pub(crate) fn item(label: impl IntoReactive<SharedString>, on_select: impl Fn() + 'static) -> nsh_base::MenuItemElement {
     menu_item()
         .on_select(on_select)
+        .min_h(menu_line)
+        .justify_center()
         .px(px(10.0))
         .py(px(6.0))
         .rounded(px(6.0))
@@ -96,6 +99,8 @@ pub(crate) fn more(id: String) -> impl IntoElement {
             let id = bin.clone();
             menu_item()
                 .on_select(move || to_bin(&id))
+                .min_h(menu_line)
+                .justify_center()
                 .px(px(10.0))
                 .py(px(6.0))
                 .rounded(px(6.0))

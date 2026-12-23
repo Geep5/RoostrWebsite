@@ -480,6 +480,8 @@ fn table_cell(row: String, column: String, held: Memo<Vec<Block>>, change: Chang
         let change = change.clone();
         menu_item()
             .on_select(move || change(&|held| f(held)))
+            .min_h(crate::shell::menu_line)
+            .justify_center()
             .px(px(10.0))
             .py(px(6.0))
             .rounded(px(6.0))

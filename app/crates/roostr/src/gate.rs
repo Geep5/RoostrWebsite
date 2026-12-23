@@ -26,7 +26,8 @@ fn card(name: &'static str) -> View {
 }
 
 fn framed(card: impl IntoElement) -> impl IntoElement {
-    scroll().flex_1().child(view().flex_1().min_h(px(520.0)).items_center().justify_center().p(px(16.0)).child(card))
+    // The first tap on a button presses it, also while the keyboard shows.
+    scroll().keyboard_taps(KeyboardTaps::Handled).flex_1().child(view().flex_1().min_h(px(520.0)).items_center().justify_center().p(px(16.0)).child(card))
 }
 
 fn note(line: impl IntoReactive<SharedString>) -> impl IntoElement {

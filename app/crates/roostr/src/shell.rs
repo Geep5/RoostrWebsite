@@ -12,7 +12,7 @@ use crate::boot::Stage;
 use crate::live::{act, read};
 use crate::palette::{self, Palette};
 use crate::sidebar::{Carried, dropping, ghost};
-use crate::{chat, gate, page, props, settings, sidebar, tabs};
+use crate::{chat, finder, gate, page, props, settings, sidebar, tabs};
 
 pub(crate) fn shell() -> impl IntoElement {
     let ready = computed(|| read(|s| s.store.loaded && !s.nav.space().is_empty()));
@@ -24,7 +24,7 @@ pub(crate) fn shell() -> impl IntoElement {
             when(ready, || {
                 // Roostr Ext's side panel has its own header over the chat it frames.
                 when(|| read(roostr_core::launch::chat_alone), chat_alone)
-                    .otherwise(|| when(is_phone, crate::phone::phone).otherwise(workspace))
+                    .otherwise(|| view().flex_1().child(when(is_phone, crate::phone::phone).otherwise(workspace)).child(finder::finder()))
             })
             .otherwise(|| when(unpaired, gate::pair).otherwise(|| when(no_space, looking).otherwise(opening)))
         }))
@@ -35,6 +35,11 @@ pub(crate) fn shell() -> impl IntoElement {
 /// A phone, or a window as narrow as one (Roostr Ext's side panel).
 pub(crate) fn is_phone() -> bool {
     window().width < px(720.0)
+}
+
+/// How tall a line of a menu is at least: a finger needs more than a pointer.
+pub(crate) fn menu_line() -> Points {
+    px(if is_phone() { 40.0 } else { 0.0 })
 }
 
 pub(crate) fn token(name: &str) -> AdaptiveColor {
@@ -199,6 +204,7 @@ fn rail() -> impl IntoElement {
         view()
             .items_center()
             .py(px(8.0))
+            .child(tool("🧭", "Finder", finder::toggle))
             .child(tool("⌬", "Graph", || act(|s| navigate(Route::Graph { focus: None }, s))))
             .child(tool("⚙", "Settings", settings::open)),
     )
@@ -241,8 +247,9 @@ pub(crate) fn tool(sign: &'static str, name: &'static str, press: impl Fn() + 's
         .child(text(sign).text_size(px(18.0)).text_color(|| theme().muted_foreground))
 }
 
-/// A section beside the page, folded by a press on its name and kept so on this device.
-fn folding<C: IntoElement>(name: &'static str, key: &'static str, body: impl Fn() -> C + 'static) -> (Signal<bool>, View) {
+/// A section beside the page, folded by a press on its name and kept so on this device. Folded,
+/// it says how many things are in it.
+fn folding<C: IntoElement>(name: &'static str, key: &'static str, count: Option<Memo<usize>>, body: impl Fn() -> C + 'static) -> (Signal<bool>, View) {
     let open = signal(crate::live::peek(|s| s.ui.get(key)).unwrap_or(true));
     let head = button()
         .p(px(12.0))
@@ -250,23 +257,31 @@ fn folding<C: IntoElement>(name: &'static str, key: &'static str, body: impl Fn(
             open.set(!open.get_untracked());
             act(|s| s.ui.set(key, &open.get_untracked()));
         })
-        .child(text(name).font_weight(FontWeight::BOLD).text_size(px(13.0)));
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(text(name).font_weight(FontWeight::BOLD).text_size(px(13.0)))
+        .child(count.map(|count| {
+            when(move || !open.get() && count.get() > 0, move || chat::quiet(move || SharedString::from(chat::badge(count.get()))))
+        }));
     (open, card().child(head).child(when(open, body)))
 }
 
-/// An object's properties over its chat.
+/// An object's properties over its chat, unless its page is the chat.
 fn aside(id: String) -> impl IntoElement {
+    let talks = !crate::live::peek(|s| chat::is_chat(&id, s));
     let of = id.clone();
-    let (_, properties) = folding("Properties", "pane-props-open", move || {
+    let (_, properties) = folding("Properties", "pane-props-open", None, move || {
         scroll().flex_shrink(1.0).child(props::properties(of.clone()))
     });
-    let (talking, talk) = folding("Chat", "pane-chat-open", move || chat::chat(id.clone()));
+    let messages = chat::count(&id);
+    let (talking, talk) = folding("Chat", "pane-chat-open", Some(messages), move || chat::chat(id.clone()));
     view()
         .w(px(340.0))
         .min_h(px(0.0))
         .gap(px(6.0))
-        .child(properties.max_h(move || if talking.get() { relative(0.5) } else { relative(0.9) }))
-        .child(talk.flex_grow(move || if talking.get() { 1.0_f32 } else { 0.0 }).flex_shrink(1.0).min_h(px(44.0)))
+        .child(properties.max_h(move || if talks && talking.get() { relative(0.5) } else { relative(0.9) }))
+        .child(talks.then(|| talk.flex_grow(move || if talking.get() { 1.0_f32 } else { 0.0 }).flex_shrink(1.0).min_h(px(44.0))))
 }
 
 /// The page shown and its chat, made again for another object.
@@ -276,6 +291,9 @@ fn main() -> impl IntoElement {
         let route = route.get();
         if let Route::Graph { focus } = route {
             return card().flex_1().child(untracked(|| crate::graph::graph(focus))).into_element();
+        }
+        if let Route::Chat(id) = route {
+            return card().flex_1().child(untracked(|| chat::chat_page(id))).into_element();
         }
         let Some(id) = route.object_id().map(str::to_owned) else {
             return untracked(nothing_open).into_element();

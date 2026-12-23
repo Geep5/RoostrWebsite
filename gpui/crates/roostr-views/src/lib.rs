@@ -10,3 +10,4 @@ pub mod load;
 pub mod pinned;
 pub mod query;
 pub mod rows;
+pub mod templates;

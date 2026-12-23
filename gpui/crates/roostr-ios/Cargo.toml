@@ -11,7 +11,7 @@ publish.workspace = true
 crate-type = ["staticlib", "rlib"]
 
 # Everything is iOS-only; on other targets this crate is empty except for its
-# tests (the keyboard bridge's model and the deep links run on the host).
+# tests (the keyboard bridge's model runs on the host).
 [target.'cfg(target_os = "ios")'.dependencies]
 roostr-core.workspace = true
 roostr-rt.workspace = true
@@ -19,28 +19,23 @@ roostr-ui.workspace = true
 roostr-host.workspace = true
 roostr-app.workspace = true
 roostr-shell.workspace = true
+roostr-phone.workspace = true
+roostr-sheets.workspace = true
 roostr-engine.workspace = true
 roostr-replica.workspace = true
-roostr-replica-store.workspace = true
 rune.workspace = true
-anyhow.workspace = true
 futures.workspace = true
 log.workspace = true
 parking_lot.workspace = true
-serde_json.workspace = true
 unicode-segmentation = "1.13"
 env_logger = "0.11"
-hex = "0.4"
-security-framework = "3"
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
-objc2-photos-ui = { version = "0.3.2", default-features = false, features = ["std", "PHPicker"] }
 objc2-quartz-core = "0.3.2"
-objc2-ui-kit = { version = "0.3.2", features = ["objc2-uniform-type-identifiers"] }
-objc2-uniform-type-identifiers = "0.3.2"
+objc2-ui-kit = "0.3.2"
 objc2-user-notifications = "0.3.2"
 
 [dev-dependencies]

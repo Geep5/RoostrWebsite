@@ -1,0 +1,46 @@
+[package]
+name = "roostr-finder"
+description = "Finder without its drawing: the session, what it answers (Claude with the space's pages and agents), and its voice"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# A vault in memory and a Claude on this computer, for the tests of what draws Finder.
+fake = []
+
+[dependencies]
+roostr-core.workspace = true
+roostr-chat.workspace = true
+roostr-rt.workspace = true
+anyhow.workspace = true
+futures.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+web-time.workspace = true
+
+# The voice: the Live API's WebSocket on its own thread (the socket stack of roostr-nostr's
+# relays), microphone and speaker via cpal.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+async-io = "2"
+async-net = "2"
+async-tungstenite = { version = "0.35", default-features = false, features = ["smol-runtime", "futures-rustls-webpki-roots", "futures-03-sink"] }
+base64.workspace = true
+cpal = "0.18"
+futures-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+
+
+# The microphone permission and, on iPhone, the audio session's play-and-record category.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen.workspace = true

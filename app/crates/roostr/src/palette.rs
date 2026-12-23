@@ -163,7 +163,7 @@ fn shown(what: Palette) -> impl IntoElement {
                     list(move || rows.with(Vec::len), move |at| {
                         let row = computed(move || rows.with(|r| r.get(at.index()).cloned()));
                         dynamic(move || Some(drawn(row.get()?, at.index(), picked, take)))
-                    })
+                    }).keyboard_taps(KeyboardTaps::Handled)
                     .estimated_item_size(px(ROW))
                     .p(px(6.0))
                     .flex_1(),

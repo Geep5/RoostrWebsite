@@ -3,6 +3,7 @@
 
 use roostr_core::filters::{engine_filters_of, serving_filters_of, space_filter_of};
 use roostr_core::objects::{kind_name, object_icon};
+use roostr_core::types::ObjectSummary;
 use roostr_core::relations::{current_space_id, object_space_id, space_relations};
 use roostr_core::{Object, QueryRow, RelationDef, State, Store, Value, api, field_str};
 use roostr_rt::Task;
@@ -127,17 +128,31 @@ pub fn body_serving_rules(body: &Json) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// Sorts for kanban/gallery: the view's, else updatedAt desc; empties last.
+/// A view's sorts as the engine takes them; without any, the latest changed first.
 pub fn view_sorts_json(sorts: &[config::SortRule]) -> Json {
     if sorts.is_empty() {
         return json!([{"key": "updatedAt", "type": "desc", "emptyPlacement": "end"}]);
     }
-    Json::Array(
-        sorts
-            .iter()
-            .map(|s| json!({"key": s.key, "type": s.type_str(), "emptyPlacement": "end"}))
-            .collect(),
-    )
+    let sort = |s: &config::SortRule| {
+        let empty = if s.empty_start { "start" } else { "end" };
+        json!({"key": s.key, "type": s.type_str(), "emptyPlacement": empty})
+    };
+    Json::Array(sorts.iter().map(sort).collect())
+}
+
+/// What can be added to a collection by hand: its space's objects, without those in it and
+/// what isn't a record (types, properties, other views).
+pub fn addable<'a>(collection: &Object, s: &'a State) -> Vec<&'a ObjectSummary> {
+    const NOT_RECORDS: &[&str] = &[
+        "program", "typescript", "json", "proto", "relation", "collection", "query", "set", "type", "template",
+        "agent", "skill",
+    ];
+    let space = object_space_id(&s.store, &collection.fields);
+    let members = config::member_ids(&collection.fields);
+    let fits = |o: &&ObjectSummary| {
+        o.channel_id == space && !members.contains(&o.id) && !NOT_RECORDS.contains(&o.type_key.as_str())
+    };
+    s.store.summaries.iter().filter(fits).collect()
 }
 
 /// Replace a collection's members.
