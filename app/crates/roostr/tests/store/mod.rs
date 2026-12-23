@@ -1,4 +1,4 @@
-//! The running store the live tests write to.
+//! The private store the live tests write to (`ROOSTR_TEST_STORE`, `ROOSTR_TEST_TOKEN`).
 
 use nsh_core::geometry::{Points, Size, px, size};
 use nsh_core::platform::Os;
@@ -7,12 +7,13 @@ use nsh_testing::Headless;
 use serde_json::{Value, json};
 
 pub struct Store {
+    url: String,
     token: String,
 }
 
 impl Store {
     pub fn call(&self, path: &str, body: Option<Value>) -> Value {
-        let url = format!("http://127.0.0.1:7333{path}");
+        let url = format!("{}{path}", self.url);
         let auth = format!("Bearer {}", self.token);
         let reply = match body {
             Some(body) => ureq::post(url).header("Authorization", auth).send_json(body),
@@ -25,11 +26,15 @@ impl Store {
         self.call("/api/mutate", Some(body))
     }
 
-    /// A store with the token of this computer's, and the first space in it.
+    /// The private store the environment names, and the first space in it. Never this
+    /// computer's own: without one named, the test stops here.
     pub fn open() -> (Self, Value) {
-        let home = std::env::var("HOME").unwrap();
-        let token = std::fs::read_to_string(format!("{home}/.glon/api-token")).unwrap();
-        let store = Store { token: token.trim().to_owned() };
+        let named = |key: &str| {
+            std::env::var(key).unwrap_or_else(|_| {
+                panic!("live tests need a private store: set ROOSTR_TEST_STORE to its address and ROOSTR_TEST_TOKEN to its token")
+            })
+        };
+        let store = Store { url: named("ROOSTR_TEST_STORE"), token: named("ROOSTR_TEST_TOKEN") };
         let spaces = store.call("/api/channels", None);
         let space = spaces.as_array().or(spaces["channels"].as_array()).unwrap()[0]["id"].clone();
         (store, space)
@@ -73,6 +78,11 @@ fn open_on(os: Os, viewport: Size<Points>, path: &str, id: &str) -> Headless {
     unsafe {
         std::env::set_var("ROOSTR_OPEN", path);
         std::env::set_var("ROOSTR_ALONE", "1");
+        // The app's own store and home are the test's, never this computer's.
+        std::env::set_var("ROOSTR_API", std::env::var("ROOSTR_TEST_STORE").unwrap());
+        std::env::set_var("ROOSTR_API_TOKEN", std::env::var("ROOSTR_TEST_TOKEN").unwrap());
+        std::env::set_var("ROOSTR_HARNESS", "http://127.0.0.1:9");
+        std::env::set_var("HOME", std::env::temp_dir());
         std::env::set_var("ROOSTR_UI_STATE", std::env::temp_dir().join(format!("roostr-test-{id}.json")));
     }
     let mut config = EngineConfig {
