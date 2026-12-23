@@ -26,6 +26,7 @@ mod sidebar;
 mod slash;
 mod space;
 mod status;
+mod sync_dot;
 mod table;
 mod tabs;
 
