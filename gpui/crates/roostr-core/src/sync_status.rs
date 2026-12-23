@@ -140,6 +140,25 @@ pub fn boot_progress(s: &SyncStatus) -> Option<String> {
         .map(|p| progress_text(&p))
 }
 
+/// The first load of an account on a device that keeps all of it, while it runs: how far
+/// (percent, once known) and what has arrived.
+pub fn first_load(s: &SyncStatus) -> Option<(Option<u64>, String)> {
+    if s.bootstrapped || s.lite.is_some() || s.phase == SyncPhase::Idle {
+        return None;
+    }
+    let progress = sync_progress(s);
+    let detail = match (&progress, &s.detail) {
+        (Some(p), _) if p.preparing => progress_text(p),
+        (Some(p), _) => match p.expected {
+            Some(total) => format!("{} of {} changes", count(p.received), count(total)),
+            None => format!("{} changes received", count(p.received)),
+        },
+        (None, Some(d)) => d.clone(),
+        (None, None) => format!("{} changes imported", count(s.imported)),
+    };
+    Some((progress.and_then(|p| p.pct), detail))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +216,28 @@ mod tests {
             ..status(SyncPhase::Live)
         };
         assert_eq!(sync_progress(&live).and_then(|p| p.pct), Some(100));
+    }
+
+    #[test]
+    fn the_first_load_says_how_far_until_all_is_here() {
+        let loading = SyncStatus {
+            received: Some(1234),
+            expected: Some(5000),
+            ..status(SyncPhase::Backfill)
+        };
+        let said = Some((Some(24), "1,234 of 5,000 changes".to_owned()));
+        assert_eq!(first_load(&loading), said);
+        let done = SyncStatus {
+            bootstrapped: true,
+            ..loading.clone()
+        };
+        assert_eq!(first_load(&done), None);
+        // A device that holds only part never has all of it.
+        let lite = SyncStatus {
+            lite: Some(Default::default()),
+            ..loading
+        };
+        assert_eq!(first_load(&lite), None);
     }
 
     #[test]

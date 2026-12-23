@@ -23,12 +23,11 @@ use roostr_ui::ty::{self, Weights as _};
 use roostr_ui::{ShimmerText, Skeleton, Theme, motion, radius};
 use rune::{Color, Cursor, Cx, El, SurfaceFit, TextStyle, col, el, row, text};
 
-use roostr_views::pinned::{is_gallery, is_set, link_targets, manual_order, members, month, query_body, space_rels};
+use roostr_views::pinned::{GALLERY_LIMIT, gallery_columns, is_gallery, is_set, link_targets, manual_order, members, month, query_body, space_rels};
 
 use crate::drag::{self, Axis};
 use crate::shell::{fill, hover_fg, icon_text};
 
-const GALLERY_LIMIT: usize = 8;
 /// A gallery card with a cover: tall enough for the art to read.
 const COVER_CARD_H: f32 = 56.;
 const DOW: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
@@ -871,18 +870,6 @@ fn calendar(t: &Theme, id: &str, rows: &[QueryRow], date_key: &str, month_off: i
         .child(grid)
 }
 
-/// The pinned gallery's columns: three, two or one, the most that give every card (`needs`,
-/// its content's width) room in `inner` points with 8 pt gaps.
-fn gallery_columns(inner: f32, needs: &[f32]) -> usize {
-    (1..=3)
-        .rev()
-        .find(|&n| {
-            let each = (inner - 8. * (n - 1) as f32) / n as f32;
-            needs.iter().all(|need| *need <= each + 0.5)
-        })
-        .unwrap_or(1)
-}
-
 /// What a gallery card shows behind its icon and name.
 enum Backdrop {
     /// No cover, or one that can't be read or decoded: the plain card.
@@ -1036,17 +1023,6 @@ fn icon_width(icon: &str, font: TextStyle) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::gallery_columns;
-
-    #[test]
-    fn the_gallery_takes_the_most_columns_its_cards_fit() {
-        // 400 pt: thirds are 128, halves 196.
-        assert_eq!(gallery_columns(400., &[120., 100.]), 3);
-        assert_eq!(gallery_columns(400., &[120., 150.]), 2);
-        assert_eq!(gallery_columns(400., &[120., 250.]), 1);
-        assert_eq!(gallery_columns(400., &[]), 3);
-    }
-
     use super::*;
 
     #[test]

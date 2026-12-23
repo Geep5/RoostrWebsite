@@ -14,7 +14,6 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use chrono::{Local, TimeZone as _};
 use roostr_core::State;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, object_icon, type_glyph};
@@ -916,21 +915,6 @@ fn space_tile(s: &State, t: &Theme, space: &Space, size: f32, radius: f32, text_
         .child(icon_text(s, &space_glyph(space), size, ty::ui(text_size)).color(t.fg))
 }
 
-/// `shortDate`: the time today, the weekday within a week, else "Oct 5".
-fn short_date(ms: i64) -> String {
-    let Some(d) = Local.timestamp_millis_opt(ms).earliest() else {
-        return String::new();
-    };
-    let now = Local::now();
-    if d.date_naive() == now.date_naive() {
-        d.format("%-I:%M %p").to_string()
-    } else if ((now - d).num_milliseconds() as f64) / 86_400_000. < 7. {
-        d.format("%a").to_string()
-    } else {
-        d.format("%b %-d").to_string()
-    }
-}
-
 /// A scroll view pull-to-sync watches: `list` keys it (and its scroll
 /// requests); a native pan's rubber band past [`PULL_SHOWN`] syncs now, and
 /// a hand scroll ([`HandScroll`]) shows its pull as the same band.
@@ -1154,7 +1138,6 @@ fn spaces(s: &State, t: &Theme) -> El {
     let m = s.get::<Mobile>();
     let lift = m.and_then(|m| m.lift.clone());
     let over = m.and_then(|m| m.over.clone()).filter(|_| lift.is_some());
-    let status = &s.store.status;
 
     let mut cards: Vec<El> = Vec::new();
     for space in spaces {
@@ -1183,8 +1166,8 @@ fn spaces(s: &State, t: &Theme) -> El {
         vec![col().w_full().gap(10.).pb(12.).children(cards)],
     );
 
-    let importing =
-        (!status.bootstrapped && status.phase != SyncPhase::Idle).then(|| loading_card(s, t));
+    let importing = roostr_core::sync_status::first_load(&s.store.status)
+        .map(|(pct, detail)| loading_card(s, t, pct, detail));
 
     let avatar = motion::pressable(fill("m-avatar", Color::TRANSPARENT))
         .role("button")
@@ -1247,20 +1230,7 @@ fn spaces(s: &State, t: &Theme) -> El {
 /// The vault's first load on the Spaces list: a card with "Loading your vault", the percentage,
 /// a progress bar in the person's own colour (Settings → Chat color; a sweeping bar while the
 /// total isn't known yet) and what has arrived.
-fn loading_card(s: &State, t: &Theme) -> El {
-    let status = &s.store.status;
-    let progress = sync_progress(status);
-    let pct = progress.as_ref().and_then(|p| p.pct);
-    // The percentage sits in the head, so the line says counts only.
-    let detail = match (&progress, &status.detail) {
-        (Some(p), _) if p.preparing => roostr_core::sync_status::progress_text(p),
-        (Some(p), _) => match p.expected {
-            Some(total) => format!("{} of {} changes", count(p.received), count(total)),
-            None => format!("{} changes received", count(p.received)),
-        },
-        (None, Some(d)) => d.clone(),
-        (None, None) => format!("{} changes imported", count(status.imported)),
-    };
+fn loading_card(s: &State, t: &Theme, pct: Option<u64>, detail: String) -> El {
     progress_card(
         s,
         t,
@@ -1389,7 +1359,7 @@ fn space_card(
     }
     if let Some(latest) = latest {
         card = card.child(
-            text(short_date(latest.updated_at))
+            text(roostr_core::dates::short_date(latest.updated_at))
                 .font(ty::ui(12.))
                 .color(t.muted),
         );

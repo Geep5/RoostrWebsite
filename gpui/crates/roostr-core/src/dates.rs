@@ -36,3 +36,20 @@ pub fn show_date_with(ms: i64, style: DateStyle) -> String {
     };
     format!("{} {date}", MONTH_EMOJI[d.month0() as usize])
 }
+
+/// When something last changed, as short as it can be: the time today, the weekday within a
+/// week, else "Oct 5".
+pub fn short_date(ms: i64) -> String {
+    let Some(d) = Local.timestamp_millis_opt(ms).earliest() else {
+        return String::new();
+    };
+    let now = Local::now();
+    let form = if d.date_naive() == now.date_naive() {
+        "%-I:%M %p"
+    } else if now - d < chrono::Duration::days(7) {
+        "%a"
+    } else {
+        "%b %-d"
+    };
+    d.format(form).to_string()
+}

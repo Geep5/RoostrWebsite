@@ -12,6 +12,8 @@ use serde_json::{Value as Json, json};
 
 /// Rows a list widget fetches: all of them, short of a query matching thousands.
 const LIST_FETCH: usize = 500;
+/// The records a gallery shows; the rest are a count.
+pub const GALLERY_LIMIT: usize = 8;
 
 pub fn is_set(o: &Object) -> bool {
     matches!(o.type_key.as_str(), "query" | "set" | "collection")
@@ -151,6 +153,18 @@ pub fn query_body(s: &State, o: &Object) -> Option<Json> {
     )
 }
 
+/// The gallery's columns: three, two or one, the most that give every card (`needs`, its
+/// content's width) room in `inner` points with 8 pt gaps. Never more columns than cards.
+pub fn gallery_columns(inner: f32, needs: &[f32]) -> usize {
+    (1..=3.min(needs.len()))
+        .rev()
+        .find(|&n| {
+            let each = (inner - 8. * (n - 1) as f32) / n as f32;
+            needs.iter().all(|need| *need <= each + 0.5)
+        })
+        .unwrap_or(1)
+}
+
 /// A day of [`month`].
 pub struct Cell {
     pub n: u32,
@@ -235,4 +249,20 @@ pub fn month(rows: &[QueryRow], date_key: &str, month_off: i32) -> (String, i32,
         next += 1;
     }
     (first.format("%B").to_string(), y, cells)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gallery_columns;
+
+    #[test]
+    fn the_gallery_takes_the_most_columns_its_cards_fit() {
+        // 400 pt: thirds are 128, halves 196.
+        assert_eq!(gallery_columns(400., &[120., 100., 90.]), 3);
+        assert_eq!(gallery_columns(400., &[120., 150., 90.]), 2);
+        assert_eq!(gallery_columns(400., &[120., 250., 90.]), 1);
+        // Two cards share the width.
+        assert_eq!(gallery_columns(400., &[120., 100.]), 2);
+        assert_eq!(gallery_columns(400., &[]), 1);
+    }
 }
