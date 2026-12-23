@@ -650,6 +650,28 @@ fn a_start_that_failed_offline_connects_on_resume_and_sends_what_waited() {
     });
 }
 
+#[test]
+fn an_app_opened_before_its_relay_answers_sends_what_waited_by_itself() {
+    let _turn = ENGINE_TURN.lock();
+    block_on(async {
+        let mut relay = LocalRelay::start();
+        relay.down();
+        let keys = Keys::generate();
+        let dir = tempfile::tempdir().unwrap();
+        let (b, store) = record_replica(dir.path(), &[relay.url.as_str()], &keys).await;
+        b.mutate("create", params(json!({ "name": "Written offline" }))).await.unwrap();
+        roostr_nostr::sleep(Duration::from_secs(2)).await;
+        assert!(!store.journal().await.unwrap().is_empty());
+
+        relay.up();
+        assert!(journal_drains(&store).await, "nobody had to ask");
+        // It stays connected: the next edit leaves at once.
+        b.mutate("create", params(json!({ "name": "Written online" }))).await.unwrap();
+        assert!(journal_drains(&store).await);
+        b.stop();
+    });
+}
+
 /// A device whose cursor is below the newest pack's `deleted_through`
 /// reloads the pack, though an older event of the stream (here a profile)
 /// keeps the relay's `oldest` at 1 and the window looks unbroken.

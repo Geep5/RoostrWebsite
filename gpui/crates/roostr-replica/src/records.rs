@@ -846,7 +846,7 @@ impl RecordSync {
                 self.inner.sync_stream(stream).await?;
             }
             self.inner.up_to_date();
-            self.inner.clone().subscribe();
+            self.inner.clone().subscribe(false);
         }
         Ok(())
     }
@@ -863,7 +863,7 @@ impl RecordSync {
     }
 
     /// The app is back in front, or the way to the network changed: the sockets can be dead
-    /// without knowing it, and a start without a network failed. Connects again, catches up and
+    /// without knowing it, and a retry can be a minute away. Connects again, catches up and
     /// sends the journal. Nothing before [`Self::start`] and after [`Self::stop`].
     pub fn resume(&self) {
         if !self.inner.started.load(Ordering::Relaxed) {
@@ -896,7 +896,15 @@ impl RecordSync {
         });
     }
 
+    /// Catches up, sends the journal and stays connected; what fails is tried again until
+    /// [`Self::stop`], so an app opened before its relay answers needs nobody to ask twice.
     async fn go_live(&self) -> Result<()> {
+        let result = self.catch_up().await;
+        self.inner.clone().subscribe(result.is_err());
+        result
+    }
+
+    async fn catch_up(&self) -> Result<()> {
         let streams = self.streams();
         if !self.inner.loaded.load(Ordering::Relaxed) && self.inner.records.cursor(&self.inner.personal).await?.is_some() {
             self.inner.loaded.store(true, Ordering::Relaxed);
@@ -913,7 +921,6 @@ impl RecordSync {
         self.inner.publish_journal().await?;
         self.inner.loaded.store(true, Ordering::Relaxed);
         self.inner.up_to_date();
-        self.inner.clone().subscribe();
         Ok(())
     }
 
@@ -1254,12 +1261,12 @@ impl SyncInner {
     }
 
     /// The live subscription on the cursor relay, every stream after its
-    /// cursor; a gap or a reconnect catches up through [`Self::sync_stream`].
-    fn subscribe(self: Arc<Self>) {
+    /// cursor; a gap or a reconnect catches up through [`Self::sync_stream`]. `reconnecting`:
+    /// nothing is caught up with yet.
+    fn subscribe(self: Arc<Self>, mut reconnecting: bool) {
         let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
         rt::spawn(async move {
             let mut backoff = BACKOFF_FLOOR;
-            let mut reconnecting = false;
             while !self.stopped.load(Ordering::Relaxed) && self.generation.load(Ordering::Relaxed) == generation {
                 if reconnecting {
                     roostr_nostr::sleep(backoff).await;
@@ -1279,6 +1286,7 @@ impl SyncInner {
                     if !caught_up {
                         continue;
                     }
+                    self.loaded.store(true, Ordering::Relaxed);
                     self.up_to_date();
                     if let Err(error) = self.publish_journal().await {
                         log::info!("[records] journal not sent yet: {error:#}");

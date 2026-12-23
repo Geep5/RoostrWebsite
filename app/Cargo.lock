@@ -4505,6 +4505,7 @@ dependencies = [
  "log",
  "objc2",
  "objc2-foundation",
+ "objc2-ui-kit",
  "objc2-user-notifications",
  "parking_lot",
  "roostr-core",

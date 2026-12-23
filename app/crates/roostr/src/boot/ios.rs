@@ -21,6 +21,16 @@ use roostr_replica::ReplicaBackend;
 use super::{Asked, Stage, register};
 use crate::live::act;
 
+/// Runs as the app loads: its window connects before [`state`] is asked for.
+#[used]
+#[unsafe(link_section = "__DATA,__mod_init_func")]
+static BEFORE_UIKIT: extern "C" fn() = {
+    extern "C" fn follow() {
+        roostr_phone::scene::take_over_restored();
+    }
+    follow
+};
+
 /// Whether the phone keeps its own copy; a simulator run may name a store instead.
 pub fn own() -> bool {
     std::env::var_os("GLON_DATA").is_none()

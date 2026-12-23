@@ -103,7 +103,8 @@ fn relay_origin(relay: &str) -> Option<String> {
     origin.is_tuple().then(|| origin.ascii_serialization())
 }
 
-async fn advertises_blossom(origin: &str) -> bool {
+/// Whether the relay at `origin` keeps files too; `None` when it did not answer.
+async fn advertises_blossom(origin: &str) -> Option<bool> {
     let Ok(res) = http::get(
         origin,
         &[("Accept", "application/nostr+json")],
@@ -112,36 +113,42 @@ async fn advertises_blossom(origin: &str) -> bool {
     )
     .await
     else {
-        return false;
+        return None;
     };
-    let Some(doc) = res
+    let doc = res
         .is_success()
         .then(|| res.json::<serde_json::Value>().ok())
-        .flatten()
-    else {
-        return false;
-    };
-    doc.get("supported_features")
-        .and_then(|f| f.as_array())
-        .is_some_and(|f| f.iter().any(|v| v.as_str() == Some("blossom")))
+        .flatten();
+    Some(
+        doc.as_ref()
+            .and_then(|doc| doc.get("supported_features"))
+            .and_then(|f| f.as_array())
+            .is_some_and(|f| f.iter().any(|v| v.as_str() == Some("blossom"))),
+    )
 }
 
 /// The Blossom server for these relays: the origin of the first relay whose
 /// NIP-11 document lists the "blossom" feature, else
-/// [`DEFAULT_BLOSSOM_SERVER`]. Cached per relay list for the process life.
+/// [`DEFAULT_BLOSSOM_SERVER`]. Cached per relay list for the process life, unless a relay
+/// that may be the one did not answer: the next file asks it again.
 pub async fn blossom_server(relays: &[String]) -> String {
     let key = relays.join(" ");
     if let Some(server) = SERVERS.lock().ok().and_then(|m| m.get(&key).cloned()) {
         return server;
     }
     let mut server = DEFAULT_BLOSSOM_SERVER.to_string();
+    let mut sure = true;
     for origin in relays.iter().filter_map(|relay| relay_origin(relay)) {
-        if advertises_blossom(&origin).await {
-            server = origin;
-            break;
+        match advertises_blossom(&origin).await {
+            Some(true) => {
+                server = origin;
+                break;
+            }
+            Some(false) => {}
+            None => sure = false,
         }
     }
-    if let Ok(mut map) = SERVERS.lock() {
+    if sure && let Ok(mut map) = SERVERS.lock() {
         map.insert(key, server.clone());
     }
     server
@@ -368,8 +375,12 @@ mod tests {
     /// An HTTP server on 127.0.0.1 answering every request with `body`;
     /// its origin and each request's `Accept` header.
     fn serve(body: Vec<u8>) -> (String, std::sync::mpsc::Receiver<String>) {
+        serve_at("127.0.0.1:0", body)
+    }
+
+    fn serve_at(at: &str, body: Vec<u8>) -> (String, std::sync::mpsc::Receiver<String>) {
         use std::io::{BufRead, BufReader, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = std::net::TcpListener::bind(at).unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let (seen, accepts) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -449,6 +460,18 @@ mod tests {
             let _ = stream.write_all(descriptor.as_bytes());
         });
         (origin, rx)
+    }
+
+    #[test]
+    fn a_relay_that_did_not_answer_is_asked_again() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = closed.local_addr().unwrap().to_string();
+        drop(closed);
+        let relays = [format!("ws://{at}")];
+        let server = || futures::executor::block_on(blossom_server(&relays));
+        assert_eq!(server(), DEFAULT_BLOSSOM_SERVER);
+        let (origin, _seen) = serve_at(&at, br#"{"supported_features":["blossom"]}"#.to_vec());
+        assert_eq!(server(), origin);
     }
 
     #[test]
