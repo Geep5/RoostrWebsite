@@ -501,7 +501,7 @@ fn tints(draft: Draft, height: Signal<Points>) -> impl IntoElement {
         });
         let under = text("").children(words.collect::<Vec<_>>());
         Some(
-            view().absolute().inset(px(0.0)).overflow_hidden().accessibility_elements_hidden(true).child(
+            view().test_id("tints").absolute().inset(px(0.0)).overflow_hidden().accessibility_elements_hidden(true).child(
                 under.text_size(px(14.0)).line_height(px(20.0)).text_color(hsla(0.0, 0.0, 0.0, 0.0)),
             ),
         )
@@ -662,7 +662,7 @@ fn offered(draft: Draft, offers: Memo<Vec<Offer>>, anchor: &ElementRef) -> impl 
         .placement(Placement::Top)
         .align(Align::Start)
         .on_press_outside(move |_: &Point<Points>| shut())
-        .child(panel().w(px(300.0)).child(
+        .child(panel().label("Suggestions").w(px(300.0)).child(
             list(move || offers.with(Vec::len), rows)
                 .estimated_item_size(px(30.0))
                 .h(move || px((offers.with(Vec::len) as f32 * 30.0).min(240.0))),

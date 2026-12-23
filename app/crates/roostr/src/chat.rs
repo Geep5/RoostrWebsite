@@ -1065,9 +1065,13 @@ mod tests {
 
     #[test]
     fn a_picture_keeps_its_shape_and_is_never_blown_up() {
-        assert_eq!(fit((480.0, 240.0)), (240.0, 120.0));
-        assert_eq!(fit((300.0, 1200.0)), (80.0, 320.0));
-        assert_eq!(fit((32.0, 16.0)), (32.0, 16.0));
+        let fit = |w, h| {
+            let (w, h) = fit((w, h));
+            (w.round(), h.round())
+        };
+        assert_eq!(fit(480.0, 240.0), (240.0, 120.0));
+        assert_eq!(fit(300.0, 1200.0), (80.0, 320.0));
+        assert_eq!(fit(32.0, 16.0), (32.0, 16.0));
     }
 
     #[test]

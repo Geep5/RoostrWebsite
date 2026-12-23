@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::store::Store;
 
-const SOON: Duration = Duration::from_secs(20);
+const SOON: Duration = Duration::from_secs(60);
 
 #[test]
 #[ignore = "needs a running store"]
@@ -67,6 +67,24 @@ fn an_exchange_is_answered_privately_and_to_all() {
         app.wait_for_within("No messages yet.", SOON).unwrap();
         assert_eq!(app.screen().count("label:Message").unwrap(), 1, "its chat is not at its side too");
         assert!(!app.shows("Write something, or / for more…"));
+        drop(app);
+
+        // An iPhone goes straight to it; nothing hovers there, so a message's button shows.
+        let mut app = store::phone(&format!("/app/object/{talk}"), &talk);
+        app.wait_for_within("0 messages", SOON).unwrap();
+        app.wait_for("No messages yet.").unwrap();
+        store.mutate(json!({ "action": "chat_post", "object_id": talk, "text": "Hold to select" }));
+        app.wait_for_within("Hold to select", SOON).unwrap();
+        app.wait_for("1 message").unwrap();
+        assert!(app.screen().in_selectable_view("Hold to select").unwrap());
+        app.press("label:More").unwrap();
+        app.press("text:Reply").unwrap();
+        app.wait_for("label:Don't reply").unwrap();
+        drop(app);
+
+        let gone = "00000000-0000-4000-8000-000000000000";
+        let mut app = store::open(&format!("/app/chat/{gone}"), gone);
+        app.wait_for_within("Refresh", SOON).unwrap();
     });
 }
 

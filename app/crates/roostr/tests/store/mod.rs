@@ -1,6 +1,6 @@
 //! The running store the live tests write to.
 
-use nsh_core::geometry::{px, size};
+use nsh_core::geometry::{Points, Size, px, size};
 use nsh_core::platform::Os;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
@@ -59,6 +59,16 @@ pub fn app(id: &str) -> Headless {
 
 /// The app at `path`, a page of the object `id`.
 pub fn open(path: &str, id: &str) -> Headless {
+    open_on(Os::MacOs, size(px(1400.0), px(900.0)), path, id)
+}
+
+/// The app on an iPhone.
+#[allow(dead_code)]
+pub fn phone(path: &str, id: &str) -> Headless {
+    open_on(Os::Ios, size(px(390.0), px(844.0)), path, id)
+}
+
+fn open_on(os: Os, viewport: Size<Points>, path: &str, id: &str) -> Headless {
     // SAFETY: a test binary here runs one test, before any other thread reads the environment.
     unsafe {
         std::env::set_var("ROOSTR_OPEN", path);
@@ -66,9 +76,9 @@ pub fn open(path: &str, id: &str) -> Headless {
         std::env::set_var("ROOSTR_UI_STATE", std::env::temp_dir().join(format!("roostr-test-{id}.json")));
     }
     let mut config = EngineConfig {
-        viewport: size(px(1400.0), px(900.0)),
+        viewport,
         ..EngineConfig::new(Root::of::<roostr::App>())
     };
-    config.environment.os = Os::MacOs;
+    config.environment.os = os;
     Headless::start(config).unwrap()
 }

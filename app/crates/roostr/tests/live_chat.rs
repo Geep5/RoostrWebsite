@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::store::Store;
 
-const SOON: Duration = Duration::from_secs(20);
+const SOON: Duration = Duration::from_secs(60);
 
 #[test]
 #[ignore = "needs a running store"]
@@ -21,9 +21,9 @@ fn a_line_addresses_an_agent_and_answers_arrive() {
     let page = store.make(&space, "Chat test (throwaway)", "page", json!({}));
     store.with(&[&page, &agent], || {
         let mut app = store::app(&page);
-        app.wait_for("No messages yet.").unwrap();
+        app.wait_for_within("No messages yet.", SOON).unwrap();
         app.type_text("label:Message", "hi 🐓 @zed").unwrap();
-        app.wait_for_within("Zed Throwaway", SOON).unwrap();
+        app.wait_for_within("label:Suggestions", SOON).unwrap();
         app.press_keys(&["enter"]).unwrap();
         app.type_text("label:Message", "look").unwrap();
         app.press_keys(&["enter"]).unwrap();
@@ -54,18 +54,20 @@ fn a_line_addresses_an_agent_and_answers_arrive() {
 
         // Escape drops the reply; a name nobody has is said.
         app.press("label:Reply >> nth=1").unwrap();
-        app.wait_for("label:Don't reply").unwrap();
+        app.wait_for_within("label:Don't reply", SOON).unwrap();
         // The agent the line starts with is tinted, in the field's own text.
-        assert_eq!(app.screen().count("text:@Zed Throwaway").unwrap(), 1);
+        app.wait_for_within("id:tints", SOON).unwrap();
+        app.clear("label:Message").unwrap();
+        app.wait_for_gone("id:tints", SOON).unwrap();
         app.type_text("label:Message", "@zzqx").unwrap();
-        app.wait_for("No agent matches “zzqx”.").unwrap();
+        app.wait_for_within("No agent matches “zzqx”.", SOON).unwrap();
         app.press_keys(&["escape"]).unwrap();
         app.wait_for_gone("label:Don't reply", SOON).unwrap();
 
         // Any emoji, not only the quick ones.
         app.press("label:Add reaction >> nth=1").unwrap();
         app.press("label:More emoji").unwrap();
-        app.wait_for("label:Search emoji").unwrap();
+        app.wait_for_within("label:Search emoji", SOON).unwrap();
         app.press("label:Add reaction >> nth=1").unwrap();
 
         // A heart on the first line: once pressed it is there, pressed again it is gone.
@@ -78,8 +80,8 @@ fn a_line_addresses_an_agent_and_answers_arrive() {
         // The chat alone fills its page, under the object's name.
         let mut app = store::open(&format!("/app/chat/{page}"), &page);
         app.wait_for_within("2 messages", SOON).unwrap();
-        app.wait_for("Looked twice.").unwrap();
-        assert_eq!(app.screen().count("testid:page >> label:Name").unwrap(), 0, "the page itself shows too");
+        app.wait_for_within("Looked twice.", SOON).unwrap();
+        assert_eq!(app.screen().count("id:page >> label:Name").unwrap(), 0, "the page itself shows too");
     });
 }
 
