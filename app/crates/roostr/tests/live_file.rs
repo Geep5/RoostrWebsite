@@ -41,9 +41,8 @@ fn serve(blobs: Vec<Vec<u8>>, on: Arc<AtomicBool>) -> String {
     at
 }
 
-fn facts(at: &str, name: &str, mime: &str, bytes: &[u8], blob: &[u8]) -> Value {
+fn facts(at: &str, mime: &str, bytes: &[u8], blob: &[u8]) -> Value {
     let say = |s: &str| json!({ "stringValue": s });
-    let _ = name;
     json!({
         "file_mime": say(mime), "file_hash": say(&sha256_hex(bytes)), "file_size": { "intValue": bytes.len() },
         "blob_sha256": say(&sha256_hex(blob)), "blob_key": say(&KEY.iter().map(|b| format!("{b:02x}")).collect::<String>()),
@@ -60,8 +59,8 @@ fn a_file_is_shown_opened_saved_and_tried_again() {
     let (sealed_words, sealed_film) = (encrypt_blob(&words, &KEY).unwrap(), encrypt_blob(&film, &KEY).unwrap());
     let on = Arc::new(AtomicBool::new(false));
     let at = serve(vec![sealed_words.clone(), sealed_film.clone()], on.clone());
-    let text = store.make(&space, "File test (throwaway).txt", "file", facts(&at, "a.txt", "text/plain", &words, &sealed_words));
-    let video = store.make(&space, "Film test (throwaway).mp4", "file", facts(&at, "a.mp4", "video/mp4", &film, &sealed_film));
+    let text = store.make(&space, "File test (throwaway).txt", "file", facts(&at, "text/plain", &words, &sealed_words));
+    let video = store.make(&space, "Film test (throwaway).mp4", "file", facts(&at, "video/mp4", &film, &sealed_film));
     let copy = std::env::temp_dir().join(format!("roostr-copy-{}.txt", std::process::id()));
     store.with(&[&text, &video], AssertUnwindSafe(|| {
         let mut app = store::app(&text);

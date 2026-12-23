@@ -48,6 +48,8 @@ fn names_icons_ticks_notes_and_late_arrivals() {
     store.with(&[&page, &task, &tool, &template, &late], AssertUnwindSafe(|| {
         name(&store, &page);
         icon(&store, &page, &picture);
+        // A space's is changed the same way.
+        icon(&store, space.as_str().unwrap(), &picture);
 
         let mut app = store::app(&task);
         app.wait_for_within("label:Mark as done", SOON).unwrap();
