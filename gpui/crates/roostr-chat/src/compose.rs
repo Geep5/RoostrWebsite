@@ -2,6 +2,7 @@
 //! the text as it is sent.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use roostr_core::{ObjectSummary, Store};
 
@@ -109,6 +110,40 @@ pub fn addressed(text: &str, options: &[ObjectAgentOption]) -> Vec<ObjectAgentOp
         .filter(|o| names(text, '@', &o.agent_name))
         .cloned()
         .collect()
+}
+
+/// The `@agents` and `!objects` a text names, in order: where, and which one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tag<'a> {
+    Agent(&'a ObjectAgentOption),
+    Object(&'a ObjectTag),
+}
+
+pub fn tags_in<'a>(
+    text: &str,
+    agents: &'a [ObjectAgentOption],
+    objects: &'a [ObjectTag],
+) -> Vec<(Range<usize>, Tag<'a>)> {
+    let agents = agents.iter().map(|a| (a.agent_name.as_str(), '@', Tag::Agent(a)));
+    let objects = objects.iter().map(|o| (o.name.as_str(), '!', Tag::Object(o)));
+    let mut known: Vec<_> = agents.chain(objects).filter(|(name, ..)| !name.is_empty()).collect();
+    // "@Grant Email" is not "@Grant" and a word.
+    known.sort_by_key(|(name, ..)| std::cmp::Reverse(name.len()));
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find(['@', '!']).map(|at| from + at) {
+        let sigil = text[at..].chars().next().unwrap_or_default();
+        let rest = &text[at + 1..];
+        let hit = known.iter().find(|(name, of, _)| {
+            *of == sigil && rest.strip_prefix(name).is_some_and(|r| !r.starts_with(is_word_char))
+        });
+        from = at + 1;
+        if let Some((name, _, tag)) = hit {
+            from += name.len();
+            out.push((at..from, *tag));
+        }
+    }
+    out
 }
 
 /// The agents an `@query` offers: those not addressed yet.
@@ -242,6 +277,18 @@ mod tests {
         assert_eq!(to("@Anne hi"), ["Anne"]);
         assert_eq!(to("hey @Grant Email, @Ann?"), ["Ann", "Grant Email"]);
         assert!(to("Ann").is_empty());
+    }
+
+    #[test]
+    fn the_tags_of_a_text_are_found_where_they_are() {
+        let agents = [agent("Grant"), agent("Grant Email")];
+        let plan = ObjectTag { id: "x".into(), name: "Plan 🐓".into(), icon: String::new(), type_key: "page".into() };
+        let text = "é @Grant Email, see !Plan 🐓 and @Grants or @Grant!";
+        let found = tags_in(text, &agents, std::slice::from_ref(&plan));
+        let names: Vec<&str> = found.iter().map(|(at, _)| &text[at.clone()]).collect();
+        assert_eq!(names, ["@Grant Email", "!Plan 🐓", "@Grant"]);
+        assert_eq!(found[0].1, Tag::Agent(&agents[1]));
+        assert_eq!(found[1].1, Tag::Object(&plan));
     }
 
     #[test]

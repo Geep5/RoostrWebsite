@@ -302,7 +302,7 @@ pub(crate) fn picture(id: &str) -> impl Fn() -> Option<SharedString> + Clone + '
 /// A File a message shows: its picture, else its name. A press opens it.
 pub(crate) fn shown(id: &str) -> impl IntoElement + use<> {
     let file = known(id);
-    let id = id.to_owned();
+    let (id, of) = (id.to_owned(), id.to_owned());
     button()
         .on_press(move || {
             let id = id.clone();
@@ -314,13 +314,7 @@ pub(crate) fn shown(id: &str) -> impl IntoElement + use<> {
             };
             match file.get() {
                 None => label("📎 …".to_owned()),
-                Some(Loaded { picture: Some(data), name, .. }) => image(data)
-                    .object_fit(ResizeMode::Cover)
-                    .w(px(240.0))
-                    .h(px(170.0))
-                    .rounded(px(8.0))
-                    .label(name)
-                    .into_element(),
+                Some(Loaded { picture: Some(data), name, .. }) => crate::chat::picture(&of, data, name).into_element(),
                 Some(Loaded { error, name, .. }) if !error.is_empty() => label(format!("📎 {name} ({error})")),
                 Some(Loaded { name, .. }) => label(format!("📎 {name}")),
             }

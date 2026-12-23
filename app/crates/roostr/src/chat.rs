@@ -1,25 +1,31 @@
-//! An object's chat: its messages, the agents at work on an answer, and the composer.
+//! An object's chat: its messages, the agents at work on an answer, and the composer. An
+//! exchange with other objects opens in its place, as a thread of its own.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use nsh_base::text_view::text_view;
 use nsh_base::{MarkdownOptions, TextViewLinkPressEvent, button, theme};
+use nsh_core::platform::Os;
 use nsh_core::prelude::*;
-use roostr_chat::chat::{ChatMessage, DISCUSSION, object_chat_messages};
+use roostr_chat::chat::{ChatMessage, DISCUSSION, chat_messages, object_chat_messages};
 use roostr_chat::compose::{initials_of, origin_label};
+use roostr_chat::exchange::{self, Standing, Thread};
 use roostr_chat::live::{self, Entry, LiveRuns, Run, Thought};
 use roostr_chat::presence::{AgentPresence, StatusBody, presence_belongs, presence_failure};
 use roostr_chat::reactions::{self, PendingReaction, show_pending};
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, object_icon};
-use roostr_core::types::Object;
+use roostr_core::store::ObjectSlot;
+use roostr_core::types::{AgentMessage, Object};
 use roostr_core::{State, StoreEvent, api, guest_agents};
 
 use crate::composer::composer;
 use crate::live::{act, later, peek, read};
+use crate::props::{menu_row, plain, popped};
 use crate::{files, shell::token};
 
 /// How often this computer's harness is asked what its agents are doing.
@@ -53,12 +59,35 @@ impl PartialEq for Held {
     }
 }
 
-/// One object's chat on screen.
+/// Which of an object's threads shows: its one chat, or an exchange with other objects.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Place {
+    pub thread: String,
+    /// The message an answer is begun to, and the one object that hears it.
+    private: Option<(String, String)>,
+}
+
+impl Place {
+    pub(crate) fn thread(id: impl Into<String>) -> Self {
+        Self { thread: id.into(), private: None }
+    }
+}
+
+/// One thread of an object on screen.
 #[derive(Clone)]
 pub(crate) struct Chat {
     pub id: Rc<str>,
+    pub thread: Rc<str>,
+    /// Set to show another thread.
+    pub place: Signal<Place>,
     object: Memo<Held>,
+    /// What the thread is: the object's one chat, or an exchange and who is in it.
+    pub about: Memo<Thread>,
     pub messages: Memo<Vec<ChatMessage>>,
+    /// The one object that hears the answer, empty for everyone in the exchange.
+    pub private: Signal<String>,
+    /// An answer in an exchange that couldn't be sent.
+    pub unsent: Rc<RefCell<Option<AgentMessage>>>,
     /// The line on its way to the object, shown until the object has it.
     pub sending: Signal<Option<ChatMessage>>,
     /// Your reactions on their way.
@@ -72,7 +101,7 @@ pub(crate) struct Chat {
 }
 
 impl Chat {
-    fn open(id: String) -> Self {
+    fn open(id: String, at: Place, place: Signal<Place>) -> Self {
         let asked = id.clone();
         later(move |s| {
             s.store.ensure_object(&asked);
@@ -83,9 +112,11 @@ impl Chat {
         let object = computed(move || Held(read(|s| s.store.object(&of))));
         let sending = signal(None::<ChatMessage>);
         let pending = signal(Vec::<PendingReaction>::new());
+        let thread: Rc<str> = at.thread.into();
+        let root = thread.clone();
         let messages = computed(move || {
             let Held(Some(object)) = object.get() else { return Vec::new() };
-            let mut messages = object_chat_messages(&object);
+            let mut messages = messages_of(&object, &root);
             let me = read(|s| s.store.author_id().to_owned());
             // A reaction landed is dropped from the list when the next one is made.
             pending.with(|p| show_pending(&mut p.clone(), &mut messages, &me));
@@ -96,14 +127,25 @@ impl Chat {
             });
             messages
         });
+        let root = thread.clone();
+        let about = computed(move || match object.get() {
+            Held(Some(object)) => messages.with(|m| Thread::of(&object, &root, m)),
+            Held(None) => Thread::default(),
+        });
+        let (replying, private) = at.private.unzip();
         Chat {
             id,
+            thread,
+            place,
             object,
+            about,
             messages,
+            private: signal(private.unwrap_or_default()),
+            unsent: Rc::default(),
             sending,
             pending,
             awaited: signal(None),
-            replying: signal(None),
+            replying: signal(replying),
             error: signal(String::new()),
             presence: signal(Vec::new()),
         }
@@ -111,6 +153,35 @@ impl Chat {
 
     pub(crate) fn object(&self) -> Option<Arc<Object>> {
         self.object.get().0
+    }
+
+    /// The thread as the store takes it: its one chat has no name.
+    pub(crate) fn thread_id(&self) -> &str {
+        if *self.thread == *DISCUSSION { "" } else { &self.thread }
+    }
+
+    /// The message an answer in this exchange goes to: the one picked, else the newest.
+    pub(crate) fn answers(&self) -> Option<AgentMessage> {
+        let picked = self.replying.get();
+        self.messages.with(|m| {
+            let found = match &picked {
+                Some(id) => m.iter().find(|m| m.id == *id),
+                None => m.iter().rev().find(|m| m.mailbox.is_some()),
+            };
+            found.and_then(|m| m.mailbox.as_ref()).map(|e| e.message.clone())
+        })
+    }
+
+    /// Begins an answer to `message` that only its sender hears, in its exchange.
+    fn answer_privately(&self, message: &ChatMessage) {
+        let Some(entry) = &message.mailbox else { return };
+        let Some(to) = exchange::private_to(&entry.message, &self.id).map(str::to_owned) else { return };
+        if entry.thread_id == *self.thread {
+            self.replying.set(Some(message.id.clone()));
+            self.private.set(to);
+        } else {
+            self.place.set(Place { thread: entry.thread_id.clone(), private: Some((message.id.clone(), to)) });
+        }
     }
 
     /// Puts your `emoji` on a message, or takes it back.
@@ -140,6 +211,79 @@ impl Chat {
     }
 }
 
+fn messages_of(object: &Object, thread: &str) -> Vec<ChatMessage> {
+    match thread {
+        DISCUSSION => object_chat_messages(object),
+        exchange => chat_messages(object, exchange),
+    }
+}
+
+/// How many messages the chat of the object `id` shows, as the object is loaded so far.
+pub(crate) fn count(id: &str) -> Memo<usize> {
+    let id = id.to_owned();
+    let object = computed(move || Held(read(|s| s.store.object(&id))));
+    computed(move || object.with(|o| o.0.as_ref().map_or(0, |o| object_chat_messages(o).len())))
+}
+
+/// The count on a button that opens a chat: nothing for none, `99+` past that.
+pub(crate) fn badge(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        1..=99 => count.to_string(),
+        _ => "99+".to_owned(),
+    }
+}
+
+/// Whether the object `id` is a chat: its page is its chat.
+pub(crate) fn is_chat(id: &str, s: &State) -> bool {
+    let kind = s.store.summary(id).map(|o| o.type_key.as_str());
+    kind == Some("chat") || s.store.object(id).is_some_and(|o| o.type_key == "chat")
+}
+
+/// The name over a chat that fills the screen: the object's icon and name, and how many
+/// messages it has.
+pub(crate) fn heading(id: String) -> impl IntoElement {
+    let count = count(&id);
+    let head = computed(move || read(|s| crate::shell::listed(&id, s)));
+    view()
+        .items_center()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .child(crate::shell::icon(move || head.get(), 16.0))
+                .child(
+                    text(move || SharedString::from(head.with(|h| h.1.clone())))
+                        .text_size(px(15.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .number_of_lines(1),
+                ),
+        )
+        .child(quiet(move || match count.get() {
+            1 => SharedString::from("1 message"),
+            n => SharedString::from(format!("{n} messages")),
+        }))
+}
+
+/// An object's chat filling the page (`/app/chat/<id>`); its name goes to the object.
+pub(crate) fn chat_page(id: String) -> impl IntoElement {
+    let open = id.clone();
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(
+            button()
+                .accessibility_label("Open its page")
+                .self_center()
+                .px(px(12.0))
+                .py(px(8.0))
+                .on_press(move || follow(&format!("/app/object/{open}")))
+                .child(heading(id.clone())),
+        )
+        .child(chat(id))
+}
+
 /// Whether the object has the line that was sent.
 fn landed(line: &ChatMessage, messages: &[ChatMessage]) -> bool {
     messages.iter().any(|m| {
@@ -148,19 +292,36 @@ fn landed(line: &ChatMessage, messages: &[ChatMessage]) -> bool {
 }
 
 pub(crate) fn chat(id: String) -> impl IntoElement {
-    let chat = Chat::open(id);
-    ask_harness(&chat);
+    let place = signal(Place::thread(DISCUSSION));
+    view().flex_1().min_h(px(0.0)).child(dynamic(move || {
+        let at = place.get();
+        let id = id.clone();
+        Some(untracked(move || thread(Chat::open(id, at, place))))
+    }))
+}
+
+fn thread(chat: Chat) -> impl IntoElement {
+    if *chat.thread == *DISCUSSION {
+        ask_harness(&chat);
+    }
+    finish_runs(&chat);
     let messages = chat.messages;
     let rows = chat.clone();
     let opened = signal(HashSet::<String>::new());
     let drop = chat.clone();
     let attached = signal(Vec::new());
+    let about = chat.about;
     view()
         .flex_1()
         .min_h(px(0.0))
-        .on_file_drop(move |dropped: &FileDropEvent| files::dropped(dropped, &drop, attached))
+        .on_file_drop(move |dropped: &FileDropEvent| match about.with_untracked(|a| a.exchange) {
+            true => drop.error.set("An exchange carries words only: put the file on a page and link it with !".to_owned()),
+            false => files::dropped(dropped, &drop, attached),
+        })
+        .child(over(&chat))
         .child(
-            list(move || messages.with(Vec::len) + 1, move |at| {
+            // One selection over all of it, as on a web page.
+            view().selectable(true).flex_1().min_h(px(0.0)).child(list(move || messages.with(Vec::len) + 1, move |at| {
                 let chat = rows.clone();
                 dynamic(move || {
                     let chat = chat.clone();
@@ -175,9 +336,112 @@ pub(crate) fn chat(id: String) -> impl IntoElement {
             })
             .alignment(ListAlignment::Bottom)
             .estimated_item_size(px(72.0))
-            .flex_1(),
+            .flex_1()),
         )
-        .child(composer(chat, attached))
+        .child(when(move || about.with(|a| !a.read_only), move || composer(chat.clone(), attached)))
+}
+
+/// What is over the messages: an exchange's name, who is in it and why it can't be answered;
+/// over the one chat, the way to its exchanges.
+fn over(chat: &Chat) -> impl IntoElement {
+    let (about, place) = (chat.about, chat.place);
+    let main = *chat.thread == *DISCUSSION;
+    let (here, members) = (chat.clone(), chat.clone());
+    let back = || {
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                button()
+                    .accessibility_label("Back to the chat")
+                    .px(px(4.0))
+                    .on_press(move || place.set(Place::thread(DISCUSSION)))
+                    .child(text("‹").text_size(px(20.0)).text_color(|| theme().primary)),
+            )
+            .child(
+                plain(move || SharedString::from(about.with(|a| a.title.clone())))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .number_of_lines(1)
+                    .flex_1(),
+            )
+    };
+    let why = move || {
+        SharedString::from(about.with(|a| match (a.legacy, a.exchange && a.closed) {
+            (true, _) => "An old exchange, only to read.",
+            (_, true) => "This exchange is closed.",
+            _ => "",
+        }))
+    };
+    view()
+        .px(px(14.0))
+        .gap(px(4.0))
+        .child(if main { exchanges(here).into_element() } else { back().into_element() })
+        .child(when(move || about.with(|a| a.exchange), move || in_it(members.clone())))
+        .child(when(move || about.with(|a| a.legacy || a.exchange && a.closed), move || quiet(why)))
+}
+
+/// Who is in an exchange, each the way to their object.
+fn in_it(chat: Chat) -> impl IntoElement {
+    dynamic(move || {
+        let about = chat.about.get();
+        let object = chat.object();
+        let names: Vec<(String, String)> = read(|s| match about.members.is_empty() {
+            true => about.participants.iter().map(|p| (p.clone(), who(p, object.as_deref(), s))).collect(),
+            false => {
+                let named = |m| exchange::member_name(m, object.as_deref(), &s.store);
+                about.members.iter().map(|m| (m.object_id.clone(), named(m))).collect()
+            }
+        });
+        let links = names.into_iter().map(|(id, name)| {
+            button()
+                .on_press(move || follow(&format!("/app/object/{id}")))
+                .child(text(name).text_size(px(11.0)).text_color(|| theme().primary))
+                .into_element()
+        });
+        let row = view().flex_row().flex_wrap().gap(px(8.0)).child(quiet("With"));
+        Some(row.child(links.collect::<Vec<_>>()))
+    })
+}
+
+/// The way from the object's chat to its exchanges, where it has any.
+fn exchanges(chat: Chat) -> impl IntoElement {
+    let (object, place) = (chat.object, chat.place);
+    let found = computed(move || {
+        let Held(Some(object)) = object.get() else { return Vec::new() };
+        let named = |id: String| (Thread::of(&object, &id, &chat_messages(&object, &id)).title, id);
+        exchange::exchanges(&object).into_iter().map(named).collect::<Vec<_>>()
+    });
+    when(move || found.with(|f| !f.is_empty()), move || {
+        let label = move || match found.with(Vec::len) {
+            1 => SharedString::from("↔ 1 exchange with other objects"),
+            n => SharedString::from(format!("↔ {n} exchanges with other objects")),
+        };
+        popped(signal(false), quiet(label), move || {
+            let rows = found.get().into_iter().map(|(title, id)| {
+                let id = id.clone();
+                menu_row(move || place.set(Place::thread(id.clone())))
+                    .child(plain(title).number_of_lines(1))
+                    .into_element()
+            });
+            view().child(rows.collect::<Vec<_>>())
+        })
+    })
+}
+
+/// A run whose answer is in the chat is over, also when its end was never heard.
+fn finish_runs(chat: &Chat) {
+    let (id, messages) = (chat.id.clone(), chat.messages);
+    effect(move || {
+        messages.with(|_| ());
+        let id = id.clone();
+        if peek(|s| s.get::<LiveRuns>().is_some_and(|r| r.shown(&id, DISCUSSION).next().is_some())) {
+            spawn(async move {
+                let messages = messages.get_untracked();
+                act(|s| s.slot::<LiveRuns>().end_replied(&id, &messages));
+            });
+        }
+    });
 }
 
 /// Who wrote it: an agent or a person by name, "You" when it is us.
@@ -202,7 +466,7 @@ pub(crate) fn who(author: &str, object: Option<&Object>, s: &State) -> String {
 }
 
 /// An author's steady colour: their chat colour, else one from their id.
-fn ink(author: &str, s: &State) -> AdaptiveColor {
+pub(crate) fn ink(author: &str, s: &State) -> AdaptiveColor {
     let chosen = if author == s.store.author_id() {
         s.store.chat_color.clone()
     } else {
@@ -295,10 +559,11 @@ fn markdown(source: impl Fn() -> String + 'static, streaming: bool) -> impl Into
     text_view()
         .markdown(move || SharedString::from(source()))
         .options(MarkdownOptions { streaming, ..Default::default() })
+        .selectable(true)
         .on_link_press(|e: &TextViewLinkPressEvent| follow(&e.url))
 }
 
-fn quiet(line: impl IntoReactive<SharedString>) -> Text {
+pub(crate) fn quiet(line: impl IntoReactive<SharedString>) -> Text {
     text(line).text_size(px(11.0)).text_color(|| theme().muted_foreground)
 }
 
@@ -350,7 +615,7 @@ fn message(chat: Chat, m: ChatMessage, leads: bool, opened: Signal<HashSet<Strin
     };
     let pictures: Vec<AnyElement> = m.files.iter().map(|id| files::shown(id).into_element()).collect();
     let menu = signal(false);
-    let (reactable, id) = (!on_its_way, m.id.clone());
+    let (sent, id) = (!on_its_way, m.id.clone());
     view()
         .group()
         .flex_row()
@@ -359,7 +624,7 @@ fn message(chat: Chat, m: ChatMessage, leads: bool, opened: Signal<HashSet<Strin
         .px(px(14.0))
         .pt(px(if leads { 14.0 } else { 2.0 }))
         .pb(px(2.0))
-        .on_context_menu(move |_: &ContextMenuEvent| menu.set(reactable))
+        .on_context_menu(move |_: &ContextMenuEvent| menu.set(sent))
         .child(lead)
         .child(
             view()
@@ -373,7 +638,7 @@ fn message(chat: Chat, m: ChatMessage, leads: bool, opened: Signal<HashSet<Strin
                 .child(chips(&chat, &m))
                 .child(delivery(&chat, &m)),
         )
-        .child(reactable.then(|| actions(chat, id, menu)))
+        .child(sent.then(|| actions(chat, m, menu)))
 }
 
 /// The reactions under a message; a press puts yours on or takes it back.
@@ -405,9 +670,14 @@ fn chips(chat: &Chat, m: &ChatMessage) -> Option<impl IntoElement + use<>> {
     (!chips.is_empty()).then(|| view().flex_row().flex_wrap().gap(px(4.0)).pt(px(3.0)).child(chips))
 }
 
-/// What a message offers under the pointer, or once its menu is asked for.
-fn actions(chat: Chat, id: String, open: Signal<bool>) -> impl IntoElement {
+/// What a message offers: under the pointer, or on a touch screen always, as nothing hovers
+/// there. The first button and a right click open all of it.
+fn actions(chat: Chat, m: ChatMessage, open: Signal<bool>) -> impl IntoElement {
     let anchor = element_ref();
+    let touch = matches!(os(), Os::Ios | Os::Android);
+    // Reactions are lines of the object's one chat.
+    let reacts = chat.about.with_untracked(|a| !a.exchange && !a.read_only);
+    let answers = chat.about.with_untracked(|a| !a.read_only);
     let small = |label: &'static str, name: &'static str| {
         button()
             .size(px(24.0))
@@ -416,9 +686,17 @@ fn actions(chat: Chat, id: String, open: Signal<bool>) -> impl IntoElement {
             .rounded(px(6.0))
             .hover(|s| s.bg(|| theme().accent))
             .accessibility_label(name)
-            .child(text(label).text_size(px(13.0)))
+            .child(text(label).text_size(px(13.0)).text_color(|| theme().muted_foreground))
     };
-    let (answer, answered) = (chat.clone(), id.clone());
+    let more = move || open.set(!open.get_untracked());
+    let offered = {
+        let (anchor, chat, m) = (anchor.clone(), chat.clone(), Rc::new(m.clone()));
+        when(open, move || all_actions(&chat, &m, reacts, answers, open, &anchor))
+    };
+    if touch {
+        return view().element_ref(&anchor).child(small("⋯", "More").on_press(more)).child(offered).into_element();
+    }
+    let first = if reacts { small("🙂", "Add reaction") } else { small("⋯", "More") };
     view()
         .element_ref(&anchor)
         .absolute()
@@ -431,71 +709,115 @@ fn actions(chat: Chat, id: String, open: Signal<bool>) -> impl IntoElement {
         .border_color(|| theme().border)
         .opacity(move || if open.get() { 1.0_f32 } else { 0.0 })
         .group_hover(|s| s.opacity(1.0))
-        .child(small("🙂", "Add reaction").on_press(move || open.set(!open.get_untracked())))
-        .child(small("↩", "Reply").on_press(move || answer.replying.set(Some(answered.clone()))))
-        .child(when(open, move || {
-            let (chat, id) = (chat.clone(), id.clone());
-            let quick = peek(reactions::quick_emojis).into_iter().map(|emoji| {
-                let (chat, id, chosen) = (chat.clone(), id.clone(), emoji.clone());
-                button()
-                    .size(px(34.0))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(17.0))
-                    .hover(|s| s.bg(|| theme().accent))
-                    .accessibility_label(format!("React with {emoji}"))
-                    .on_press(move || {
-                        open.set(false);
-                        chat.react(&id, &chosen);
-                    })
-                    .child(text(emoji).text_size(px(19.0)))
-                    .into_element()
-            });
-            overlay().anchor(&anchor).placement(Placement::Top).offset(px(6.0)).on_press_outside(move |_: &Point<Points>| open.set(false)).child(
-                view()
-                    .flex_row()
-                    .p(px(4.0))
-                    .rounded(px(21.0))
-                    .bg(|| theme().popover)
-                    .border_1()
-                    .border_color(|| theme().border)
-                    .shadow_lg()
-                    .child(quick.collect::<Vec<_>>()),
-            )
+        .child(first.on_press(more))
+        .child(answers.then(|| {
+            small("↩", "Reply").on_press(move || {
+                chat.private.set(String::new());
+                chat.replying.set(Some(m.id.clone()));
+            })
         }))
+        .child(offered)
+        .into_element()
 }
 
-/// Why a line between objects didn't get through.
-fn delivery(chat: &Chat, m: &ChatMessage) -> Option<impl IntoElement + use<>> {
-    let entry = m.mailbox.as_ref()?;
-    let undelivered = entry.deliveries.iter().find(|d| entry.outgoing && d.status == "failed");
-    let (stage, to, why) = match undelivered {
-        Some(d) => ("delivery", Some(d.recipient.object_id.clone()), format!("Not delivered: {}", d.error)),
-        None if entry.incoming && entry.processing.status == "failed" => {
-            ("processing", None, format!("Failed: {}", entry.processing.error))
+/// Everything that can be done with a message.
+fn all_actions(chat: &Chat, m: &Rc<ChatMessage>, reacts: bool, answers: bool, open: Signal<bool>, anchor: &ElementRef) -> impl IntoElement + use<> {
+    let every = signal(false);
+    let react = {
+        let (chat, m) = (chat.clone(), m.clone());
+        move |emoji: &str| {
+            open.set(false);
+            chat.react(&m.id, emoji);
         }
-        None => return None,
     };
-    let (chat, id) = (chat.clone(), m.id.clone());
-    Some(
-        view()
-            .flex_row()
-            .gap(px(8.0))
-            .child(text(why).text_size(px(11.0)).text_color(|| theme().destructive))
-            .child(
-                button()
-                    .on_press(move || {
-                        let again = act(|s| api::mailbox::retry(&chat.id, &id, stage, to.as_deref(), s));
-                        let error = chat.error;
-                        spawn(async move {
-                            if let Err(why) = again.await {
-                                error.set(why.to_string());
-                            }
-                        });
-                    })
-                    .child(quiet("Retry")),
-            ),
-    )
+    let round = |label: String, sign: String, size: f32| {
+        button()
+            .size(px(34.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(17.0))
+            .hover(|s| s.bg(|| theme().accent))
+            .accessibility_label(label)
+            .child(text(sign).text_size(px(size)))
+    };
+    let picked = react.clone();
+    let quick = reacts.then(|| {
+        let emojis = peek(reactions::quick_emojis).into_iter().map(|emoji| {
+            let (react, chosen) = (react.clone(), emoji.clone());
+            round(format!("React with {emoji}"), emoji, 19.0).on_press(move || react(&chosen)).into_element()
+        });
+        let emojis: Vec<AnyElement> = emojis.collect();
+        let more = round("More emoji".to_owned(), "＋".to_owned(), 15.0).on_press(move || every.set(true));
+        view().flex_row().flex_wrap().child(emojis).child(more)
+    });
+    let row = |label: &'static str, act: Rc<dyn Fn()>| {
+        menu_row(move || {
+            open.set(false);
+            act();
+        })
+        .child(plain(label))
+    };
+    let (reply, private, exchange) = ((chat.clone(), m.clone()), (chat.clone(), m.clone()), chat.place);
+    let mail = m.mailbox.as_ref();
+    let hears = mail.and_then(|e| exchange::private_to(&e.message, &chat.id)).is_some();
+    let elsewhere = mail.map(|e| e.thread_id.clone()).filter(|t| **t != *chat.thread);
+    let words = m.text.clone();
+    let label = if chat.about.with_untracked(|a| a.exchange) { "Reply to all" } else { "Reply" };
+    let rows = view()
+        .child(answers.then(|| {
+            row(label, Rc::new(move || {
+                reply.0.private.set(String::new());
+                reply.0.replying.set(Some(reply.1.id.clone()));
+            }))
+        }))
+        .child(hears.then(|| row("Reply privately", Rc::new(move || private.0.answer_privately(&private.1)))))
+        .child(elsewhere.map(|thread| row("Open the exchange", Rc::new(move || exchange.set(Place::thread(thread.clone()))))))
+        .child((!words.trim().is_empty()).then(|| {
+            row("Copy text", Rc::new(move || {
+                let _ = set_clipboard_text(words.clone());
+            }))
+        }));
+    let few = Rc::new(RefCell::new(Some((quick.map(IntoElement::into_element), rows.into_element()))));
+    overlay()
+        .anchor(anchor)
+        .placement(Placement::Top)
+        .offset(px(6.0))
+        .on_press_outside(move |_: &Point<Points>| open.set(false))
+        .child(panel().child(dynamic(move || {
+            if every.get() {
+                let picked = picked.clone();
+                return Some(crate::emoji::picker(move |emoji| picked(&emoji)).into_element());
+            }
+            let (quick, rows) = few.take()?;
+            Some(view().gap(px(4.0)).child(quick).child(rows).into_element())
+        })))
+}
+
+/// How far a line between objects got, and trying again where it failed.
+fn delivery(chat: &Chat, m: &ChatMessage) -> Option<impl IntoElement + use<>> {
+    let standing = Standing::of(m.mailbox.as_ref()?, &chat.id)?;
+    let object = chat.object();
+    let line = peek(|s| standing.line(object.as_deref(), &s.store));
+    let bad = standing.bad();
+    let retry = standing.retry().map(|(stage, to)| {
+        let (chat, id, to) = (chat.clone(), m.id.clone(), to.map(str::to_owned));
+        button()
+            .on_press(move || {
+                let again = act(|s| api::mailbox::retry(&chat.id, &id, stage, to.as_deref(), s));
+                let error = chat.error;
+                spawn(async move {
+                    if let Err(why) = again.await {
+                        error.set(format!("Not tried again: {why}"));
+                    }
+                });
+            })
+            .child(quiet("Retry"))
+    });
+    let said = text(line)
+        .text_size(px(11.0))
+        .flex_shrink(1.0)
+        .text_color(move || if bad { theme().destructive } else { theme().muted_foreground });
+    Some(view().flex_row().flex_wrap().gap(px(8.0)).child(said).child(retry))
 }
 
 /// "Thought for 1m 20s · 6 steps": what an answer took, opened by a press.
@@ -535,7 +857,7 @@ fn steps(entries: impl Fn() -> Vec<Entry> + 'static, working: bool) -> impl Into
                 None => String::new(),
             })
         };
-        quiet(line).line_height(px(17.0)).py(px(2.0))
+        quiet(line).select_text().line_height(px(17.0)).py(px(2.0))
     })
     .alignment(if working { ListAlignment::Bottom } else { ListAlignment::Top })
     .estimated_item_size(px(21.0))
@@ -558,7 +880,7 @@ fn at_work(chat: Chat) -> impl IntoElement {
     });
     let (here, empty) = (chat.clone(), chat.messages);
     let typing = computed(move || typing(&here));
-    let (failing, object) = (chat.clone(), chat.object);
+    let (failing, object, unread) = (chat.clone(), chat.object, chat.id.clone());
     view()
         .pb(px(10.0))
         .child(when(move || empty.with(Vec::is_empty) && object.with(|o| o.0.is_some()), || {
@@ -581,8 +903,27 @@ fn at_work(chat: Chat) -> impl IntoElement {
             }))
         }))
         .child(dynamic(move || {
-            let why = trouble(&failing)?;
-            Some(text(why).text_size(px(12.0)).px(px(14.0)).pt(px(8.0)).text_color(|| theme().destructive))
+            let (agent, why, key) = trouble(&failing)?;
+            let mend = key.then(|| {
+                button()
+                    .on_press(move || follow(&format!("/app/object/{agent}")))
+                    .child(text("Check its Credentials").text_size(px(12.0)).text_color(|| theme().primary))
+            });
+            let why = text(why).text_size(px(12.0)).text_color(|| theme().destructive);
+            Some(view().px(px(14.0)).pt(px(8.0)).gap(px(4.0)).items_start().child(why).child(mend))
+        }))
+        .child(dynamic(move || {
+            let of = unread.clone();
+            let why = computed(move || {
+                read(|s| match s.store.object_slot(&of) {
+                    Some(ObjectSlot::Failed(why)) => Some(why.clone()),
+                    _ => None,
+                })
+            });
+            let (why, id) = (why.get()?, unread.clone());
+            let line = text(format!("This chat can't be read: {why}")).text_size(px(12.0)).text_color(|| theme().destructive);
+            let again = move || act(|s| s.store.reload_object(&id));
+            Some(view().px(px(14.0)).pt(px(8.0)).gap(px(6.0)).child(line).child(crate::settings::quiet("Refresh", again)))
         }))
 }
 
@@ -604,13 +945,15 @@ fn typing(chat: &Chat) -> Option<String> {
     working.or_else(awaited).filter(|agent| !shows(agent))
 }
 
-/// What stopped an agent of this chat, for a quarter of an hour.
-fn trouble(chat: &Chat) -> Option<String> {
+/// What stopped an agent of this chat, for a quarter of an hour: which one, the words, and
+/// whether it is its key.
+fn trouble(chat: &Chat) -> Option<(String, String, bool)> {
     let guests = chat.object().map(|o| guest_agents(&o.fields)).unwrap_or_default();
     chat.presence.with(|p| {
         let recent = |p: &&AgentPresence| p.state == "error" && live::now_ms() - p.ts < 15 * 60_000;
         let failing = p.iter().filter(|p| presence_belongs(p, &chat.id, &guests)).find(recent)?;
-        Some(format!("{} hit a problem: {}", failing.name, failing.detail))
+        let line = format!("{} hit a problem: {}", failing.name, failing.detail);
+        Some((failing.id.clone(), line, failing.about_its_key()))
     })
 }
 
@@ -676,6 +1019,40 @@ fn ask_harness(chat: &Chat) {
     });
 }
 
+/// The shapes of the pictures shown so far, so scrolling back doesn't move the messages.
+#[derive(Clone, Default)]
+struct Shapes(HashMap<String, Signal<Option<(f32, f32)>>>);
+
+/// The room a picture gets in a message: its own shape, within this.
+const WIDEST: f32 = 240.0;
+const TALLEST: f32 = 320.0;
+
+fn fit((w, h): (f32, f32)) -> (f32, f32) {
+    let scale = (WIDEST / w.max(1.0)).min(TALLEST / h.max(1.0)).min(1.0);
+    (w * scale, h * scale)
+}
+
+/// The picture of the File `id` in a message, in its own shape.
+pub(crate) fn picture(id: &str, data: SharedString, name: String) -> impl IntoElement {
+    let known = global::<Shapes>().with_untracked(|k| k.0.get(id).copied());
+    let shape = known.unwrap_or_else(|| {
+        // It outlives what is on screen.
+        let shape = Owner::detached().run(|| signal(None));
+        global::<Shapes>().update(|k| {
+            k.0.insert(id.to_owned(), shape);
+        });
+        shape
+    });
+    let room = move || shape.get().map_or((WIDEST, WIDEST * 0.6), fit);
+    image(data)
+        .object_fit(ResizeMode::Contain)
+        .on_load(move |size: &Size<DevicePixels>| shape.set(Some((size.width.0 as f32, size.height.0 as f32))))
+        .w(move || px(room().0))
+        .h(move || px(room().1))
+        .rounded(px(8.0))
+        .label(name)
+}
+
 /// The panel under everything a chat opens at its edge: a menu of agents, of objects.
 pub(crate) fn panel() -> View {
     view().rounded(px(10.0)).bg(|| token("popover")).border_1().border_color(|| theme().border).shadow_lg().p(px(5.0))
@@ -685,6 +1062,22 @@ pub(crate) fn panel() -> View {
 mod tests {
     use super::*;
     use roostr_core::store::AgentRef;
+
+    #[test]
+    fn a_picture_keeps_its_shape_and_is_never_blown_up() {
+        let fit = |w, h| {
+            let (w, h) = fit((w, h));
+            (w.round(), h.round())
+        };
+        assert_eq!(fit(480.0, 240.0), (240.0, 120.0));
+        assert_eq!(fit(300.0, 1200.0), (80.0, 320.0));
+        assert_eq!(fit(32.0, 16.0), (32.0, 16.0));
+    }
+
+    #[test]
+    fn a_badge_says_up_to_99() {
+        assert_eq!([0, 7, 99, 140].map(badge), ["", "7", "99", "99+"]);
+    }
 
     #[test]
     fn agents_named_in_a_message_are_links() {

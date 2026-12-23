@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 use roostr_core::State;
 use roostr_core::nav::{Route, navigate};
 
-use crate::live::{act, read};
+use crate::live::{act, peek, read};
 use crate::shell::{icon, listed, token};
 use crate::{chat, page, props};
 
@@ -56,6 +56,8 @@ pub(crate) fn phone() -> impl IntoElement {
     let route = computed(|| read(|s| s.nav.route().clone()));
     effect(move || {
         let (screen, id) = match route.get() {
+            // A chat's page is its chat.
+            Route::Object(id) if peek(|s| chat::is_chat(&id, s)) => (Screen::Chat(id.clone()), id),
             Route::Object(id) => (Screen::Object(id.clone()), id),
             Route::Chat(id) => (Screen::Chat(id.clone()), id),
             Route::Graph { focus } => (Screen::Graph(focus.clone()), focus.unwrap_or_default()),
@@ -186,6 +188,7 @@ fn name_of(id: &str) -> impl Fn() -> String + Clone + 'static {
 
 fn object(id: String) -> NavPage {
     let name = name_of(&id);
+    let messages = chat::count(&id);
     let (titled, talk, about) = (name.clone(), id.clone(), id.clone());
     nav_page()
         .title(move || SharedString::from(titled()))
@@ -207,7 +210,13 @@ fn object(id: String) -> NavPage {
                             let id = talk.clone();
                             act(|s| navigate(Route::Chat(id), s));
                         })
-                        .child(text("💬").text_size(px(18.0))),
+                        .flex_row()
+                        .items_center()
+                        .gap(px(3.0))
+                        .child(text("💬").text_size(px(18.0)))
+                        .child(when(move || messages.get() > 0, move || {
+                            chat::quiet(move || SharedString::from(chat::badge(messages.get())))
+                        })),
                 ),
         )
         .child(view().flex_1().bg(|| theme().background).child(page::page(id)))
@@ -227,6 +236,7 @@ fn chat_page(id: String) -> NavPage {
     let titled = name.clone();
     nav_page()
         .title(move || SharedString::from(titled()))
+        .header_title(chat::heading(id.clone()))
         .header(header(name))
         .child(view().flex_1().bg(|| theme().background).pb_safe_area().child(chat::chat(id)))
 }

@@ -1,5 +1,5 @@
 //! Where a message is written: `@` addresses an agent, `!` links an object, files go along.
-//! Return sends, Shift-Return starts a line.
+//! Return sends, Shift-Return starts a line. In an exchange it also says who hears it.
 
 use std::rc::Rc;
 
@@ -8,19 +8,28 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use roostr_chat::chat::ChatMessage;
 use roostr_chat::compose::{
-    ObjectTag, TagQuery, addressed, agents_for, completed, linked, objects_for, tag_query,
+    ObjectTag, Tag, TagQuery, addressed, agents_for, completed, linked, objects_for, tag_query,
+    tags_in,
 };
 use roostr_chat::drafts::{load_draft, save_draft};
+use roostr_chat::exchange::{Answer, audience, member_name};
 use roostr_chat::live::now_ms;
 use roostr_chat::threads::{ObjectAgentOption, load_object_agents, seed_tags};
 use roostr_core::launch::BrowserSource;
 use roostr_core::objects::object_icon;
 use roostr_core::relations::object_space_id;
-use roostr_core::{api, guest_agents};
+use roostr_core::types::AgentEndpoint;
+use roostr_core::{JsonMap, api, guest_agents};
+use roostr_rt::Task;
 
-use crate::chat::{Chat, panel};
+use crate::chat::{Chat, Place, ink, panel, quiet, who};
 use crate::files::{self, Attached};
-use crate::live::{act, peek};
+use crate::live::{act, peek, read};
+use crate::props::{menu_row, plain, popped};
+use crate::table::tick_box;
+
+/// The tallest the field grows.
+const TALLEST: Points = px(160.0);
 
 /// What the menu over the composer offers for what the caret is writing.
 #[derive(Clone, PartialEq)]
@@ -39,13 +48,15 @@ struct Draft {
     /// would be told of every step it already took.
     placed: Signal<(u32, u32)>,
     /// The agents of the object's space, once known.
-    agents: Signal<Vec<ObjectAgentOption>>,
+    agents: Signal<Option<Vec<ObjectAgentOption>>>,
     /// The objects linked so far.
     tagged: Signal<Vec<ObjectTag>>,
     attached: Signal<Vec<Attached>>,
     /// Escape shut the menu for what is being written.
     shut: Signal<Option<usize>>,
     picked: Signal<usize>,
+    /// Whether an answer in an exchange asks the agents who hear it to answer.
+    ask: Signal<bool>,
 }
 
 impl Draft {
@@ -67,9 +78,12 @@ impl Draft {
         if sigil == '@' {
             // Written out and followed by a space: done.
             let done = |o: &ObjectAgentOption| at.query.starts_with(&format!("{} ", o.agent_name));
-            return self.agents.with(|agents| match agents.iter().any(done) {
-                true => Vec::new(),
-                false => agents_for(&at.query, &text, agents).into_iter().map(Offer::Agent).collect(),
+            return self.agents.with(|agents| {
+                let agents = agents.as_deref().unwrap_or_default();
+                match agents.iter().any(done) {
+                    true => Vec::new(),
+                    false => agents_for(&at.query, &text, agents).into_iter().map(Offer::Agent).collect(),
+                }
             });
         }
         let Some(object) = self.chat.object() else { return Vec::new() };
@@ -85,6 +99,23 @@ impl Draft {
         })
     }
 
+    /// That nothing goes by the name being written. A second word isn't one any more.
+    fn nothing(&self) -> Option<String> {
+        let (sigil, at) = self.query()?;
+        if at.query.contains(char::is_whitespace) || !self.offers().is_empty() {
+            return None;
+        }
+        match (sigil, at.query.as_str()) {
+            ('@', _) if self.agents.with(Option::is_none) => None,
+            // One more of an agent already tagged.
+            ('@', q) if self.agents.with(|a| a.iter().flatten().any(|a| a.agent_name.starts_with(q))) => None,
+            ('@', "") => Some("This space has no agents yet.".to_owned()),
+            ('@', q) => Some(format!("No agent matches “{q}”.")),
+            (_, "") => None,
+            (_, q) => Some(format!("No object matches “{q}”.")),
+        }
+    }
+
     /// Writes the text as the app, the caret at byte `caret`.
     fn write(&self, text: String, caret: usize) {
         let at = text[..caret].encode_utf16().count() as u32;
@@ -95,7 +126,7 @@ impl Draft {
 
     fn changed(&self, text: String) {
         self.picked.set(0);
-        act(|s| save_draft(&self.chat.id, "", &text, s));
+        act(|s| save_draft(&self.chat.id, self.chat.thread_id(), &text, s));
         self.text.set(text);
     }
 
@@ -115,7 +146,8 @@ impl Draft {
 
     /// Starts an empty draft addressed to whoever this chat is with.
     fn seed(&self, just_sent: Vec<ObjectAgentOption>) {
-        if self.text.with_untracked(|t| !t.is_empty()) {
+        // An exchange is answered to who is in it.
+        if self.text.with_untracked(|t| !t.is_empty()) || self.chat.about.with_untracked(|a| a.exchange) {
             return;
         }
         let Some(object) = untracked(|| self.chat.object()) else { return };
@@ -128,7 +160,9 @@ impl Draft {
                 let agent = |m: &&ChatMessage| s.store.agent(&m.author).is_some();
                 let people: Vec<&str> = messages.iter().filter(|m| !agent(m)).map(|m| m.text.as_str()).collect();
                 let last = messages.iter().rev().find(agent).map(|m| m.author.as_str());
-                self.agents.with_untracked(|agents| seed_tags(agents, &people, last, &defaults, just_sent))
+                self.agents.with_untracked(|agents| {
+                    seed_tags(agents.as_deref().unwrap_or_default(), &people, last, &defaults, just_sent)
+                })
             })
         });
         let text: String = to.iter().map(|o| format!("@{} ", o.agent_name)).collect();
@@ -139,7 +173,51 @@ impl Draft {
     }
 
     fn can_send(&self) -> bool {
-        self.attached.with(|a| a.iter().all(|a| !a.file_id.is_empty()) && (!a.is_empty() || self.text.with(|t| !t.trim().is_empty())))
+        let written = self.text.with(|t| !t.trim().is_empty());
+        if self.chat.about.with(|a| a.exchange) {
+            return written && (!self.audience().is_empty() || !self.to().is_empty());
+        }
+        self.attached.with(|a| a.iter().all(|a| !a.file_id.is_empty()) && (written || !a.is_empty()))
+    }
+
+    /// The agents the text tags.
+    fn to(&self) -> Vec<ObjectAgentOption> {
+        self.agents.with(|agents| self.text.with(|text| addressed(text, agents.as_deref().unwrap_or_default())))
+    }
+
+    /// Who in the exchange hears the answer.
+    fn audience(&self) -> Vec<AgentEndpoint> {
+        let to = self.chat.answers();
+        to.map(|m| self.chat.private.with(|private| audience(&m, &self.chat.id, private))).unwrap_or_default()
+    }
+
+    /// Hands the line to the store.
+    fn post(&self, line: &str, files: &[String], reply: Option<&str>, to: &[ObjectAgentOption]) -> Task<anyhow::Result<JsonMap>> {
+        let about = self.chat.about.get_untracked();
+        if about.exchange
+            && let Some(answered) = untracked(|| self.chat.answers())
+        {
+            let tagged: Vec<AgentEndpoint> = to.iter().map(|o| o.endpoint.clone()).collect();
+            let answer = Answer {
+                to: &answered,
+                from: &self.chat.id,
+                title: &about.title,
+                private: &self.chat.private.get_untracked(),
+                tagged: &tagged,
+                text: line.to_owned(),
+                ask: self.ask.get_untracked(),
+            };
+            let message = answer.message(self.chat.unsent.borrow().as_ref());
+            let sent = act(|s| api::mailbox::send(&message, s));
+            *self.chat.unsent.borrow_mut() = Some(message);
+            return sent;
+        }
+        act(|s| {
+            // From Roostr Ext, an agent learns which Chrome and page the person is on.
+            let from = s.get::<BrowserSource>().map(BrowserSource::context);
+            let (reply, thread) = (reply.unwrap_or(""), self.chat.thread_id());
+            api::chat::post_with_context(&self.chat.id, line, reply, thread, files, from.as_deref(), s)
+        })
     }
 
     fn send(&self) {
@@ -147,20 +225,18 @@ impl Draft {
             return;
         }
         let raw = self.text.get_untracked();
-        let to = self.agents.with_untracked(|agents| addressed(&raw, agents));
+        let to = untracked(|| self.to());
         let line = self.tagged.with_untracked(|tagged| linked(raw.trim(), tagged));
         let attached = self.attached.get_untracked();
         let tagged = self.tagged.get_untracked();
         let ids: Vec<String> = attached.iter().map(|a| a.file_id.clone()).collect();
         let reply = self.chat.replying.get_untracked();
-        let sent = act(|s| {
-            // From Roostr Ext, an agent learns which Chrome and page the person is on.
-            let from = s.get::<BrowserSource>().map(BrowserSource::context);
-            api::chat::post_with_context(&self.chat.id, &line, reply.as_deref().unwrap_or(""), "", &ids, from.as_deref(), s)
-        });
+        let private = self.chat.private.get_untracked();
+        let exchange = self.chat.about.with_untracked(|a| a.exchange);
+        let sent = self.post(&line, &ids, reply.as_deref(), &to);
         let now = now_ms();
         self.chat.error.set(String::new());
-        self.chat.sending.set(Some(ChatMessage {
+        let line = ChatMessage {
             id: format!("sending-{}", uuid::Uuid::new_v4()),
             author: peek(|s| s.store.author_id().to_owned()),
             ts: now,
@@ -170,16 +246,40 @@ impl Draft {
             files: ids,
             thought: None,
             reactions: Vec::new(),
-        }));
+        };
+        self.chat.sending.set(Some(line));
         self.write(String::new(), 0);
         self.tagged.set(Vec::new());
         self.attached.set(Vec::new());
         self.chat.replying.set(None);
+        self.chat.private.set(String::new());
         let draft = self.clone();
         // Leaving the chat doesn't lose the answer to the send.
         Owner::detached().run(|| {
             spawn(async move {
-                match sent.await {
+                let sent = sent.await;
+                if draft.text.try_get().is_none() {
+                    // The chat is closed: what wasn't sent is there again when it opens.
+                    if let Err(why) = sent {
+                        log::error!("a message was not sent and is kept as a draft: {why:#}");
+                        act(|s| {
+                            if load_draft(&draft.chat.id, draft.chat.thread_id(), s).is_empty() {
+                                save_draft(&draft.chat.id, draft.chat.thread_id(), &raw, s);
+                            }
+                        });
+                    }
+                    return;
+                }
+                match sent {
+                    Ok(sent) if exchange => {
+                        draft.chat.sending.set(None);
+                        draft.chat.unsent.take();
+                        // A private answer is an exchange of its own: go on there.
+                        let thread = sent.get("threadId").and_then(|t| t.as_str()).unwrap_or_default();
+                        if !thread.is_empty() && *thread != *draft.chat.thread {
+                            draft.chat.place.set(Place::thread(thread));
+                        }
+                    }
                     Ok(_) => {
                         draft.chat.sending.set(None);
                         if let Some(agent) = to.last() {
@@ -196,6 +296,7 @@ impl Draft {
                             draft.tagged.set(tagged);
                             draft.attached.set(attached);
                             draft.chat.replying.set(reply);
+                            draft.chat.private.set(private);
                             draft.write(raw, end);
                         }
                     }
@@ -218,18 +319,19 @@ fn byte_at(text: &str, units: u32) -> usize {
 }
 
 pub(crate) fn composer(chat: Chat, attached: Signal<Vec<Attached>>) -> impl IntoElement {
-    let kept = peek(|s| load_draft(&chat.id, "", s));
+    let kept = peek(|s| load_draft(&chat.id, chat.thread_id(), s));
     let end = kept.encode_utf16().count() as u32;
     let draft = Draft {
         chat: chat.clone(),
         text: signal(kept),
         caret: signal((end, end)),
         placed: signal((end, end)),
-        agents: signal(Vec::new()),
+        agents: signal(None),
         tagged: signal(Vec::new()),
         attached,
         shut: signal(None),
         picked: signal(0),
+        ask: signal(true),
     };
     // The agents of the space, once the object is here, and again when its own agents change.
     let (who, seeded) = (chat.clone(), draft.clone());
@@ -242,7 +344,7 @@ pub(crate) fn composer(chat: Chat, attached: Signal<Vec<Attached>>) -> impl Into
         spawn(async move {
             let Some(object) = untracked(|| draft.chat.object()) else { return };
             if let Ok(agents) = act(|s| load_object_agents(&object, s)).await {
-                draft.agents.set(agents);
+                draft.agents.set(Some(agents));
                 draft.seed(Vec::new());
             }
         });
@@ -255,7 +357,9 @@ pub(crate) fn composer(chat: Chat, attached: Signal<Vec<Attached>>) -> impl Into
     let height = signal(px(20.0));
     let anchor = element_ref();
     let (caret, placed, text) = (draft.caret, draft.placed, draft.text);
-    let add = chat.clone();
+    let (add, about) = (chat.clone(), chat.about);
+    let (heard, none, tinted, stop) = (draft.clone(), draft.clone(), draft.clone(), draft.clone());
+    let nothing = computed(move || none.nothing());
     view()
         .element_ref(&anchor)
         .gap(px(6.0))
@@ -264,8 +368,20 @@ pub(crate) fn composer(chat: Chat, attached: Signal<Vec<Attached>>) -> impl Into
             let anchor = anchor.clone();
             move || offered(menu.clone(), offers, &anchor)
         }))
+        .child(when(move || nothing.with(Option::is_some), {
+            let anchor = anchor.clone();
+            move || {
+                let line = move || SharedString::from(nothing.get().unwrap_or_default());
+                overlay()
+                    .anchor(&anchor)
+                    .placement(Placement::Top)
+                    .align(Align::Start)
+                    .child(panel().w(px(300.0)).child(quiet(line).text_size(px(13.0)).p(px(6.0))))
+            }
+        }))
         .child(trouble(&chat))
         .child(answering(&chat))
+        .child(when(move || about.with(|a| a.exchange), move || hearing(heard.clone())))
         .child(files::strip(attached))
         .child(
             view()
@@ -276,14 +392,15 @@ pub(crate) fn composer(chat: Chat, attached: Signal<Vec<Attached>>) -> impl Into
                 .py(px(8.0))
                 .rounded(px(12.0))
                 .bg(|| theme().card)
-                .child(
+                .child(when(move || !about.with(|a| a.exchange), move || {
+                    let add = add.clone();
                     button()
                         .accessibility_label("Attach files")
                         .on_press(move || files::pick(add.clone(), attached))
-                        .child(text_sign("+")),
-                )
+                        .child(text_sign("+"))
+                }))
                 .child(
-                    input()
+                    view().flex_1().min_w(px(0.0)).child(tints(tinted, height)).child(input()
                         .multiline(true)
                         .submit_behavior(SubmitBehavior::Submit)
                         .value(move || text.get())
@@ -295,20 +412,29 @@ pub(crate) fn composer(chat: Chat, attached: Signal<Vec<Attached>>) -> impl Into
                                 sent.send();
                             }
                         })
+                        .on_key_press(move |key: &str| {
+                            // Escape shuts the menu first; with none open it drops the reply.
+                            if key == "Escape" && untracked(|| stop.offers().is_empty()) {
+                                stop.chat.replying.set(None);
+                                stop.chat.private.set(String::new());
+                            }
+                        })
                         .on_paste(move |e: &PasteEvent| {
+                            if about.with_untracked(|a| a.exchange) {
+                                return;
+                            }
                             for file in &e.files {
                                 files::attach(&pasted, attached, file.name.clone(), file.mime.clone(), file.data.clone());
                             }
                         })
-                        .on_content_size_change(move |size: &Size<Points>| height.set(px(size.height.0.clamp(20.0, 160.0))))
+                        .on_content_size_change(move |size: &Size<Points>| height.set(px(size.height.0.clamp(20.0, TALLEST.0))))
                         .placeholder("Write a comment…")
                         .label("Message")
                         .auto_capitalize(AutoCapitalize::Sentences)
                         .text_size(px(14.0))
                         .line_height(px(20.0))
                         .text_color(|| theme().foreground)
-                        .h(move || height.get())
-                        .flex_1(),
+                        .h(move || height.get())),
                 )
                 .child(
                     button()
@@ -334,12 +460,124 @@ fn trouble(chat: &Chat) -> impl IntoElement {
     })
 }
 
+/// The colours behind the agents and objects the text names, each agent's its own. The same
+/// text lies unseen under the field's, so they stay where the words are; a text longer than
+/// the field scrolls away from it, and shows none.
+fn tints(draft: Draft, height: Signal<Points>) -> impl IntoElement {
+    let spans = computed(move || {
+        let text = draft.text.get();
+        if height.get() >= TALLEST {
+            return Vec::new();
+        }
+        draft.agents.with(|agents| {
+            draft.tagged.with(|tagged| {
+                let found = tags_in(&text, agents.as_deref().unwrap_or_default(), tagged);
+                let mut out = Vec::new();
+                let mut from = 0;
+                for (at, tag) in found {
+                    let color = match tag {
+                        Tag::Agent(a) => read(|s| ink(&a.endpoint.agent_id, s)),
+                        Tag::Object(_) => theme().primary,
+                    };
+                    out.push((text[from..at.start].to_owned(), None));
+                    out.push((text[at.clone()].to_owned(), Some(color)));
+                    from = at.end;
+                }
+                if !out.is_empty() {
+                    out.push((text[from..].to_owned(), None));
+                }
+                out
+            })
+        })
+    });
+    dynamic(move || {
+        let spans = spans.get();
+        if spans.is_empty() {
+            return None;
+        }
+        let words = spans.into_iter().map(|(words, color)| match color {
+            Some(color) => text(words).bg(move || color.opacity(0.28)).into_element(),
+            None => text(words).into_element(),
+        });
+        let under = text("").children(words.collect::<Vec<_>>());
+        Some(
+            view().test_id("tints").absolute().inset(px(0.0)).overflow_hidden().accessibility_elements_hidden(true).child(
+                under.text_size(px(14.0)).line_height(px(20.0)).text_color(hsla(0.0, 0.0, 0.0, 0.0)),
+            ),
+        )
+    })
+}
+
+/// Who hears an answer in an exchange: everyone or one of them alone, and whether their agents
+/// are asked to answer.
+fn hearing(draft: Draft) -> impl IntoElement {
+    let private = draft.chat.private;
+    let of = draft.chat.clone();
+    let named = move |to: &AgentEndpoint| {
+        let object = of.object();
+        read(|s| member_name(to, object.as_deref(), &s.store))
+    };
+    let here = draft.chat.clone();
+    let everyone = computed(move || here.answers().map(|m| audience(&m, &here.id, "")).unwrap_or_default());
+    let alone = {
+        let named = named.clone();
+        computed(move || private.with(|p| everyone.with(|all| all.iter().find(|e| e.object_id == *p).map(&named))))
+    };
+    let label = move || match alone.get() {
+        Some(name) => SharedString::from(format!("Only {name} ▾")),
+        None => SharedString::from(format!("Everyone ({}) ▾", everyone.with(Vec::len))),
+    };
+    let all = named.clone();
+    let line = move || match alone.with(Option::is_some) {
+        true => SharedString::from("Starts an exchange of its own. Nobody else gets it."),
+        false => {
+            let names = everyone.with(|e| e.iter().map(&all).collect::<Vec<_>>().join(", "));
+            SharedString::from(if names.is_empty() { "Nobody else is here to answer.".to_owned() } else { names })
+        }
+    };
+    let open = signal(false);
+    let ask = draft.ask;
+    view()
+        .gap(px(3.0))
+        .child(view().flex_row().items_center().gap(px(6.0)).child(quiet("To")).child(popped(open, plain(label).text_size(px(12.0)), move || {
+            let choose = move |who: String, name: String| {
+                menu_row(move || {
+                    private.set(who.clone());
+                    open.set(false);
+                })
+                .child(plain(name).number_of_lines(1))
+                .into_element()
+            };
+            let one = everyone.get().into_iter().map(|e| (e.object_id.clone(), format!("Only {}", named(&e))));
+            let rows = [(String::new(), "Everyone".to_owned())].into_iter().chain(one).map(|(who, name)| choose(who, name));
+            view().child(rows.collect::<Vec<_>>())
+        })))
+        .child(quiet(line))
+        .child(
+            button()
+                .self_start()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .accessibility_label("Ask agents to answer")
+                .on_press(move || ask.set(!ask.get_untracked()))
+                .child(tick_box(move || ask.get()))
+                .child(quiet("Ask agents to answer")),
+        )
+}
+
 /// Which message is being answered.
 fn answering(chat: &Chat) -> impl IntoElement {
-    let (replying, messages) = (chat.replying, chat.messages);
+    let (replying, private) = (chat.replying, chat.private);
+    let of = chat.clone();
     let to = computed(move || {
         let id = replying.get()?;
-        messages.with(|m| m.iter().find(|m| m.id == id).map(|m| m.text.split_whitespace().take(14).collect::<Vec<_>>().join(" ")))
+        let object = of.object();
+        of.messages.with(|m| {
+            let m = m.iter().find(|m| m.id == id)?;
+            let words = m.text.split_whitespace().take(14).collect::<Vec<_>>().join(" ");
+            Some(format!("{}: {words}", read(|s| who(&m.author, object.as_deref(), s))))
+        })
     });
     when(move || to.with(Option::is_some), move || {
         view()
@@ -356,7 +594,10 @@ fn answering(chat: &Chat) -> impl IntoElement {
             .child(
                 button()
                     .accessibility_label("Don't reply")
-                    .on_press(move || replying.set(None))
+                    .on_press(move || {
+                        replying.set(None);
+                        private.set(String::new());
+                    })
                     .child(text("×").text_color(|| theme().muted_foreground)),
             )
     })
@@ -421,7 +662,7 @@ fn offered(draft: Draft, offers: Memo<Vec<Offer>>, anchor: &ElementRef) -> impl 
         .placement(Placement::Top)
         .align(Align::Start)
         .on_press_outside(move |_: &Point<Points>| shut())
-        .child(panel().w(px(300.0)).child(
+        .child(panel().label("Suggestions").w(px(300.0)).child(
             list(move || offers.with(Vec::len), rows)
                 .estimated_item_size(px(30.0))
                 .h(move || px((offers.with(Vec::len) as f32 * 30.0).min(240.0))),
