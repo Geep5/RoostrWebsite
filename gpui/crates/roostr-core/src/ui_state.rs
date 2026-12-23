@@ -23,6 +23,19 @@ pub const THEME_KEY: &str = "theme";
 /// The key of the UI font preference ([`UiState::font_name`]).
 pub const FONT_KEY: &str = "font";
 
+/// What is `stored`, with `key` as it is in `values`.
+#[cfg(any(target_family = "wasm", test))]
+fn with_key(stored: Option<&str>, key: &str, values: &Map<String, Json>) -> Map<String, Json> {
+    let mut stored = stored
+        .and_then(|raw| serde_json::from_str::<Map<String, Json>>(raw).ok())
+        .unwrap_or_default();
+    match values.get(key) {
+        Some(value) => stored.insert(key.to_string(), value.clone()),
+        None => stored.remove(key),
+    };
+    stored
+}
+
 /// The stored UI state ([`crate::State::ui`]).
 pub struct UiState {
     #[cfg(not(target_family = "wasm"))]
@@ -75,12 +88,12 @@ impl UiState {
             return;
         }
         self.values.insert(key.to_string(), value);
-        self.save();
+        self.save(key);
     }
 
     pub fn remove(&mut self, key: &str) {
         if self.values.remove(key).is_some() {
-            self.save();
+            self.save(key);
         }
     }
 
@@ -112,10 +125,13 @@ impl UiState {
         self.set(FONT_KEY, &name);
     }
 
+    /// Only `key` changes in what is stored: the origin's other tabs keep theirs there, too.
     #[cfg(target_family = "wasm")]
-    fn save(&self) {
+    fn save(&self, key: &str) {
         let Some(storage) = web_storage() else { return };
-        match serde_json::to_string(&self.values) {
+        let stored = storage.get_item(WEB_KEY).ok().flatten();
+        let stored = with_key(stored.as_deref(), key, &self.values);
+        match serde_json::to_string(&stored) {
             Ok(raw) => {
                 if storage.set_item(WEB_KEY, &raw).is_err() {
                     log::warn!("could not save UI state to localStorage");
@@ -126,7 +142,7 @@ impl UiState {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn save(&self) {
+    fn save(&self, _: &str) {
         let Some(path) = &self.path else { return };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -150,4 +166,31 @@ impl UiState {
 #[cfg(target_family = "wasm")]
 fn web_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tab_writes_only_what_it_changed() {
+        let map = |json: Json| json.as_object().cloned().unwrap();
+        // This tab opened while the theme was light; another one made it dark since.
+        let mine = map(serde_json::json!({ "theme": "light", "font": "geist" }));
+        let stored = r#"{"theme":"dark","pane":true}"#;
+        let written = with_key(Some(stored), "font", &mine);
+        assert_eq!(
+            written,
+            map(serde_json::json!({ "theme": "dark", "pane": true, "font": "geist" }))
+        );
+        // One taken away goes there too, and what can't be read is no reason to stop.
+        assert_eq!(
+            with_key(Some(stored), "pane", &mine),
+            map(serde_json::json!({ "theme": "dark" }))
+        );
+        assert_eq!(
+            with_key(Some("not json"), "theme", &mine),
+            map(serde_json::json!({ "theme": "light" }))
+        );
+    }
 }
