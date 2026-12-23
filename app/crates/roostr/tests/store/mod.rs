@@ -1,10 +1,17 @@
-//! The store the live tests write to: one of their own (`ROOSTR_TEST_STORE`).
+//! The private store the live tests write to: `ROOSTR_TEST_STORE` is its address (say
+//! `http://127.0.0.1:7467`) and `ROOSTR_TEST_TOKEN` its token. Start one over an empty folder,
+//! `GLON_DATA=<folder> GLON_RECORDS=1 glon-odin serve <port>`, and make a space in it. A person's
+//! own store is never used.
 
 use nsh_core::geometry::{Points, Size, px, size};
 use nsh_core::platform::Os;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
+
+fn given(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("live tests need a private store: set {name} (see tests/store/mod.rs)"))
+}
 
 pub struct Store {
     at: String,
@@ -26,14 +33,10 @@ impl Store {
         self.call("/api/mutate", Some(body))
     }
 
-    /// The store the tests are given, never a person's own, and the first space in it.
+    /// The private store, and the first space in it.
     pub fn open() -> (Self, Value) {
-        let given = |name: &str| {
-            std::env::var(name).unwrap_or_else(|_| {
-                panic!("live tests need a store of their own: run one, and set ROOSTR_TEST_STORE (its address) and ROOSTR_TEST_TOKEN")
-            })
-        };
         let store = Store { at: given("ROOSTR_TEST_STORE"), token: given("ROOSTR_TEST_TOKEN") };
+        assert!(!store.at.ends_with(":7333"), "that is a person's own store");
         let spaces = store.call("/api/channels", None);
         let space = spaces.as_array().or(spaces["channels"].as_array()).unwrap()[0]["id"].clone();
         (store, space)
@@ -79,13 +82,12 @@ fn open_on(os: Os, viewport: Size<Points>, path: &str, id: &str) -> Headless {
     std::fs::create_dir_all(&home).unwrap();
     // SAFETY: a test binary here runs one test, before any other thread reads the environment.
     unsafe {
-        std::env::set_var("ROOSTR_API", std::env::var("ROOSTR_TEST_STORE").unwrap());
-        std::env::set_var("ROOSTR_API_TOKEN", std::env::var("ROOSTR_TEST_TOKEN").unwrap());
+        std::env::set_var("HOME", &home);
+        std::env::set_var("ROOSTR_API", given("ROOSTR_TEST_STORE"));
+        std::env::set_var("ROOSTR_API_TOKEN", given("ROOSTR_TEST_TOKEN"));
         std::env::set_var("ROOSTR_OPEN", path);
         std::env::set_var("ROOSTR_ALONE", "1");
-        std::env::set_var("ROOSTR_UI_STATE", home.join("ui.json"));
-        std::env::set_var("GLON_DATA", &home);
-        std::env::set_var("HOME", &home);
+        std::env::set_var("ROOSTR_UI_STATE", home.join("ui-state.json"));
     }
     let mut config = EngineConfig { viewport, ..EngineConfig::new(Root::of::<roostr::App>()) };
     config.environment.os = os;
