@@ -53,13 +53,6 @@ impl PartialEq for Held {
     }
 }
 
-/// How many messages the object `id` has.
-pub(crate) fn count(id: &str) -> Memo<usize> {
-    let id = id.to_owned();
-    let object = computed(move || Held(read(|s| s.store.object(&id))));
-    computed(move || object.with(|o| o.0.as_ref().map_or(0, |o| object_chat_messages(o).len())))
-}
-
 /// One object's chat on screen.
 #[derive(Clone)]
 pub(crate) struct Chat {
@@ -152,6 +145,22 @@ fn landed(line: &ChatMessage, messages: &[ChatMessage]) -> bool {
     messages.iter().any(|m| {
         m.author == line.author && m.text == line.text && m.files == line.files && m.ts >= line.ts - 5_000
     })
+}
+
+/// How many messages the chat of the object `id` shows, as the object is loaded so far.
+pub(crate) fn count(id: &str) -> Memo<usize> {
+    let id = id.to_owned();
+    let object = computed(move || Held(read(|s| s.store.object(&id))));
+    computed(move || object.with(|o| o.0.as_ref().map_or(0, |o| object_chat_messages(o).len())))
+}
+
+/// The count on a button that opens a chat: nothing for none, `99+` past that.
+pub(crate) fn badge(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        1..=99 => count.to_string(),
+        _ => "99+".to_owned(),
+    }
 }
 
 pub(crate) fn chat(id: String) -> impl IntoElement {

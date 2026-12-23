@@ -42,7 +42,7 @@ fn a_phone_finds_its_way() {
 
 fn run(store: &Store, pin: &str, one: &str, two: &str) {
     store.mutate(json!({ "action": "chat_post", "object_id": two, "text": "A line (throwaway)" }));
-    let mut app = store::phone(&format!("/app/object/{pin}"));
+    let mut app = store::phone(&format!("/app/object/{pin}"), pin);
     // The page asked for at launch is over its space's home.
     app.wait_for_within("label:Properties", SOON).unwrap();
     app.back().unwrap();

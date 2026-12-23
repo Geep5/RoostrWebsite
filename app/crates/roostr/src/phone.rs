@@ -70,8 +70,8 @@ fn enter(space: String) {
     stack().set(Stack(vec![Screen::Home(space)]));
 }
 
-/// Where the navigator is: its route, the space that is in, and whether a chat there is an
-/// object of its own (a Chat, with no page behind it).
+/// Where the navigator is: its route, the space that is in, and whether its object is a chat of
+/// its own, with no page behind it.
 #[derive(Clone, PartialEq)]
 struct Place {
     route: Route,
@@ -94,8 +94,9 @@ fn followed(open: &[Screen], to: &Place) -> Vec<Screen> {
     let home = Screen::Home(to.space.clone());
     let here = open.first() == Some(&home);
     let mut to_open = match &to.route {
+        // A chat's page is its chat.
+        Route::Object(id) | Route::Chat(id) if to.own_chat => vec![Screen::Chat(id.clone())],
         Route::Object(id) => vec![Screen::Object(id.clone())],
-        Route::Chat(id) if to.own_chat => vec![Screen::Chat(id.clone())],
         Route::Chat(id) => vec![Screen::Object(id.clone()), Screen::Chat(id.clone())],
         Route::Graph { focus } => vec![Screen::Graph(focus.clone())],
         // The home of the space, or the spaces themselves.
@@ -529,13 +530,12 @@ fn name_of(id: &str) -> impl Fn() -> String + Clone + 'static {
 fn object(id: String) -> NavPage {
     let (talk, about) = (id.clone(), id.clone());
     let said = chat::count(&id);
-    let count = move || if said.get() > 99 { "99+".to_owned() } else { said.get().to_string() };
-    let sign = move || SharedString::from(if said.get() == 0 { "💬".to_owned() } else { format!("💬 {}", count()) });
+    let sign = move || SharedString::from(format!("💬 {}", chat::badge(said.get())).trim_end().to_owned());
     let named = move || {
         SharedString::from(match said.get() {
             0 => "Chat".to_owned(),
             1 => "Chat, 1 message".to_owned(),
-            _ => format!("Chat, {} messages", count()),
+            n => format!("Chat, {} messages", chat::badge(n)),
         })
     };
     let tools = tools()
@@ -606,7 +606,7 @@ mod tests {
         assert_eq!(followed(&[], &page("a")), [home.clone(), object("a")]);
         let deep = [home.clone(), object("a"), chat.clone()];
         assert_eq!(followed(&[], &to(Route::Chat("a".to_owned()))), deep);
-        let own = Place { own_chat: true, ..to(Route::Chat("a".to_owned())) };
+        let own = Place { own_chat: true, ..page("a") };
         assert_eq!(followed(&[], &own), [home.clone(), chat]);
 
         // One that is open already is gone back to; its properties stay over it.
