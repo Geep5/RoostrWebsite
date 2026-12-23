@@ -15,10 +15,10 @@ use roostr_core::options::add_option;
 use roostr_core::relations::{
     FORMAT_NAMES, create_relation, empty_value_for, format_glyph, object_space_id, space_relations,
 };
-use roostr_core::repeat::describe_repeat;
 use roostr_core::serving::{MachineRow, fetch_machines, machine_name};
 use roostr_core::types::{Object, RelationDef, Value, is_locked_tool, repeat_of};
 use roostr_core::{State, api};
+use roostr_props::repeat::NO_REPEAT;
 use roostr_props::role::Role;
 use roostr_props::rows::{
     allowed_type_keys, create_type, date_label, is_secret_field, is_set, number_text, object_ids,
@@ -87,9 +87,9 @@ pub(crate) fn properties(id: String) -> impl IntoElement {
         let rows = |o: &Object, s: &State| (rows(o, &viewed.get(), &added.get(), s), is_locked_tool(&o.fields));
         read(|s| s.store.object(&of).map(|o| rows(&o, s))).unwrap_or_default()
     });
-    let repeating = {
+    let repeats = {
         let of = id.clone();
-        computed(move || read(|s| s.store.object(&of).and_then(|o| repeat_of(&o.fields)).map(|r| describe_repeat(&r))))
+        computed(move || read(|s| s.store.object(&of).is_some_and(|o| !NO_REPEAT.contains(&o.type_key.as_str()))))
     };
     let object: Rc<str> = id.into();
     let adder = object.clone();
@@ -102,9 +102,10 @@ pub(crate) fn properties(id: String) -> impl IntoElement {
             |(role, _)| *role,
             move |section, _| {
                 let object = object.clone();
+                let timed = object.clone();
                 let role = section.with_untracked(|s| s.0);
                 view()
-                    .child(when(move || section.with(|s| !s.1.is_empty()), move || {
+                    .child(when(move || section.with(|s| !s.1.is_empty()) || (role == Role::When && repeats.get()), move || {
                         text(role.label())
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -112,8 +113,9 @@ pub(crate) fn properties(id: String) -> impl IntoElement {
                             .pt(px(8.0))
                             .pb(px(2.0))
                     }))
-                    .child(when(move || role == Role::When && repeating.with(Option::is_some), move || {
-                        named("↻".to_owned(), "Repeat".to_owned()).child(plain(repeating.get().unwrap_or_default()))
+                    .child(when(move || role == Role::When && repeats.get(), move || {
+                        named("↻".to_owned(), "Repeat".to_owned())
+                            .child(view().flex_1().min_w(px(0.0)).child(crate::repeat::repeat(timed.clone())))
                     }))
                     .child(each(
                         move || section.with(|s| s.1.clone()),
@@ -140,7 +142,19 @@ fn rows(object: &Object, viewed: &HashSet<String>, added: &HashSet<String>, s: &
     let own = own_rows(object, &type_key, &relations);
     let own_keys = own.iter().map(|r| r.key.clone()).collect();
     let shown = shown(viewed, object, &type_key, &relations, &own_keys);
-    sections(&own, &shown, &type_key, |key| added.contains(key) || is_set(&object.fields, key))
+    // What each run should do is asked for as soon as it repeats.
+    let runs = repeat_of(&object.fields).is_some();
+    let mut out = sections(&own, &shown, &type_key, |key| {
+        added.contains(key) || is_set(&object.fields, key) || (runs && key == "repeat_instructions")
+    });
+    if let Some((_, when)) = out.iter_mut().find(|s| s.0 == Role::When) {
+        when.sort_by_key(|r| match r.key.as_str() {
+            "repeat_instructions" => 0,
+            "check_first" => 1,
+            _ => 2,
+        });
+    }
+    out
 }
 
 fn named(icon: String, name: String) -> View {

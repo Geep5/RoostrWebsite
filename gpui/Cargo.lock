@@ -5213,6 +5213,8 @@ dependencies = [
 name = "roostr-props"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "iana-time-zone",
  "roostr-core",
  "roostr-rt",
  "serde_json",

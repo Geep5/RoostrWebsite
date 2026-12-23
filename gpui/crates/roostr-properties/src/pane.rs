@@ -24,6 +24,7 @@ use roostr_rt::Task;
 use roostr_ui::ty::Weights as _;
 use roostr_ui::{Glyph, Theme, checkbox, checkbox_display, glyph, motion, radius, ty};
 use rune::{Color, Cursor, Cx, El, Span, TextHighlight, col, el, rich, row, text};
+use roostr_props::repeat::NO_REPEAT;
 use serde_json::json;
 
 use crate::capability::{
@@ -42,9 +43,6 @@ use crate::suggest::{PropertyPick, PropertySuggest, PropertySuggestState, Sugges
 use crate::value::{PropertyValue, commit_pending};
 use crate::widgets::{below, enter, icon_text_el, placeholder, pop_shadow, prefix, tip, ui_glyph};
 
-/// Types with no Repeat. Queries, collections and types repeat: their run
-/// hands the agent what they hold.
-const NO_REPEAT: &[&str] = &["channel", "chat", "relation", "template", "agent", "tool"];
 const REPEAT_KEY: &str = "__repeat__";
 const SKILL_HELP: &str = "Give this Skill an **Answer** to make it a Jev Skill: its page becomes the question (a numbered list of levels for a Score, bullets for a Choice, `Yes:` / `No:` lines for Yes or no), and agents that have it in their Skills run it with `jev_score`, filling **Writes to** (default: this Skill's name). They need a TypeSafe credential.";
 
@@ -412,7 +410,7 @@ fn judged(s: &State, object: &Object, key: &str) -> Option<Judged> {
     let title = format!(
         "Set by {skill}{}{}",
         agent.map(|a| format!(" ({a})")).unwrap_or_default(),
-        at.map(|a| format!(" · {}", crate::repeat_view::fmt_long(a)))
+        at.map(|a| format!(" · {}", roostr_props::repeat::fmt_long(a)))
             .unwrap_or_default()
     );
     Some(Judged {
