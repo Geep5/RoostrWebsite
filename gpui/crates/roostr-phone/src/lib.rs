@@ -1,5 +1,5 @@
-//! What Roostr keeps on an iPhone and asks of it, without drawing. Both iPhone apps (`roostr-ios`
-//! and the NSH app) run on it, so one installed over the other finds the same account and data.
+//! What Roostr keeps on an iPhone and asks of it, without drawing, for the iPhone app (`app/`).
+//! It stays where every Roostr before it kept it, so an update finds the same account and data.
 //!
 //! - [`open`]: this device's replica, in the file and with the settings the Swift app used.
 //! - [`local`]: the account key and space keys in the Keychain, the relays in `UserDefaults`.
