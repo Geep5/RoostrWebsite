@@ -26,7 +26,7 @@
 //! The extension doesn't say when it lost the relay or the computer for a
 //! while, and what was written meanwhile is announced to nobody: while the
 //! commit stream is held the store is asked every [`BEAT`] whether it wrote
-//! something the stream didn't bring ([`Beat`]).
+//! anything, and what the app shows is then read again ([`Beat`]).
 
 use std::collections::HashMap;
 use std::pin::pin;
@@ -96,8 +96,6 @@ struct Link {
     unsent: Vec<(String, Json)>,
     /// The open commit streams.
     streams: Vec<mpsc::UnboundedSender<Result<BackendEvent>>>,
-    /// How many commit-stream payloads came.
-    heard: u64,
 }
 
 struct Ready {
@@ -174,7 +172,6 @@ impl<P: Parent> Bridge<P> {
                 else {
                     return;
                 };
-                link.heard += 1;
                 link.streams
                     .retain(|tx| tx.unbounded_send(Ok(event.clone())).is_ok());
             }
@@ -260,17 +257,18 @@ impl<P: Parent> Bridge<P> {
     }
 }
 
-/// Watches for commits the stream didn't bring.
+/// Watches for commits, as the stream may not have brought them all: a minute can hold one that
+/// came and one that was lost, so having heard some is no proof.
 struct Beat<P> {
     bridge: Bridge<P>,
-    /// The store's clock when it last answered, and how many payloads had come by then.
-    last: Option<(String, u64)>,
+    /// The store's clock when it last answered.
+    last: Option<String>,
     /// It didn't answer since.
     away: bool,
 }
 
 impl<P: Parent> Beat<P> {
-    /// Resolves once there is something to catch up with.
+    /// Resolves once there may be something to catch up with.
     async fn missed(&mut self) {
         loop {
             sleep(self.bridge.shared.beat).await;
@@ -282,14 +280,9 @@ impl<P: Parent> Beat<P> {
                     continue;
                 }
             };
-            let heard = self.bridge.shared.link.lock().heard;
-            // What the stream did bring moved the clock too.
-            let silent = self
-                .last
-                .as_ref()
-                .is_some_and(|(was, then)| *was != clock && *then == heard);
-            self.last = Some((clock, heard));
-            if std::mem::take(&mut self.away) || silent {
+            let wrote = self.last.as_ref().is_some_and(|was| *was != clock);
+            self.last = Some(clock);
+            if std::mem::take(&mut self.away) || wrote {
                 return;
             }
         }
@@ -380,8 +373,8 @@ impl<P: Parent> Transport for Bridge<P> {
         boxed(async move { bridge.request(method, &path, body).await })
     }
 
-    /// Every bridge-event while the stream is held, and a hello when some were
-    /// missed; it never fails on its own (the extension renews the relay
+    /// Every bridge-event while the stream is held, and a hello when some may
+    /// have been missed; it never fails on its own (the extension renews the relay
     /// subscription).
     fn events(&self) -> BoxStream<Result<BackendEvent>> {
         let (tx, rx) = mpsc::unbounded();
@@ -704,60 +697,22 @@ mod tests {
         assert_eq!(next(), BackendEvent::Hello);
         assert!(quiet(), "nothing was written");
 
-        // Written while the relay was away, so no event came.
-        *host.0.lock() = Some(2);
+        // One commit came and the next was lost with the relay.
+        bridge.receive(
+            EXT,
+            &json!({ "roostr": "bridge-event", "data": r#"{"objectId":"doc-1"}"# }),
+        );
+        assert_eq!(next(), BackendEvent::Committed("doc-1".into()));
+        *host.0.lock() = Some(3);
         assert_eq!(next(), BackendEvent::Hello);
         assert!(quiet(), "caught up with once");
 
         // The computer was away, and is back.
         *host.0.lock() = None;
         std::thread::sleep(Duration::from_millis(400));
-        *host.0.lock() = Some(2);
+        *host.0.lock() = Some(3);
         assert_eq!(next(), BackendEvent::Hello);
         assert!(quiet());
-    }
-
-    #[test]
-    fn a_commit_the_stream_brought_is_no_reason_to_catch_up() {
-        let parent = Recorder::default();
-        let bridge = Bridge::with_times(parent.clone(), REQUEST_TIMEOUT, Duration::from_millis(5));
-        ready(&bridge);
-        let mut beat = Beat {
-            bridge: bridge.clone(),
-            last: Some(("1".into(), 0)),
-            away: false,
-        };
-        let watching = std::thread::spawn(move || {
-            futures::executor::block_on(async {
-                let missed = pin!(beat.missed());
-                matches!(
-                    select(missed, pin!(sleep(Duration::from_secs(1)))).await,
-                    Either::Left(_)
-                )
-            })
-        });
-        bridge.receive(
-            EXT,
-            &json!({ "roostr": "bridge-event", "data": r#"{"objectId":"doc-1"}"# }),
-        );
-        let mut answered = 0;
-        while !watching.is_finished() {
-            let posted: Vec<Json> = parent.0.lock()[answered..]
-                .iter()
-                .map(|(m, _)| m.clone())
-                .collect();
-            answered += posted.len();
-            for request in posted {
-                bridge.receive(
-                    EXT,
-                    &json!({ "roostr": "bridge-res", "id": request["id"], "status": 200,
-                        "body": r#"{"hlc":"2"}"# }),
-                );
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert!(answered > 1, "the store was asked");
-        assert!(!watching.join().unwrap());
     }
 
     #[test]
