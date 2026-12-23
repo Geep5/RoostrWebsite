@@ -38,20 +38,26 @@ pub fn schema() -> &'static Schema {
             "inclusive": false,
             "excludes": "",
         }]));
+        let looks = |id: &str| {
+            json!({
+                id: own(json!("")),
+                "align": kept(null.clone()),
+                "background": kept(null.clone()),
+                "fields": own(null.clone()),
+            })
+        };
+        // A cell knows its column; its own id is the row's and the column's joined.
+        let (block, cell) = (looks("id"), looks("column"));
         let spec = json!({
             "nodes": [
-                ["doc", { "content": "block+" }],
+                ["doc", { "content": "(block | row)+" }],
                 ["block", {
-                    // A sealed block holds its children itself: none can be put beside it.
-                    "content": "((line | code) block*) | sealed",
+                    // A sealed block and a table hold what is under them themselves: nothing
+                    // can be put beside it.
+                    "content": "((line | code) (block | row)*) | sealed | table",
                     "group": "blocks",
                     "defining": true,
-                    "attrs": {
-                        "id": own(json!("")),
-                        "align": kept(null.clone()),
-                        "background": kept(null.clone()),
-                        "fields": own(null.clone()),
-                    },
+                    "attrs": block,
                 }],
                 ["line", {
                     "content": "text*",
@@ -62,6 +68,8 @@ pub fn schema() -> &'static Schema {
                         "style": kept(json!(0)),
                         "checked": own(null.clone()),
                         "color": kept(null.clone()),
+                        // A numbered line's number, for the copy of it other apps get.
+                        "number": own(null.clone()),
                     },
                 }],
                 ["code", {
@@ -72,11 +80,34 @@ pub fn schema() -> &'static Schema {
                     "attrs": { "checked": kept(null.clone()), "color": kept(null.clone()) },
                 }],
                 ["sealed", { "atom": true, "attrs": { "blocks": kept(json!([])) } }],
+                // Columns side by side. One left alone or empty is taken away (`columns::tidy`).
+                ["row", { "content": "column*", "group": "blocks", "attrs": block }],
+                ["column", { "content": "(block | row)*", "isolating": true, "attrs": block }],
+                // The names of `tableRole` are NSH's: its table keys, drags and drawing follow them.
+                ["table", {
+                    "content": "tr+",
+                    "isolating": true,
+                    "tableRole": "table",
+                    "fullWidth": true,
+                    "resizable": false,
+                    "cellMinWidth": 60,
+                    // The ids of the two lists a stored table is made of.
+                    "attrs": { "columns": own(json!("")), "rows": own(json!("")) },
+                }],
+                ["tr", {
+                    "content": "(cell | head)*",
+                    "tableRole": "row",
+                    "attrs": { "id": own(json!("")), "header": kept(null.clone()) },
+                }],
+                ["cell", { "content": "line", "isolating": true, "tableRole": "cell", "attrs": cell }],
+                ["head", { "content": "line", "isolating": true, "tableRole": "header_cell", "attrs": cell }],
                 ["text", {}],
             ],
             "marks": marks,
         });
-        SchemaSpec::from_json(&spec).expect("the page schema is valid")
+        let mut spec = SchemaSpec::parse_json(&spec).expect("the page schema is valid");
+        crate::clip::write_html(&mut spec);
+        Schema::new(spec).expect("the page schema is valid")
     });
     &SCHEMA
 }

@@ -9,29 +9,36 @@ use nsh_base::rich_editor::commands::{BoxCommand, base_keymap, command, toggle_m
 use nsh_base::rich_editor::extensions::{InputMatch, InputRule, input_rules, keymap, redo, undo};
 use nsh_base::rich_editor::model::{Attrs, Fragment, Node, ResolvedPos, Slice};
 use nsh_base::rich_editor::state::{EditorState, Plugin, PluginSpec, TextSelection, Transaction};
-use roostr_core::types::{Block, BlockContent, CustomContent, style};
+use nsh_base::rich_editor::tables::{TableEditingOptions, fix_tables_plugin, is_in_table, table_editing};
+use roostr_core::types::style;
 use roostr_doc::embed;
 use serde_json::json;
 
-use crate::insert;
+use crate::insert::{self, Paste, Pasted};
+use crate::write::make;
+use crate::{clip, columns, picks, table};
 use crate::schema::schema;
 
-const LISTS: [u32; 4] = [style::BULLET, style::NUMBERED, style::CHECKBOX, style::TOGGLE];
+pub(crate) const LISTS: [u32; 4] = [style::BULLET, style::NUMBERED, style::CHECKBOX, style::TOGGLE];
 const DIVIDERS: [&str; 3] = ["---", "—-", "***"];
 
 /// Whether the toggle with this block id is open: a viewing choice kept on the device.
 pub type IsOpen = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// Hears of a link pasted by itself, which can still become something else.
+pub type OnPasted = Arc<dyn Fn(Pasted) + Send + Sync>;
+
 /// The keys and typing rules of a page.
-pub fn plugins(is_open: IsOpen) -> Vec<Plugin> {
+pub fn plugins(is_open: IsOpen, pasted: OnPasted) -> Vec<Plugin> {
     let bind = |key: &str, command: BoxCommand| (key.to_owned(), command);
     let mark = |name: &str| toggle_mark(schema().mark_type(name).expect("a page mark"), None, true);
     let mut keys = vec![
-        bind("Enter", rule(move |tr| enter(tr, &is_open))),
-        bind("Tab", rule(indent)),
-        bind("Shift-Tab", rule(outdent)),
-        bind("Backspace", rule(backspace)),
-        bind("Delete", rule(delete)),
+        bind("Enter", in_cell(table::down(), rule(move |tr| enter(tr, &is_open)))),
+        bind("Shift-Enter", rule(new_line)),
+        bind("Tab", in_cell(table::next(false), rule(indent))),
+        bind("Shift-Tab", in_cell(table::next(true), rule(outdent))),
+        bind("Backspace", in_cell(rule(|tr| at_edge(tr, true)), rule(backspace))),
+        bind("Delete", in_cell(rule(|tr| at_edge(tr, false)), rule(delete))),
         bind("Mod-b", mark("bold")),
         bind("Mod-i", mark("italic")),
         bind("Mod-u", mark("underline")),
@@ -50,11 +57,43 @@ pub fn plugins(is_open: IsOpen) -> Vec<Plugin> {
             divide(&mut tr).then_some(tr)
         },
     );
-    vec![keymap(keys), input_rules(vec![divider]), Arc::new(PasteLink), keymap(base_keymap())]
+    vec![
+        picks::plugin(),
+        columns::plugin(),
+        clip::plugin(),
+        table_editing(TableEditingOptions::default()),
+        fix_tables_plugin(),
+        keymap(keys),
+        input_rules(vec![divider]),
+        Arc::new(PasteLink(pasted)),
+        clip::blocks(),
+        keymap(base_keymap()),
+    ]
+}
+
+/// `cell` in a table, `line` anywhere else.
+fn in_cell(cell: BoxCommand, line: BoxCommand) -> BoxCommand {
+    command(move |state, dispatch| if is_in_table(state) { cell(state, dispatch) } else { line(state, dispatch) })
+}
+
+/// At a cell's start Backspace has nothing to take, nor has Delete at its end.
+fn at_edge(tr: &mut Transaction, start: bool) -> bool {
+    let selection = tr.selection();
+    let edge = |at: &ResolvedPos| if start { at.parent_offset == 0 } else { at.parent_offset == at.parent().content().size() };
+    selection.cursor().is_some_and(edge)
+}
+
+/// Another line of the same block.
+fn new_line(tr: &mut Transaction) -> bool {
+    if !tr.selection().resolved_from().parent().is_textblock() {
+        return false;
+    }
+    tr.insert_text("\n", None, None);
+    true
 }
 
 /// A link pasted alone is more than its letters.
-struct PasteLink;
+struct PasteLink(OnPasted);
 
 impl PluginSpec for PasteLink {
     fn handle_paste(&self, state: &EditorState, slice: &Slice, dispatch: &mut dyn FnMut(Transaction)) -> bool {
@@ -65,15 +104,18 @@ impl PluginSpec for PasteLink {
         }
         let mut tr = state.tr();
         let done = insert::paste_link(&mut tr, text.trim());
-        if done {
+        if done != Paste::No {
             tr.scroll_into_view();
             dispatch(tr);
         }
-        done
+        if let Paste::Put(pasted) = &done {
+            self.0(pasted.clone());
+        }
+        done != Paste::No
     }
 }
 
-fn rule(f: impl Fn(&mut Transaction) -> bool + Send + Sync + 'static) -> BoxCommand {
+pub(crate) fn rule(f: impl Fn(&mut Transaction) -> bool + Send + Sync + 'static) -> BoxCommand {
     command(move |state, dispatch| {
         let mut tr = state.tr();
         if !f(&mut tr) {
@@ -101,6 +143,10 @@ impl Caret {
         let selection = tr.selection();
         let at = selection.cursor()?.clone();
         let depth = at.depth.checked_sub(1).filter(|_| at.parent().is_textblock())?;
+        // A table's cell is no block: it has rules of its own.
+        if at.node(depth).ty().name() != "block" {
+            return None;
+        }
         Some(Caret { offset: at.pos - at.start(at.depth), depth, at })
     }
 
@@ -127,7 +173,7 @@ impl Caret {
     /// The block this one is in, when it is nested.
     fn parent(&self) -> Option<&Node> {
         let depth = self.depth.checked_sub(1).filter(|d| *d > 0)?;
-        Some(self.at.node(depth))
+        Some(self.at.node(depth)).filter(|n| n.ty().name() == "block")
     }
 
     fn is_last_in_parent(&self) -> bool {
@@ -164,11 +210,14 @@ pub(crate) fn line(kind: u32, text: Fragment, checked: bool, color: Option<&serd
     schema().node(name, Some(attrs), text, Vec::new()).expect("a page line")
 }
 
+/// An empty line of its own.
+pub(crate) fn blank() -> Node {
+    fresh(line(style::PARAGRAPH, Fragment::empty(), false, None))
+}
+
 /// A new block; it gets its id when the page is saved.
 pub(crate) fn fresh(body: Node) -> Node {
-    schema()
-        .node("block", None, Fragment::from(vec![body]), Vec::new())
-        .expect("a page block")
+    make("block", Attrs::new(), vec![body])
 }
 
 /// `block` with another body and other children.
@@ -225,7 +274,6 @@ fn enter(tr: &mut Transaction, is_open: &IsOpen) -> bool {
         let plain = line(style::PARAGRAPH, Fragment::empty(), false, color);
         return put(tr, from, to, vec![with(block, plain, kids)], TEXT);
     }
-    let blank = || fresh(line(style::PARAGRAPH, Fragment::empty(), false, None));
     // A closed toggle is not split: a plain line goes under it, or over it from its start.
     if (toggle && !open || kind == style::CALLOUT) && at_end {
         return put(tr, to, to, vec![blank()], TEXT);
@@ -295,21 +343,9 @@ fn divide(tr: &mut Transaction) -> bool {
         return false;
     }
     let look = if text.trim() == "***" { "dots" } else { "line" };
-    let held = Block {
-        content: BlockContent {
-            custom: Some(CustomContent {
-                content_type: "divider".into(),
-                meta: Some([("style".to_owned(), look.to_owned())].into()),
-                data: None,
-            }),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let body = Attrs::from([("blocks".to_owned(), json!([held]))]);
-    let body = schema().node("sealed", Some(body), Fragment::empty(), Vec::new()).expect("a sealed node");
+    let body = insert::node_of(&insert::divider(look)).child(0).clone();
     let divider = with(caret.block(), body, Vec::new());
-    let mut nodes = vec![divider, fresh(line(style::PARAGRAPH, Fragment::empty(), false, None))];
+    let mut nodes = vec![divider, blank()];
     let at = nodes[0].node_size() + TEXT;
     // What was under the line stays, below.
     nodes.extend(children(caret.block()));
@@ -364,9 +400,23 @@ fn backspace(tr: &mut Transaction) -> bool {
         let block = with(caret.block(), plain, children(caret.block()));
         return put(tr, caret.start(), caret.end(), vec![block], TEXT);
     }
-    match body_before(caret.at.doc(), caret.start()) {
+    let doc = caret.at.doc();
+    match body_before(doc, caret.start()) {
         Some((node, start)) if node.is_textblock() => {
-            join(tr, start + 1 + node.content().size(), caret.start())
+            let end = start + 1 + node.content().size();
+            if column_of(doc, start) == column_of(doc, caret.start()) {
+                return join(tr, end, caret.start());
+            }
+            // Text does not cross into a column or out of one, but an empty line goes.
+            if caret.body().content().size() > 0 || caret.block().child_count() > 1 {
+                return true;
+            }
+            let done = tr.delete(caret.start(), caret.end()).is_ok();
+            if done && start < caret.start() {
+                let at = TextSelection::create(tr.doc(), end, None);
+                tr.set_selection(at);
+            }
+            true
         }
         _ => false,
     }
@@ -378,19 +428,33 @@ fn delete(tr: &mut Transaction) -> bool {
         return false;
     };
     match body_after(caret.at.doc(), caret.at.after(caret.at.depth)) {
-        Some((node, start)) if node.is_textblock() => join(tr, caret.at.pos, start - 1),
+        Some((node, start)) if node.is_textblock() => {
+            let doc = caret.at.doc();
+            column_of(doc, start) != column_of(doc, caret.start()) || join(tr, caret.at.pos, start - 1)
+        }
         _ => false,
     }
 }
 
-/// The last line, code or sealed node that starts before `pos`, and where.
+/// The start of the column `pos` is in, if it is in one.
+fn column_of(doc: &Node, pos: usize) -> Option<usize> {
+    let at = doc.resolve(pos).ok()?;
+    (1..=at.depth).rev().find(|d| at.node(*d).ty().name() == "column").map(|d| at.before(d))
+}
+
+/// Whether `node` is what a block is: its line, its code, its table or what is sealed in it.
+fn is_body(node: &Node) -> bool {
+    matches!(node.ty().name(), "line" | "code" | "sealed" | "table")
+}
+
+/// The last body that starts before `pos`, and where.
 fn body_before(doc: &Node, pos: usize) -> Option<(Node, usize)> {
     let mut found = None;
     doc.nodes_between(0, pos, &mut |node, at, _, _| {
-        if at < pos && node.ty().name() != "block" && !node.is_text() {
+        if at < pos && is_body(node) {
             found = Some((node.clone(), at));
         }
-        true
+        !is_body(node)
     });
     found
 }
@@ -398,10 +462,10 @@ fn body_before(doc: &Node, pos: usize) -> Option<(Node, usize)> {
 fn body_after(doc: &Node, pos: usize) -> Option<(Node, usize)> {
     let mut found = None;
     doc.nodes_between(pos, doc.content().size(), &mut |node, at, _, _| {
-        if found.is_none() && at >= pos && node.ty().name() != "block" && !node.is_text() {
+        if found.is_none() && at >= pos && is_body(node) {
             found = Some((node.clone(), at));
         }
-        found.is_none()
+        found.is_none() && !is_body(node)
     });
     found
 }

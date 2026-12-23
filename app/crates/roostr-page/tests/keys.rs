@@ -44,7 +44,7 @@ fn page(lines: &str) -> EditorState {
     }
     let config = EditorStateConfig::new(schema().clone())
         .doc(to_doc(&blocks))
-        .plugins(keys::plugins(Arc::new(|id| id == "b0")));
+        .plugins(keys::plugins(Arc::new(|id| id == "b0"), Arc::new(|_| {})));
     let state = EditorState::create(config).unwrap();
     // The caret, taken out of the text.
     let mut at = None;

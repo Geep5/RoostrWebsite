@@ -1,18 +1,19 @@
-//! What the `/` menu puts in a page, and changes to a table's rows, columns and cells.
+//! What the `/` menu puts in a page, and what a block's menu changes.
 
-use std::collections::HashMap;
 use std::ops::Range;
 
-use nsh_base::rich_editor::model::{Attrs, Fragment, Node};
+use nsh_base::rich_editor::model::{Attrs, Fragment, Node, Slice};
 use nsh_base::rich_editor::state::{TextSelection, Transaction};
 use roostr_core::types::{
     Block, BlockContent, CustomContent, Empty, LayoutContent, TableRowContent, TextContent, layout,
     style,
 };
 use roostr_doc::embed;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::keys::{Caret, TEXT, children, fresh, line, put, ticked, with};
+use crate::columns::{Side, beside};
+use crate::keys::{Caret, TEXT, blank, children, line, put, ticked, with};
+use crate::picks::Picked;
 use crate::schema;
 
 /// The caret's line turned into a line of `kind`; what was typed at `typed` goes.
@@ -40,7 +41,7 @@ fn styled(block: &Node, kind: u32) -> Node {
     with(block, made, children(block))
 }
 
-/// What the menu at a block's side does to it.
+/// What a block's menu does to it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
     Line(u32),
@@ -48,78 +49,283 @@ pub enum Change {
     /// The text's color, "" for its own.
     Ink(&'static str),
     Background(&'static str),
+    /// Takes away the colors, the side it stands at, and bold and the like.
+    Clear,
+    /// Strikes the whole text through; what is struck already is no longer.
+    Strike,
+    /// How a link to an object looks: `text` or `card`.
+    Look(&'static str),
     Duplicate,
     Delete,
 }
 
-/// Changes the block starting at `pos`.
-pub fn change(tr: &mut Transaction, pos: usize, what: Change) -> bool {
-    let Some(block) = tr.doc().node_at(pos).filter(|n| n.ty().name() == "block") else {
-        return false;
-    };
-    let (body, end) = (block.child(0), pos + block.node_size());
-    match what {
-        Change::Line(kind) => body.is_textblock() && put(tr, pos, end, vec![styled(&block, kind)], TEXT),
-        Change::Align(to) => tr.set_node_attribute(pos, "align", json!((to != 0).then_some(to))).is_ok(),
-        Change::Background(to) => tr.set_node_attribute(pos, "background", json!((!to.is_empty()).then_some(to))).is_ok(),
-        Change::Ink(to) => body.is_textblock() && tr.set_node_attribute(pos + 1, "color", json!((!to.is_empty()).then_some(to))).is_ok(),
-        // Read back, the copy is given its own ids.
-        Change::Duplicate => tr.insert(end, block.into()).is_ok(),
-        Change::Delete => {
-            let only = tr.doc().resolve(pos).is_ok_and(|at| at.depth == 0 && at.parent().child_count() == 1);
-            match only {
-                true => put(tr, pos, end, vec![fresh(line(style::PARAGRAPH, Fragment::empty(), false, None))], TEXT),
-                false => tr.delete(pos, end).is_ok(),
-            }
+/// Changes the blocks starting at `at`, as one step.
+pub fn change(tr: &mut Transaction, at: &[usize], what: Change) -> bool {
+    if what == Change::Delete {
+        return remove(tr, at);
+    }
+    let block = |tr: &Transaction, at: usize| tr.doc().node_at(at).filter(|n| n.ty().name() == "block");
+    // All of them struck: the strike goes. Some of them: the rest is struck too.
+    let struck = all_struck(at.iter().filter_map(|at| block(tr, *at)));
+    let mut any = false;
+    // From the last, so the places above stay true.
+    for pos in at.iter().rev() {
+        let Some(block) = block(tr, *pos) else { continue };
+        any |= change_one(tr, *pos, &block, what, struck);
+    }
+    if any && at.len() > 1 && matches!(what, Change::Line(_)) {
+        // Their sizes are as they were.
+        if let Some(picked) = Picked::new(tr.doc(), at) {
+            tr.set_selection(picked);
         }
     }
+    any
+}
+
+/// Whether all the text of `blocks` is struck through.
+pub fn all_struck(mut blocks: impl Iterator<Item = Node>) -> bool {
+    blocks.all(|b| is_struck(b.child(0)))
+}
+
+/// Writes `word` over `from..to`, with the marks of what was there.
+pub fn reword(tr: &mut Transaction, from: usize, to: usize, word: &str) -> bool {
+    let marks = tr.doc().node_at(from).map(|n| n.marks().to_vec()).unwrap_or_default();
+    if tr.replace(from, to, Slice::new(schema().text(word, marks).into(), 0, 0)).is_err() {
+        return false;
+    }
+    let caret = TextSelection::create(tr.doc(), from + length(word), None);
+    tr.set_selection(caret);
+    true
+}
+
+fn is_struck(body: &Node) -> bool {
+    body.content().iter().all(|run| run.marks().iter().any(|m| m.ty().name() == "strike"))
+}
+
+fn change_one(tr: &mut Transaction, pos: usize, block: &Node, what: Change, struck: bool) -> bool {
+    let (body, end) = (block.child(0), pos + block.node_size());
+    let text = body.is_textblock();
+    let set = |tr: &mut Transaction, at: usize, name: &str, value: Value| tr.set_node_attribute(at, name, value).is_ok();
+    match what {
+        Change::Line(kind) => text && put(tr, pos, end, vec![styled(block, kind)], TEXT),
+        Change::Align(to) => set(tr, pos, "align", json!((to != 0).then_some(to))),
+        Change::Background(to) => set(tr, pos, "background", json!((!to.is_empty()).then_some(to))),
+        Change::Ink(to) => text && set(tr, pos + 1, "color", json!((!to.is_empty()).then_some(to))),
+        Change::Clear => {
+            let looks = set(tr, pos, "align", Value::Null) && set(tr, pos, "background", Value::Null);
+            let marks = ["bold", "italic", "strike", "underline", "color", "background"];
+            let end = pos + TEXT + body.content().size();
+            let plain = |tr: &mut Transaction, name: &str| {
+                let mark = schema().mark_type(name).expect("a page mark");
+                tr.remove_mark(pos + TEXT, end, mark.into()).is_ok()
+            };
+            // Links stay: they are more than looks.
+            looks && (!text || (set(tr, pos + 1, "color", Value::Null) && marks.iter().all(|name| plain(tr, name))))
+        }
+        Change::Strike => {
+            let strike = schema().mark_type("strike").expect("a page mark");
+            let (from, to) = (pos + TEXT, pos + TEXT + body.content().size());
+            text && match struck {
+                true => tr.remove_mark(from, to, strike.into()).is_ok(),
+                false => tr.add_mark(from, to, strike.create(None).expect("a strike")).is_ok(),
+            }
+        }
+        Change::Look(to) => {
+            let mut held = body.attrs().get("blocks").cloned().unwrap_or_default();
+            let Some(custom) = held.pointer_mut("/0/content/custom").filter(|c| c["contentType"] == "link") else {
+                return false;
+            };
+            custom["meta"]["style"] = json!(to);
+            set(tr, pos + 1, "blocks", held)
+        }
+        // Read back, the copy is given its own ids.
+        Change::Duplicate => tr.insert(end, block.clone().into()).is_ok(),
+        Change::Delete => unreachable!("removed together"),
+    }
+}
+
+/// Takes the blocks starting at `at` away. A page keeps a line to write on.
+pub fn remove(tr: &mut Transaction, at: &[usize]) -> bool {
+    let mut any = false;
+    for pos in at.iter().rev() {
+        let Some(node) = tr.doc().node_at(*pos) else { continue };
+        let end = pos + node.node_size();
+        let only = tr.doc().resolve(*pos).is_ok_and(|at| at.depth == 0 && at.parent().child_count() == 1);
+        any |= match only {
+            true => put(tr, *pos, end, vec![blank()], TEXT),
+            false => tr.delete(*pos, end).is_ok(),
+        };
+    }
+    any
+}
+
+/// A link that was pasted by itself, and where: what it is can still be chosen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pasted {
+    /// The start of its text, or of its block when it became one.
+    pub at: usize,
+    pub url: String,
+    pub block: bool,
+}
+
+/// What pasting a link alone did.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Paste {
+    /// Nothing: it is pasted as any text.
+    No,
+    /// The selected words link to it.
+    Linked,
+    Put(Pasted),
+}
+
+fn link(url: &str) -> nsh_base::rich_editor::model::Mark {
+    schema().mark("link", Some(Attrs::from([("param".to_owned(), json!(url))]))).expect("a link")
+}
+
+fn length(text: &str) -> usize {
+    text.encode_utf16().count()
 }
 
 /// A link pasted alone: over a selection it links it, on an empty line it becomes the page's
 /// card or player, within a line it is written as a link.
-pub fn paste_link(tr: &mut Transaction, url: &str) -> bool {
-    let link = || schema().mark("link", Some(Attrs::from([("param".to_owned(), json!(url))]))).expect("a link");
+pub fn paste_link(tr: &mut Transaction, url: &str) -> Paste {
     let (from, to) = (tr.selection().from(), tr.selection().to());
+    let body = tr.selection().resolved_from().parent().clone();
+    if !body.is_textblock() || body.ty().name() == "code" {
+        return Paste::No;
+    }
     if from < to {
-        return tr.add_mark(from, to, link()).is_ok();
+        return if tr.add_mark(from, to, link(url)).is_ok() { Paste::Linked } else { Paste::No };
     }
-    let Some(caret) = Caret::of(tr) else { return false };
-    if caret.body().ty().name() == "code" {
+    // A table's cell holds text only.
+    let caret = Caret::of(tr);
+    if let Some(caret) = caret.filter(|c| c.body().content().size() == 0) {
+        let at = if caret.block().child_count() == 1 { caret.start() } else { caret.end() };
+        return match place(tr, from..from, &web(url)) {
+            true => Paste::Put(Pasted { at, url: url.to_owned(), block: true }),
+            false => Paste::No,
+        };
+    }
+    if tr.insert(from, schema().text(url, vec![link(url)]).into()).is_err() {
+        return Paste::No;
+    }
+    let caret = TextSelection::create(tr.doc(), from + length(url), None);
+    tr.set_selection(caret);
+    Paste::Put(Pasted { at: from, url: url.to_owned(), block: false })
+}
+
+/// What a pasted link can be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum As {
+    Player,
+    Card,
+    Link,
+    Text,
+}
+
+/// Makes the pasted link something else.
+pub fn paste_as(tr: &mut Transaction, was: &Pasted, to: As) -> bool {
+    let words = |marked: bool| {
+        let marks = if marked { vec![link(&was.url)] } else { Vec::new() };
+        Fragment::from(vec![schema().text(&was.url, marks)])
+    };
+    let held = match to {
+        As::Player => Some(web(&was.url)),
+        As::Card => Some(custom("bookmark", &[("url", &was.url)])),
+        As::Link | As::Text => None,
+    };
+    let size = length(&was.url);
+    match (was.block, held) {
+        (true, Some(held)) => set_content(tr, was.at, &held[0].content),
+        (true, None) => {
+            let Some(block) = tr.doc().node_at(was.at) else { return false };
+            let line = line(style::PARAGRAPH, words(to == As::Link), false, None);
+            let made = with(&block, line, Vec::new());
+            put(tr, was.at, was.at + block.node_size(), vec![made], TEXT + size)
+        }
+        (false, Some(held)) => {
+            let caret = TextSelection::create(tr.doc(), was.at, None);
+            tr.set_selection(caret);
+            place(tr, was.at..was.at + size, &held)
+        }
+        (false, None) => {
+            let end = was.at + size;
+            tr.replace(was.at, end, Slice::new(words(to == As::Link), 0, 0)).is_ok()
+        }
+    }
+}
+
+/// A line under the one starting at `line`, the first of what is under its block; the caret goes
+/// into it.
+pub fn first_under(tr: &mut Transaction, line: usize) -> bool {
+    let Some(node) = tr.doc().node_at(line) else { return false };
+    let at = line + node.node_size();
+    if tr.insert(at, blank().into()).is_err() {
         return false;
     }
-    if caret.body().content().size() == 0 {
-        return place(tr, from..from, &web(url));
-    }
-    let end = from + url.encode_utf16().count();
-    if tr.insert(from, schema().text(url, vec![link()]).into()).is_err() {
-        return false;
-    }
-    let selection = TextSelection::create(tr.doc(), end, None);
-    tr.set_selection(selection);
+    let caret = TextSelection::create(tr.doc(), at + TEXT, None);
+    tr.set_selection(caret);
     true
 }
 
+/// What the sealed block starting at `at` is.
+pub fn content_of(doc: &Node, at: usize) -> Option<BlockContent> {
+    let sealed = doc.node_at(at + 1).filter(|n| n.ty().name() == "sealed")?;
+    serde_json::from_value(sealed.attrs().get("blocks")?.get(0)?.get("content")?.clone()).ok()
+}
+
+/// Gives the sealed block starting at `at` other content; it stays the block it is.
+pub fn set_content(tr: &mut Transaction, at: usize, content: &BlockContent) -> bool {
+    let body = tr.doc().node_at(at + 1).filter(|n| n.ty().name() == "sealed");
+    let Some(mut held) = body.and_then(|b| b.attrs().get("blocks").cloned()) else { return false };
+    held[0]["content"] = json!(content);
+    tr.set_node_attribute(at + 1, "blocks", held).is_ok()
+}
+
+/// The sealed block with the id `id`: where it starts.
+pub fn find(doc: &Node, id: &str) -> Option<usize> {
+    let mut found = None;
+    doc.descendants(&mut |node, pos, _, _| {
+        if node.ty().name() == "block" && node.attrs().get("id").and_then(Value::as_str) == Some(id) {
+            found = Some(pos);
+        }
+        found.is_none() && !node.is_textblock()
+    });
+    found
+}
+
+/// The node of `held`: a block and everything under it.
+pub fn node_of(held: &[Block]) -> Node {
+    crate::to_doc(held).child(0).clone()
+}
+
 /// Puts `held` (a block and everything under it) where the caret is: in place of an empty line,
-/// else under it. The caret goes to the line below, a new one where there is none.
+/// else under it. The caret goes into a table, else to the line below, a new one where there is
+/// none.
 pub fn place(tr: &mut Transaction, typed: Range<usize>, held: &[Block]) -> bool {
     if tr.delete(typed.start, typed.end).is_err() {
         return false;
     }
     let Some(caret) = Caret::of(tr) else { return false };
-    let body = Attrs::from([("blocks".to_owned(), json!(held))]);
-    let body = schema().node("sealed", Some(body), Fragment::empty(), Vec::new()).expect("a sealed node");
-    let blank = || fresh(line(style::PARAGRAPH, Fragment::empty(), false, None));
-    let sealed = fresh(body);
+    let made = node_of(held);
     let empty = caret.body().content().size() == 0 && caret.block().child_count() == 1;
     let (from, to) = (if empty { caret.start() } else { caret.end() }, caret.end());
-    let at = sealed.node_size() + TEXT;
+    let below = made.node_size() + TEXT;
+    // Block, table, row, cell, line.
+    let at = if held[0].content.table.is_some() { 5 } else { below };
     let up = caret.at.node(caret.depth - 1);
     let next = up.maybe_child(caret.at.index(caret.depth - 1) + 1);
-    let mut nodes = vec![sealed];
+    let mut nodes = vec![made];
     if !next.is_some_and(|b| b.child(0).is_textblock()) {
         nodes.push(blank());
     }
     put(tr, from, to, nodes, at)
+}
+
+/// Puts the blocks of `held`, each by itself, at the `side` of the block starting at `to`.
+pub fn place_beside(tr: &mut Transaction, to: usize, side: Side, held: &[Block]) -> bool {
+    let nodes = held.iter().map(|b| node_of(std::slice::from_ref(b))).collect();
+    beside(tr, nodes, to, side).is_some()
 }
 
 fn custom(kind: &str, meta: &[(&str, &str)]) -> Vec<Block> {
@@ -153,152 +359,39 @@ pub fn file(id: &str, name: &str, mime: &str) -> Vec<Block> {
     custom("file", &[("fileId", id), ("name", name), ("mime", mime)])
 }
 
+/// The place a file will be, while it is on its way: there is no File object yet.
+pub fn arriving(name: &str, mime: &str) -> Vec<Block> {
+    custom("file", &[("mime", mime), ("name", name), ("uploading", "1")])
+}
+
 /// An empty table; its ids are stand-ins until it is saved.
 pub fn table(columns: usize, rows: usize) -> Vec<Block> {
-    let list = |id: &str, kind: u32| Block {
+    let made = |id: &str, content: BlockContent, children_ids: Vec<String>| Block {
         id: id.into(),
-        content: BlockContent { layout: Some(LayoutContent { style: kind }), ..Default::default() },
+        content,
+        children_ids,
         ..Default::default()
     };
-    let mut root = Block { id: "table".into(), ..Default::default() };
-    root.content.table = Some(Empty {});
-    root.children_ids = vec!["columns".into(), "rows".into()];
-    let mut held = vec![root, list("columns", layout::TABLE_COLUMNS), list("rows", layout::TABLE_ROWS)];
-    for c in 0..columns {
-        add_column(&mut held, format!("c{c}"));
+    let list = |id: &str, style: u32, ids: &[String]| {
+        made(id, BlockContent { layout: Some(LayoutContent { style }), ..Default::default() }, ids.to_vec())
+    };
+    let names = |of: &str, n: usize| -> Vec<String> { (0..n).map(|i| format!("{of}{i}")).collect() };
+    let (columns, rows) = (names("c", columns), names("r", rows));
+    let root = BlockContent { table: Some(Empty {}), ..Default::default() };
+    let mut held = vec![
+        made("table", root, vec!["columns".into(), "rows".into()]),
+        list("columns", layout::TABLE_COLUMNS, &columns),
+        list("rows", layout::TABLE_ROWS, &rows),
+    ];
+    for id in &columns {
+        held.push(made(id, BlockContent { table_column: Some(Empty {}), ..Default::default() }, Vec::new()));
     }
-    for r in 0..rows {
-        add_row(&mut held, format!("r{r}"));
+    for row in &rows {
+        let cells: Vec<String> = columns.iter().map(|c| format!("{row}-{c}")).collect();
+        let content = BlockContent { table_row: Some(TableRowContent::default()), ..Default::default() };
+        held.push(made(row, content, cells.clone()));
+        let text = || BlockContent { text: Some(TextContent::default()), ..Default::default() };
+        held.extend(cells.iter().map(|id| made(id, text(), Vec::new())));
     }
     held
-}
-
-/// Puts the blocks in reading order, as a loaded page has them.
-fn in_order(held: &mut Vec<Block>) {
-    let Some(root) = held.first().map(|b| b.id.clone()) else { return };
-    let mut rest: HashMap<String, Block> = held.drain(..).map(|b| (b.id.clone(), b)).collect();
-    let mut next = vec![root];
-    while let Some(id) = next.pop() {
-        if let Some(block) = rest.remove(&id) {
-            next.extend(block.children_ids.iter().rev().cloned());
-            held.push(block);
-        }
-    }
-}
-
-fn list_of(held: &[Block], kind: u32) -> Option<usize> {
-    held.iter().position(|b| b.content.layout.as_ref().is_some_and(|l| l.style == kind))
-}
-
-fn ids(held: &[Block], kind: u32) -> Vec<String> {
-    list_of(held, kind).map(|at| held[at].children_ids.clone()).unwrap_or_default()
-}
-
-pub fn columns(held: &[Block]) -> Vec<String> {
-    ids(held, layout::TABLE_COLUMNS)
-}
-
-pub fn rows(held: &[Block]) -> Vec<String> {
-    ids(held, layout::TABLE_ROWS)
-}
-
-fn cell(row: &str, column: &str) -> Block {
-    let content = BlockContent { text: Some(TextContent::default()), ..Default::default() };
-    Block { id: format!("{row}-{column}"), content, ..Default::default() }
-}
-
-/// Adds a row at the end, `id` naming it.
-pub fn add_row(held: &mut Vec<Block>, id: String) {
-    let Some(list) = list_of(held, layout::TABLE_ROWS) else { return };
-    held[list].children_ids.push(id.clone());
-    let cells: Vec<Block> = columns(held).iter().map(|c| cell(&id, c)).collect();
-    let mut row = Block { id, ..Default::default() };
-    row.content.table_row = Some(TableRowContent::default());
-    row.children_ids = cells.iter().map(|c| c.id.clone()).collect();
-    held.push(row);
-    held.extend(cells);
-    in_order(held);
-}
-
-/// Adds a column at the end, `id` naming it.
-pub fn add_column(held: &mut Vec<Block>, id: String) {
-    let Some(list) = list_of(held, layout::TABLE_COLUMNS) else { return };
-    held[list].children_ids.push(id.clone());
-    for row in rows(held) {
-        let made = cell(&row, &id);
-        if let Some(row) = held.iter_mut().find(|b| b.id == row) {
-            row.children_ids.push(made.id.clone());
-            held.push(made);
-        }
-    }
-    let mut column = Block { id, ..Default::default() };
-    column.content.table_column = Some(Empty {});
-    held.push(column);
-    in_order(held);
-}
-
-pub fn remove_row(held: &mut Vec<Block>, id: &str) {
-    if rows(held).len() < 2 {
-        return;
-    }
-    let cells = held.iter().find(|b| b.id == id).map(|b| b.children_ids.clone()).unwrap_or_default();
-    drop_blocks(held, |b| b == id || cells.iter().any(|c| c == b));
-}
-
-pub fn remove_column(held: &mut Vec<Block>, id: &str) {
-    if columns(held).len() < 2 {
-        return;
-    }
-    let cells: Vec<String> = rows(held).iter().map(|r| format!("{r}-{id}")).collect();
-    drop_blocks(held, |b| b == id || cells.iter().any(|c| c == b));
-}
-
-fn drop_blocks(held: &mut Vec<Block>, gone: impl Fn(&str) -> bool) {
-    held.retain(|b| !gone(&b.id));
-    for block in held {
-        block.children_ids.retain(|c| !gone(c));
-    }
-}
-
-/// Makes a row a header, or a plain one again.
-pub fn flip_header(held: &mut [Block], id: &str) {
-    if let Some(row) = held.iter_mut().find(|b| b.id == id).and_then(|b| b.content.table_row.as_mut()) {
-        row.is_header = (row.is_header != Some(true)).then_some(true);
-    }
-}
-
-pub fn cell_text<'a>(held: &'a [Block], row: &str, column: &str) -> &'a str {
-    let is = |b: &&Block| b.id.strip_prefix(row).and_then(|r| r.strip_prefix('-')) == Some(column);
-    held.iter().find(is).and_then(|b| b.content.text.as_ref()).map_or("", |t| &t.text)
-}
-
-/// Writes a cell; one a table never had is made. Bold and the like stay on what comes before
-/// the first change.
-pub fn set_cell(held: &mut Vec<Block>, row: &str, column: &str, text: &str) {
-    let made = cell(row, column);
-    if !held.iter().any(|b| b.id == made.id) {
-        let Some(row) = held.iter_mut().find(|b| b.id == row) else { return };
-        row.children_ids.push(made.id.clone());
-        held.push(made.clone());
-        in_order(held);
-    }
-    let cell = held.iter_mut().find(|b| b.id == made.id).expect("just made");
-    let content = cell.content.text.get_or_insert_default();
-    let same: usize = content
-        .text
-        .chars()
-        .zip(text.chars())
-        .take_while(|(a, b)| a == b)
-        .map(|(a, _)| a.len_utf16())
-        .sum();
-    if let Some(marks) = &mut content.marks {
-        marks.retain(|m| m.to as usize <= same);
-    }
-    content.text = text.to_owned();
-}
-
-/// Whether `node` is a table's.
-pub fn is_table(node: &Node) -> bool {
-    let first = node.attrs().get("blocks").and_then(|v| v.get(0));
-    first.is_some_and(|b| b["content"].get("table").is_some())
 }
