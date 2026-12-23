@@ -20,8 +20,8 @@ use roostr_views::query::link_name;
 use crate::live::{act, peek, read};
 use crate::props::{Cell, Pick, faint, named_object, picks, plain, popped, written};
 use crate::settings::{hint, line, quiet, says};
-use crate::shell::{listed, token};
-use crate::table::{follow_commits, open};
+use crate::shell::{is_phone, listed, token};
+use crate::table::{follow_commits, getting, open};
 
 /// An object's icon and name; an agent's too, which no list holds.
 pub(crate) fn label(id: &str, s: &State) -> (String, String) {
@@ -148,7 +148,7 @@ pub(crate) fn links(cell: Cell, fixed: bool) -> impl IntoElement {
                 button()
                     .px(px(4.0))
                     .accessibility_label(format!("Unlink {name}"))
-                    .opacity(move || if bad.get() { 1.0_f32 } else { 0.0 })
+                    .opacity(move || if bad.get() || is_phone() { 1.0_f32 } else { 0.0 })
                     .group_hover(|s| s.opacity(1.0))
                     .on_press(move || take(linked.with_untracked(|l| l.iter().filter(|l| **l != gone).cloned().collect())))
                     .child(text("×").text_size(px(12.0)).text_color(|| theme().muted_foreground))
@@ -192,6 +192,7 @@ pub(crate) fn links(cell: Cell, fixed: bool) -> impl IntoElement {
         let kind = peek(|s| create_type(s, &made.rel));
         let what = peek(|s| s.store.types.iter().find(|t| t.key == kind).map(|t| t.name.to_lowercase()));
         let (added, home) = (choose.clone(), space.clone());
+        let of_space = space.clone();
         let make: Rc<dyn Fn(String)> = Rc::new(move |name| {
             let created = act(|s| match kind.as_str() {
                 "agent" => new_agent(&home, &name, tags(&made.object, s), s),
@@ -210,7 +211,8 @@ pub(crate) fn links(cell: Cell, fixed: bool) -> impl IntoElement {
             let linked = linked.get();
             read(|s| candidates(&of, &space, &linked, q, s))
         };
-        picks(all, move |p| choose(p.id), Some((what.unwrap_or_else(|| "object".into()), make)))
+        let list = picks(all, move |p| choose(p.id), Some((what.unwrap_or_else(|| "object".into()), make)));
+        view().child(list).child(getting(of_space))
     });
     view().gap(px(3.0)).child(chips.child(menu)).child(broken).child(says(trouble, true))
 }

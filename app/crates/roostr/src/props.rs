@@ -4,6 +4,8 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use futures::StreamExt as _;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
 use nsh_base::{
     CalendarEntry, CalendarItemKind, Date, OpenChangeReason, PopoverEvent, button, calendar, input,
     popover, theme,
@@ -38,7 +40,7 @@ use crate::shell::{is_phone, menu_line};
 use crate::table::{hue, pill, tick_box};
 
 /// A property of one object, being shown or changed.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(crate) struct Cell {
     pub object: Rc<str>,
     pub rel: Rc<RelationDef>,
@@ -50,11 +52,31 @@ pub(crate) struct Cell {
 }
 
 /// The objects one change goes to, and the value they share.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(crate) struct Bulk {
-    pub ids: Rc<Vec<String>>,
     pub shared: Signal<Option<Value>>,
-    pub trouble: Signal<String>,
+    /// What was changed: the value before, and after.
+    changes: UnboundedSender<(Option<Value>, Value)>,
+}
+
+impl Bulk {
+    /// Writes each change to `ids` once the one before is on all of them: it builds on that.
+    pub(crate) fn new(ids: Rc<Vec<String>>, rel: Rc<RelationDef>, shared: Signal<Option<Value>>, trouble: Signal<String>) -> Self {
+        let (changes, mut changed) = unbounded::<(Option<Value>, Value)>();
+        // To the end, also when the menu is closed.
+        Owner::detached().run(|| {
+            spawn(async move {
+                while let Some((from, to)) = changed.next().await {
+                    let set = peek(|s| roostr_views::bulk::set(ids.to_vec(), (*rel).clone(), from, to, s));
+                    if let Err(why) = set.await {
+                        log::error!("a change to several objects: {why:#}");
+                        trouble.try_set(why.to_string());
+                    }
+                }
+            })
+        });
+        Self { shared, changes }
+    }
 }
 
 impl Cell {
@@ -68,16 +90,9 @@ impl Cell {
 
     pub(crate) fn save(&self, value: Value) {
         if let Some(bulk) = &self.bulk {
-            let (from, trouble) = (bulk.shared.get_untracked(), bulk.trouble);
+            let from = bulk.shared.get_untracked();
             bulk.shared.set(Some(value.clone()));
-            let set = peek(|s| roostr_views::bulk::set(bulk.ids.to_vec(), (*self.rel).clone(), from, value, s));
-            Owner::detached().run(|| {
-                spawn(async move {
-                    if let Err(why) = set.await {
-                        trouble.set(why.to_string());
-                    }
-                })
-            });
+            let _ = bulk.changes.unbounded_send((from, value));
             return;
         }
         act(|s| api::note::set_field(&self.object, &self.rel.key, value, s).detach_and_log_err(&s.rt));
@@ -88,7 +103,14 @@ impl Cell {
     }
 
     pub(crate) fn space(&self) -> String {
-        peek(|s| s.store.object(&self.object).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default())
+        peek(|s| match s.store.object(&self.object) {
+            Some(o) => object_space_id(&s.store, &o.fields),
+            // A cell pressed in a table is there before its whole object.
+            None => {
+                let own = s.store.summary(&self.object).map(|o| o.channel_id.clone());
+                own.filter(|space| !space.is_empty()).unwrap_or_else(|| s.nav.space().to_owned())
+            }
+        })
     }
 }
 
@@ -259,6 +281,9 @@ fn named(icon: String, name: String) -> View {
 fn row(cell: Cell) -> impl IntoElement {
     let icon = peek(|s| relation_emoji(&s.store, &cell.rel, None, s.nav.space())).unwrap_or_default();
     let gone = cell.clone();
+    // What a login's or a computer's software's Status says is found out, not chosen.
+    let told = cell.rel.key == "status"
+        && peek(|s| s.store.object(&cell.object).is_some_and(|o| matches!(&*o.type_key, "credential" | "capability")));
     named(icon, row_label(&cell.rel))
         .group()
         .bg(crate::find::wash(page_find::prop_name(&cell.rel.key)))
@@ -272,10 +297,11 @@ fn row(cell: Cell) -> impl IntoElement {
                 .child(editor(cell.clone()))
                 .child(note(&cell)),
         )
-        .child((!cell.rel.read_only && !cell.locked).then(|| {
+        .child((!cell.rel.read_only && !cell.locked && !told).then(|| {
             button()
                 .accessibility_label(format!("Remove {}", row_label(&cell.rel)))
-                .opacity(0.0)
+                // Nothing hovers on a phone.
+                .opacity(move || if is_phone() { 1.0_f32 } else { 0.0 })
                 .group_hover(|s| s.opacity(1.0))
                 .on_press(move || gone.remove())
                 .child(text("×").text_color(|| theme().muted_foreground))
