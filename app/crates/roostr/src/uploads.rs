@@ -8,6 +8,7 @@ use nsh_base::rich_editor::model::Node;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 use roostr_core::api;
+#[cfg(not(target_family = "wasm"))]
 use roostr_core::create::add_failure_text;
 use roostr_core::types::Block;
 use roostr_page::columns::Side;

@@ -62,6 +62,8 @@ struct Row {
     group: &'static str,
     name: String,
     act: Act,
+    /// It is before the groups: what was right-clicked is asked for most.
+    first: bool,
     /// It is what the block is now.
     on: bool,
     color: Option<&'static str>,
@@ -91,7 +93,8 @@ fn rows(paper: &Paper, menu: &Menu) -> Vec<Row> {
     let word = |node: &Node, name: &str| attr(node, name).as_str().unwrap_or("").to_owned();
     let mut rows = Vec::new();
     let mut add = |group: &'static str, name: String, act: Act, on: bool, color: Option<&'static str>| {
-        rows.push(Row { group, name, act, on, color });
+        let first = group.is_empty() && !matches!(act, Act::Change(_) | Act::Copy | Act::Cut | Act::Paste);
+        rows.push(Row { group, name, act, first, on, color });
     };
     let missed: Option<Word> = menu.pos.and_then(|pos| misspelled(&state, pos));
     if let Some((from, to, word)) = missed {
@@ -226,7 +229,7 @@ fn open(paper: Paper, menu: Menu, side: Side) -> impl IntoElement {
     });
     let many = menu.blocks.len();
     let place = menu.place;
-    let shown = computed(move || {
+    let found = computed(move || {
         let q = query.with(|q| q.trim().to_lowercase());
         let here = group.get();
         let has = |r: &&Row| {
@@ -234,13 +237,14 @@ fn open(paper: Paper, menu: Menu, side: Side) -> impl IntoElement {
         };
         all.iter().filter(has).cloned().collect::<Vec<Row>>()
     });
+    let part = move |first: bool| found.with(|f| f.iter().filter(|r| r.first == first).cloned().collect::<Vec<Row>>());
     let (names, first) = (all_groups(&paper, &menu), (paper.clone(), menu.clone()));
     let take = move |row: Row| {
         close();
         run(&first.0, &first.1, row.act);
         first.0.session.focus();
     };
-    let enter = take.clone();
+    let (enter, early) = (take.clone(), take.clone());
     let groups = move || {
         let plain_page = query.with(|q| q.trim().is_empty()) && group.get().is_empty();
         if plain_page { names.clone() } else { Vec::new() }
@@ -264,7 +268,7 @@ fn open(paper: Paper, menu: Menu, side: Side) -> impl IntoElement {
                         .value(move || query.get())
                         .on_change(move |q: &str| query.set(q.to_owned()))
                         .on_submit(move |_: &str| {
-                            if let Some(row) = shown.with_untracked(|r| r.first().cloned()).filter(|_| !query.get_untracked().trim().is_empty()) {
+                            if let Some(row) = found.with_untracked(|r| r.first().cloned()).filter(|_| !query.get_untracked().trim().is_empty()) {
                                 enter(row);
                             }
                         })
@@ -277,11 +281,12 @@ fn open(paper: Paper, menu: Menu, side: Side) -> impl IntoElement {
                         .h(px(28.0)),
                 )
                 .child(
-                    scroll().max_h(px(360.0)).child(
+                    scroll().max_h(px(440.0)).child(
                         view()
                             .child(when(move || !group.get().is_empty() && query.with(|q| q.trim().is_empty()), move || {
                                 menu_row(move || group.set("")).child(plain(move || SharedString::from(format!("‹ {}", group.get()))))
                             }))
+                            .child(each(move || part(true), |r| r.name.clone(), move |row, _| entry(row.get_untracked(), query, early.clone())))
                             .child(each(groups, |g| g.0, move |g, _| {
                                 let (name, now) = g.get_untracked();
                                 menu_row(move || group.set(name)).justify_between().child(plain(name)).child(
@@ -289,11 +294,11 @@ fn open(paper: Paper, menu: Menu, side: Side) -> impl IntoElement {
                                 )
                             }))
                             .child(each(
-                                move || shown.get(),
+                                move || part(false),
                                 |r| (r.group, r.name.clone()),
                                 move |row, _| entry(row.get_untracked(), query, take.clone()),
                             ))
-                            .child(when(move || shown.with(Vec::is_empty), || {
+                            .child(when(move || found.with(Vec::is_empty), || {
                                 text("Nothing like that here.")
                                     .text_size(px(13.0))
                                     .px(px(8.0))

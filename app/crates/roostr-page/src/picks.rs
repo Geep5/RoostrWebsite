@@ -10,6 +10,7 @@ use nsh_base::rich_editor::state::{
     SelectionBookmark, SelectionRange, TextSelection, Transaction,
 };
 use nsh_base::rich_editor::transform::Mappable;
+use roostr_core::types::style;
 use serde_json::{Value, json};
 
 use crate::columns::topmost;
@@ -219,7 +220,20 @@ impl PluginSpec for Show {
     fn decorations(&self, state: &EditorState) -> Option<DecorationSet> {
         let starts = picked(state);
         let class = BTreeMap::from([("class".to_owned(), json!("bg-primary/20 rounded-md"))]);
-        let mark = |at: &usize| Some(Decoration::node(*at, at + state.doc().node_at(*at)?.node_size(), class.clone()));
-        (!starts.is_empty()).then(|| DecorationSet::create(state.doc(), starts.iter().filter_map(mark).collect()))
+        let mut marks = Vec::new();
+        for at in &starts {
+            let Some(block) = state.doc().node_at(*at) else { continue };
+            marks.push(Decoration::node(*at, at + block.node_size(), class.clone()));
+            // What has a background of its own would hide it.
+            block.descendants(&mut |node, pos, _, _| {
+                let boxed = node.ty().name() == "code" || node.attrs().get("style") == Some(&json!(style::CALLOUT));
+                if boxed {
+                    let from = at + 1 + pos;
+                    marks.push(Decoration::node(from, from + node.node_size(), class.clone()));
+                }
+                !node.is_textblock()
+            });
+        }
+        (!marks.is_empty()).then(|| DecorationSet::create(state.doc(), marks))
     }
 }
