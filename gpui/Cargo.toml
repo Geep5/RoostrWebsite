@@ -18,6 +18,7 @@ roostr-properties = { path = "crates/roostr-properties" }
 roostr-map = { path = "crates/roostr-map" }
 roostr-props = { path = "crates/roostr-props" }
 roostr-files = { path = "crates/roostr-files" }
+roostr-finder = { path = "crates/roostr-finder" }
 roostr-views = { path = "crates/roostr-views" }
 roostr-chat = { path = "crates/roostr-chat" }
 roostr-doc = { path = "crates/roostr-doc" }
