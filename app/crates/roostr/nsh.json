@@ -6,6 +6,19 @@
   "rust": ".",
   "root": "App",
   "theme": "theme.json",
+  "ios": {
+    "infoPlist": {
+      "NSMicrophoneUsageDescription": "Roostr listens while you hold the talk button, to send what you say to Finder."
+    }
+  },
+  "macos": {
+    "infoPlist": {
+      "NSMicrophoneUsageDescription": "Roostr listens while you hold the talk button, to send what you say to Finder."
+    },
+    "entitlements": {
+      "com.apple.security.device.audio-input": true
+    }
+  },
   "window": {
     "title": "Roostr",
     "defaultSize": {

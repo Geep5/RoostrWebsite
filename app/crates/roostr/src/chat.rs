@@ -150,6 +150,15 @@ fn landed(line: &ChatMessage, messages: &[ChatMessage]) -> bool {
 pub(crate) fn chat(id: String) -> impl IntoElement {
     let chat = Chat::open(id);
     ask_harness(&chat);
+    drawn(chat, view())
+}
+
+/// A chat this app answers itself, with `over` between its messages and the composer.
+pub(crate) fn chat_over(id: String, over: impl IntoElement) -> impl IntoElement {
+    drawn(Chat::open(id), over)
+}
+
+fn drawn(chat: Chat, over: impl IntoElement) -> impl IntoElement {
     let messages = chat.messages;
     let rows = chat.clone();
     let opened = signal(HashSet::<String>::new());
@@ -177,6 +186,7 @@ pub(crate) fn chat(id: String) -> impl IntoElement {
             .estimated_item_size(px(72.0))
             .flex_1(),
         )
+        .child(over)
         .child(composer(chat, attached))
 }
 

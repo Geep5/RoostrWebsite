@@ -11,6 +11,7 @@ roostr-core.workspace = true
 roostr-chat.workspace = true
 roostr-doc.workspace = true
 roostr-files.workspace = true
+roostr-finder.workspace = true
 roostr-nostr.workspace = true
 roostr-map.workspace = true
 roostr-props.workspace = true
@@ -57,4 +58,5 @@ web-sys = { version = "0.3", features = [
 [dev-dependencies]
 nsh-engine.workspace = true
 nsh-testing.workspace = true
+roostr-finder = { workspace = true, features = ["fake"] }
 ureq = { version = "3", default-features = false, features = ["json"] }

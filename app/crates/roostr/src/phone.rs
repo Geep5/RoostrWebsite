@@ -7,8 +7,8 @@ use roostr_core::State;
 use roostr_core::nav::{Route, navigate};
 
 use crate::live::{act, read};
-use crate::shell::{icon, listed, token};
-use crate::{chat, page, props};
+use crate::shell::{icon, listed, token, tool};
+use crate::{chat, finder, page, props};
 
 /// A page over the spaces.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -114,6 +114,7 @@ fn header(title: impl Fn() -> String + 'static) -> impl IntoElement {
                 .child(text("‹").text_size(px(26.0)).text_color(|| theme().primary))
         }))
         .child(text(title).font_weight(FontWeight::SEMIBOLD).number_of_lines(1).flex_1())
+        .child(when(|| stack().with(|s| s.0.len() < 2), ways_in))
 }
 
 fn row(shown: impl Fn() -> (String, String) + Clone + 'static, open: impl Fn() + 'static) -> impl IntoElement {
@@ -143,7 +144,7 @@ fn spaces() -> NavPage {
             s.store.ordered_spaces().into_iter().map(row).collect::<Vec<_>>()
         })
     });
-    nav_page().title("Spaces").header(header(|| "Spaces".to_owned())).child(
+    nav_page().title("Spaces").header(header(|| "Spaces".to_owned())).header_right(ways_in()).child(
         scroll().flex_1().bg(|| token("gutter")).child(rows().child(each(
             spaces,
             |c| c.0.clone(),
@@ -168,7 +169,7 @@ fn home(space: String) -> NavPage {
             pins.into_iter().filter(|id| s.store.summary(id).is_some()).collect::<Vec<_>>()
         })
     });
-    nav_page().title(move || SharedString::from(titled())).header(header(name)).child(
+    nav_page().title(move || SharedString::from(titled())).header(header(name)).header_right(ways_in()).child(
         scroll().flex_1().bg(|| token("gutter")).child(rows().child(each(pins, Clone::clone, |pin, _| {
             row(move || read(|s| listed(&pin.get(), s)), move || {
                 let id = pin.get_untracked();
@@ -176,6 +177,11 @@ fn home(space: String) -> NavPage {
             })
         }))),
     )
+}
+
+/// What the spaces and a space's home open from their header.
+fn ways_in() -> impl IntoElement {
+    tool("🧭", "Finder", finder::toggle)
 }
 
 /// What a page's header says: the object's name.

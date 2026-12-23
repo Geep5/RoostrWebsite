@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpListener;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Result, anyhow};
@@ -96,11 +96,15 @@ impl Vault {
         metas.map(|m| (m["author"].clone(), m["text"].clone())).collect()
     }
 
-    /// An app on this vault, Finder's register done.
+    /// An app on this vault, its tabs and settings its own.
     pub fn state(&self) -> State {
-        let mut s = State::new(Arc::new(self.clone()), None);
-        crate::register(&mut s);
-        s
+        static OWN: Once = Once::new();
+        OWN.call_once(|| {
+            let kept = std::env::temp_dir().join(format!("roostr-finder-test-{}.json", std::process::id()));
+            // SAFETY: set once, before any app of this test binary reads it.
+            unsafe { std::env::set_var("ROOSTR_UI_STATE", kept) };
+        });
+        State::new(Arc::new(self.clone()), None)
     }
 
     fn write(&self, action: &str, params: &JsonMap) -> Result<JsonMap> {

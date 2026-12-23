@@ -9,6 +9,7 @@ mod composer;
 mod controls;
 mod cover;
 mod files;
+mod finder;
 mod gate;
 mod graph;
 mod handle;

@@ -22,7 +22,9 @@ struct App {
 impl App {
     fn new() -> Self {
         let vault = Vault::new();
-        Self { s: vault.state(), vault }
+        let mut s = vault.state();
+        crate::register(&mut s);
+        Self { s, vault }
     }
 
     /// Finder open on a session.

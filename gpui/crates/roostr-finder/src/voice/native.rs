@@ -281,7 +281,8 @@ async fn run(sound: &Arc<Sound>, key: &str, session: Json, mut queue: UnboundedR
 type Socket = WebSocketStream<ClientStream<TcpStream>>;
 
 async fn connect(url: &str, key: &str) -> Result<Socket> {
-    // Which cryptography TLS uses, where nothing chose yet.
+    // Which cryptography TLS uses, where nothing chose yet: the same as roostr-nostr's relays.
+    #[allow(deprecated)]
     let _ = ring::default_provider().install_default();
     let mut request = url.into_client_request()?;
     let bearer = format!("Bearer {key}").parse().context("The OpenAI key isn't valid text.")?;
@@ -482,6 +483,8 @@ mod tests {
                 let loud = BASE64.encode([1u8; 8]);
                 tell(&mut socket, json!({ "type": "session.output_audio.delta", "delta": loud })).await;
                 tell(&mut socket, json!({ "type": "session.input_transcript.delta", "delta": "hi" })).await;
+                assert_eq!(told.next().await, Some(Event::Started));
+                assert_eq!(told.next().await, Some(Event::Heard("hi".into())));
                 out.unbounded_send(Out::Send(wire::result("Done.", "d1"))).unwrap();
                 out.unbounded_send(Out::Close).unwrap();
                 let mut last = Vec::new();
@@ -496,8 +499,6 @@ mod tests {
             ended.unwrap();
         });
         assert_eq!(sound.speaker.lock().queue.len(), 4, "the voice's sound goes to the speaker");
-        assert_eq!(told.try_recv().unwrap(), Event::Started);
-        assert_eq!(told.try_recv().unwrap(), Event::Heard("hi".into()));
     }
 
     async fn heard(socket: &mut WebSocketStream<TcpStream>) -> Json {
