@@ -5,7 +5,7 @@ mod store;
 
 use std::time::Duration;
 
-use nsh_core::geometry::{Point, px};
+use nsh_core::geometry::{Point, px, size};
 use nsh_testing::{DragOptions, Headless};
 use serde_json::{Value, json};
 
@@ -102,4 +102,18 @@ fn run(store: &Store, pin: &str, one: &str, two: &str) {
     app.wait_for_gone("label:Space name", SOON).unwrap();
     app.press("label:Settings").unwrap();
     app.wait_for_within("id:settings", SOON).unwrap();
+
+    // A wide window made as narrow as Roostr Ext's side panel keeps its page, under a header of
+    // ours, and everything fits.
+    let mut app = store::app(two);
+    app.wait_for_within("label:Page", SOON).unwrap();
+    app.set_viewport(size(px(340.0), px(700.0))).unwrap();
+    app.wait_for_within("label:Chat, 1 message", SOON).unwrap();
+    app.press("label:Back").unwrap();
+    app.wait_for_within("label:New object", SOON).unwrap();
+    let wide = app.screen().layout_nodes().into_iter().filter(|n| n.text.is_some());
+    let over: Vec<_> = wide.filter(|n| n.bounds.right().0 > 340.0).map(|n| n.text).collect();
+    assert!(over.is_empty(), "wider than the window: {over:?}");
+    app.press_keys(&["mod+k"]).unwrap();
+    app.wait_for_within("label:Search this space", SOON).unwrap();
 }

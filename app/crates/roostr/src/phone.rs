@@ -192,7 +192,10 @@ fn back() {
 /// A page with its name and its buttons: in the phone's own bar, or in ours where there is none.
 fn bar(title: impl Fn() -> String + Clone + 'static, tools: impl IntoElement) -> NavPage {
     let shown = title.clone();
-    let page = nav_page().title(move || SharedString::from(shown()));
+    let page = nav_page()
+        .title(move || SharedString::from(shown()))
+        .header_style_with(|s| s.bg(|| theme().background))
+        .header_shadow_visible(false);
     if matches!(os(), Os::Ios | Os::Android) { page.header_right(tools) } else { page.header(header(title, tools)) }
 }
 
@@ -589,6 +592,27 @@ mod tests {
         app.wait_for("Synced 1").unwrap();
         app.press("role:button").unwrap();
         app.wait_for("Synced 2").unwrap();
+    }
+
+    /// Two pages, and the edge that goes back.
+    #[component]
+    fn TwoPages() -> impl IntoElement {
+        crate::live::start(State::unopened());
+        stack().set(Stack(vec![Screen::Home("s".to_owned()), Screen::Graph(None)]));
+        view().flex_1().child(text(|| format!("{} open", stack().with(|s| s.0.len())))).child(edge())
+    }
+
+    #[test]
+    fn a_finger_from_the_edge_goes_back_on_the_web() {
+        let config = EngineConfig { viewport: size(px(390.0), px(844.0)), ..EngineConfig::new(Root::of::<TwoPages>()) };
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("2 open").unwrap();
+        // Up and down is no way back, nor is a little.
+        app.drag("id:edge", point(px(90.0), px(200.0)), DragOptions::default()).unwrap();
+        app.drag("id:edge", point(px(30.0), px(0.0)), DragOptions::default()).unwrap();
+        app.wait_for("2 open").unwrap();
+        app.drag("id:edge", point(px(160.0), px(10.0)), DragOptions::default()).unwrap();
+        app.wait_for("1 open").unwrap();
     }
 
     fn to(route: Route) -> Place {
