@@ -21,16 +21,16 @@ use rune::{KeyEvent, Live, TextEdit};
 
 use crate::attachments::{Attachment, ChatFile};
 use crate::chat::{
-    ChatMessage, DISCUSSION, chat_messages, is_legacy_exchange, object_chat_messages,
-    reply_recipients, unique_endpoints,
+    ChatMessage, DISCUSSION, chat_messages, object_chat_messages,
 };
 use crate::drafts::{load_draft, save_draft};
 pub(crate) use roostr_chat::compose::*;
+use roostr_chat::exchange::{Answer, Thread, audience, private_to};
 pub(crate) use roostr_chat::presence::*;
 use roostr_chat::reactions::PendingReaction;
 use crate::live::LiveRuns;
 use crate::reactions::{Hold, ReactBar};
-use crate::threads::{ObjectAgentOption, endpoint_name, load_object_agents, seed_tags};
+use crate::threads::{ObjectAgentOption, load_object_agents, seed_tags};
 
 /// The green that object links and `!object` tags are tinted with.
 pub(crate) const OBJECT_GREEN: u32 = 0x2ea043;
@@ -596,39 +596,12 @@ impl Disc {
             .flatten()
             .find(|c| c.id == thread)
             .cloned();
-        self.legacy = is_legacy_exchange(&object, thread);
-        // The object's one chat (__discussion__) is a discussion even though it shows
-        // envelopes: tagging sends one, an untagged line stays a chat line. Only an opened
-        // exchange thread is reply-to-all.
-        self.is_exchange = thread != DISCUSSION
-            && (self.legacy
-                || self.conversation.as_ref().is_some_and(|c| c.kind == "a2a")
-                || messages.iter().any(|m| m.mailbox.is_some()));
-        let closed = self.conversation.as_ref().is_some_and(|c| c.closed);
-        self.read_only = self.legacy
-            || (self.is_exchange && closed)
-            || (thread != DISCUSSION && self.conversation.is_none() && messages.is_empty());
-        self.members = unique_endpoints(
-            messages
-                .iter()
-                .filter_map(|m| m.mailbox.as_ref())
-                .flat_map(|e| {
-                    std::iter::once(&e.message.sender).chain(e.message.recipients.iter())
-                }),
-        );
-        self.exchange_title = self
-            .conversation
-            .as_ref()
-            .map(|c| c.title.clone())
-            .filter(|t| !t.is_empty())
-            .or_else(|| {
-                messages
-                    .iter()
-                    .find_map(|m| m.mailbox.as_ref())
-                    .map(|e| e.message.title.clone())
-                    .filter(|t| !t.is_empty())
-            })
-            .unwrap_or_else(|| "Exchange".into());
+        let facts = Thread::of(&object, thread, &messages);
+        self.legacy = facts.legacy;
+        self.is_exchange = facts.exchange;
+        self.read_only = facts.read_only;
+        self.members = facts.members;
+        self.exchange_title = facts.title;
         let previous = std::mem::replace(&mut self.messages, Rc::new(messages));
         // A reply that landed ends the run that wrote it.
         s.slot::<LiveRuns>()
@@ -1028,23 +1001,7 @@ impl Disc {
     }
 
     pub(crate) fn member_name(&self, endpoint: &AgentEndpoint, store: &Store) -> String {
-        if let Some(object) = &self.object
-            && endpoint.object_id == object.id
-        {
-            let object_name = if object.name().is_empty() {
-                "This object".to_string()
-            } else {
-                object.name().to_string()
-            };
-            let agent_name = store.agent(&endpoint.agent_id).map(|a| a.name.clone());
-            return match agent_name {
-                Some(agent) if !agent.is_empty() && agent != object_name => {
-                    format!("{object_name} · {agent}")
-                }
-                _ => object_name,
-            };
-        }
-        endpoint_name(store, endpoint)
+        roostr_chat::exchange::member_name(endpoint, self.object.as_deref(), store)
     }
 
     /// Emoji avatar for an author, when it has one. An agent always has one: its own icon,
@@ -1081,46 +1038,28 @@ impl Disc {
     }
 
     pub(crate) fn reply_all(&self) -> Vec<AgentEndpoint> {
-        let responder = AgentEndpoint {
-            object_id: self.object_id.clone(),
-            agent_id: String::new(),
-        };
-        self.reply_message()
-            .map(|m| reply_recipients(&m, &responder))
-            .unwrap_or_default()
+        self.heard_by("")
     }
 
     pub(crate) fn audience(&self) -> Vec<AgentEndpoint> {
-        let all = self.reply_all();
-        if self.private_recipient.is_empty() {
-            all
-        } else {
-            all.into_iter()
-                .filter(|e| e.object_id == self.private_recipient)
-                .collect()
-        }
+        self.heard_by(&self.private_recipient)
+    }
+
+    fn heard_by(&self, private: &str) -> Vec<AgentEndpoint> {
+        self.reply_message()
+            .map(|m| audience(&m, &self.object_id, private))
+            .unwrap_or_default()
     }
 
     pub(crate) fn start_reply(&mut self, message_id: &str, privately: bool) {
         self.reply_to = message_id.to_string();
-        let target = self
+        self.private_recipient = self
             .message(message_id)
             .and_then(|m| m.mailbox.as_ref())
-            .map(|e| e.message.clone());
-        self.private_recipient = match (privately, target) {
-            (true, Some(target)) => {
-                let responder = AgentEndpoint {
-                    object_id: self.object_id.clone(),
-                    agent_id: String::new(),
-                };
-                reply_recipients(&target, &responder)
-                    .into_iter()
-                    .find(|e| e.object_id == target.sender.object_id)
-                    .map(|e| e.object_id)
-                    .unwrap_or_default()
-            }
-            _ => String::new(),
-        };
+            .filter(|_| privately)
+            .and_then(|e| private_to(&e.message, &self.object_id))
+            .unwrap_or_default()
+            .to_string();
         self.edit.focused = true;
     }
 
@@ -1540,52 +1479,18 @@ impl Disc {
                 )));
                 return;
             };
-            let title = if self.private_recipient.is_empty() {
-                self.exchange_title.clone()
-            } else {
-                format!("Private: {}", self.exchange_title)
-            };
-            let parent_id = if reply.is_empty() {
-                reply_message.id.clone()
-            } else {
-                reply.clone()
-            };
-            let audience = self.audience();
-            let recipients =
-                unique_endpoints(audience.iter().chain(mentions.iter().map(|o| &o.endpoint)));
-            let exchange_id = if self.private_recipient.is_empty() {
-                reply_message.exchange_id.clone()
-            } else {
-                uuid::Uuid::new_v4().to_string()
-            };
-            let reuse = self.pending_send.as_ref().is_some_and(|p| {
-                p.text == text
-                    && p.reply_to == parent_id
-                    && p.title == title
-                    && p.request_reply == self.request_reply
-                    && p.recipients == recipients
-            });
-            if !reuse {
-                self.pending_send = Some(AgentMessage {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    exchange_id,
-                    sender: AgentEndpoint {
-                        object_id: self.object_id.clone(),
-                        agent_id: String::new(),
-                    },
-                    recipients,
-                    text,
-                    reply_to: parent_id,
-                    sent_at: chrono::Utc::now().timestamp_millis(),
-                    title,
-                    request_reply: self.request_reply,
-                    historical: false,
-                    operation: String::new(),
-                    author: String::new(),
-                    unknown: None,
-                });
+            let tagged: Vec<AgentEndpoint> = mentions.iter().map(|o| o.endpoint.clone()).collect();
+            let message = Answer {
+                to: &reply_message,
+                from: &self.object_id,
+                title: &self.exchange_title,
+                private: &self.private_recipient,
+                tagged: &tagged,
+                text,
+                ask: self.request_reply,
             }
-            let message = self.pending_send.clone().expect("pending send");
+            .message(self.pending_send.as_ref());
+            self.pending_send = Some(message.clone());
             let task = roostr_core::api::mailbox::send(&message, s);
             let key = self.key.clone();
             s.rt.spawn(async move |cx| {

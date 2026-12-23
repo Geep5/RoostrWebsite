@@ -31,7 +31,7 @@ fn a_table_shows_its_rows_ticks_a_box_and_follows_other_devices() {
         assert_eq!(rows[rows.len() - 2..], ["Row two (throwaway)", "Row one (throwaway)"]);
 
         // The first row's box.
-        app.press("label:done >> nth=0").unwrap();
+        app.press("label:Done >> nth=0").unwrap();
         let done = || store.call(&format!("/api/objects/{two}"), None)["fields"]["done"]["boolValue"] == json!(true);
         for _ in 0..60 {
             if done() {

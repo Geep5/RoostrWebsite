@@ -146,6 +146,7 @@ pub(crate) fn handle(session: EditorSession, side: Side) -> impl IntoElement {
                 .rounded(px(5.0))
                 .hover(|s| s.bg(|| theme().accent))
                 .label("Block")
+                .tooltip(crate::tips::says(|| "Press for the menu, drag to move".to_owned()))
                 // The page around it takes touches too: this one is the grip's from the start.
                 // Still, it opens the menu; once it moves, it carries the block.
                 .claim_touches(TouchClaim::on_start())
@@ -284,6 +285,7 @@ fn marks(session: EditorSession, revision: Signal<u32>, linking: Signal<bool>) -
             .rounded(px(6.0))
             .hover(|s| s.bg(|| theme().accent))
             .accessibility_label(name)
+            .tooltip(crate::tips::tip(name))
             .child(text(label).text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD))
     };
     let row = MARKS.into_iter().fold(view().flex_row().gap(px(2.0)), |row, (label, mark, name)| {

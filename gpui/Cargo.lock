@@ -565,14 +565,18 @@ version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6ab5b7664abf9ccae07576888c72bc93750c7090c1ff4ffee9317cc05d11618"
 dependencies = [
+ "async-net",
  "atomic-waker",
  "futures-core",
  "futures-io",
+ "futures-rustls",
  "futures-task",
  "futures-util",
  "log",
  "pin-project-lite",
+ "rustls-pki-types",
  "tungstenite",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -4887,9 +4891,11 @@ dependencies = [
  "roostr-core",
  "roostr-discussion",
  "roostr-editor",
+ "roostr-finder",
  "roostr-graph",
  "roostr-host",
  "roostr-properties",
+ "roostr-props",
  "roostr-rt",
  "roostr-sets",
  "roostr-settings",
@@ -4912,6 +4918,7 @@ dependencies = [
  "roostr-rt",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -4921,24 +4928,15 @@ dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
  "async-io",
- "async-net",
- "async-tungstenite",
  "base64 0.22.1",
- "block2 0.6.2",
  "chrono",
- "cpal",
  "dirs",
  "fancy-regex",
  "futures",
- "futures-rustls",
  "getrandom 0.2.17",
  "hex",
  "js-sys",
  "log",
- "objc2 0.6.5",
- "objc2-av-foundation",
- "objc2-avf-audio",
- "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
  "regex",
@@ -4956,7 +4954,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
- "webpki-roots",
 ]
 
 [[package]]
@@ -5086,6 +5083,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "roostr-finder"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-io",
+ "async-net",
+ "async-tungstenite",
+ "base64 0.22.1",
+ "block2 0.6.2",
+ "cpal",
+ "futures",
+ "futures-rustls",
+ "log",
+ "objc2 0.6.5",
+ "objc2-av-foundation",
+ "objc2-avf-audio",
+ "objc2-foundation 0.3.2",
+ "parking_lot",
+ "roostr-chat",
+ "roostr-core",
+ "roostr-rt",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-time",
+]
+
+[[package]]
 name = "roostr-graph"
 version = "0.1.0"
 dependencies = [
@@ -5122,34 +5147,29 @@ dependencies = [
 name = "roostr-ios"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "block2 0.6.2",
  "dispatch2",
  "env_logger",
  "futures",
- "hex",
  "log",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
- "objc2-photos-ui",
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit 0.3.2",
- "objc2-uniform-type-identifiers 0.3.2",
  "objc2-user-notifications 0.3.2",
  "parking_lot",
  "roostr-app",
  "roostr-core",
  "roostr-engine",
  "roostr-host",
+ "roostr-phone",
  "roostr-replica",
- "roostr-replica-store",
  "roostr-rt",
+ "roostr-sheets",
  "roostr-shell",
  "roostr-ui",
  "rune",
- "security-framework",
- "serde_json",
  "unicode-segmentation",
 ]
 
@@ -5196,15 +5216,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "roostr-phone"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "block2 0.6.2",
+ "futures",
+ "hex",
+ "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications 0.3.2",
+ "parking_lot",
+ "roostr-core",
+ "roostr-engine",
+ "roostr-replica",
+ "roostr-replica-store",
+ "security-framework",
+ "serde_json",
+]
+
+[[package]]
 name = "roostr-properties"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "chrono",
  "futures",
  "iana-time-zone",
- "image",
  "log",
  "parking_lot",
  "regex",
@@ -5213,6 +5252,7 @@ dependencies = [
  "roostr-props",
  "roostr-rt",
  "roostr-ui",
+ "roostr-views",
  "rune",
  "serde",
  "serde_json",
@@ -5224,8 +5264,11 @@ name = "roostr-props"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "iana-time-zone",
+ "image",
+ "regex",
  "roostr-core",
  "roostr-rt",
  "serde",
@@ -5342,6 +5385,25 @@ dependencies = [
  "serde",
  "serde_json",
  "web-time",
+]
+
+[[package]]
+name = "roostr-sheets"
+version = "0.1.0"
+dependencies = [
+ "block2 0.6.2",
+ "dispatch2",
+ "futures",
+ "log",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-photos-ui",
+ "objc2-ui-kit 0.3.2",
+ "objc2-uniform-type-identifiers 0.3.2",
+ "parking_lot",
+ "roostr-core",
+ "roostr-rt",
 ]
 
 [[package]]
@@ -6982,6 +7044,8 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.10.3",
+ "rustls",
+ "rustls-pki-types",
  "sha1",
  "thiserror 2.0.21",
 ]

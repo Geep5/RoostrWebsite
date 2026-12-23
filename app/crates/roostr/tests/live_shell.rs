@@ -24,7 +24,17 @@ fn kept(id: &str) -> Value {
 fn columns_and_the_sidebar_fold_and_a_link_is_looked_at() {
     let (store, space) = Store::open();
     let page = store.make(&space, "Shell test (throwaway)", "page", json!({}));
-    store.with(&[&page], || {
+    let talk = store.make(&space, "Talk test (throwaway)", "chat", json!({}));
+    store.mutate(json!({ "action": "chat_post", "object_id": page, "text": "a word" }));
+    store.with(&[&page, &talk], || {
+        // An object that is a chat has its page for it, and no second one beside it.
+        let mut app = store::app(&talk);
+        app.wait_for("id:column-properties").unwrap();
+        app.wait_for("label:Message").unwrap();
+        app.wait_for_gone("id:column-chat", SOON).unwrap();
+        assert!(!app.shows("label:Show chat"));
+        drop(app);
+
         let mut app = store::app(&page);
         app.wait_for("id:column-chat").unwrap();
         app.wait_for("id:column-properties").unwrap();
@@ -33,8 +43,18 @@ fn columns_and_the_sidebar_fold_and_a_link_is_looked_at() {
         // One folded: the other offers it back.
         app.press("label:Hide chat").unwrap();
         app.wait_for_gone("id:column-chat", SOON).unwrap();
+        app.wait_for("id:column-properties >> text:1").unwrap();
         app.press("id:column-properties >> label:Show chat").unwrap();
         app.wait_for("id:column-chat").unwrap();
+
+        // What a sign does is said when the pointer rests on it.
+        assert!(!app.shows("text:Attach files"));
+        app.hover("label:Attach files").unwrap();
+        app.wait_for_within("text:Attach files", SOON).unwrap();
+        app.press("label:Finder").unwrap();
+        app.wait_for("label:Hold to talk").unwrap();
+        app.press("label:Finder").unwrap();
+        app.wait_for_gone("label:Hold to talk", SOON).unwrap();
 
         // Dragged wider by its side, and kept.
         app.set_viewport(size(px(1800.0), px(900.0))).unwrap();

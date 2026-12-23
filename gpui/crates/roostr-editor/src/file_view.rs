@@ -22,61 +22,10 @@ use roostr_ui::{
 use rune::{Color, Cursor, El, SurfaceFit, col, el, row, text};
 
 use crate::files;
-
-/// Text previews stop here; the download is always the whole file.
-const TEXT_PREVIEW_BYTES: usize = 200 * 1024;
+use crate::files::preview::{Kind, TEXT_BYTES, drawable_image, kind_of as preview_kind, text_of};
 
 /// The window's height when no layout has been seen yet.
 const FALLBACK_WINDOW_H: f32 = 900.;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Image,
-    Video,
-    Audio,
-    Pdf,
-    Text,
-    None,
-}
-
-fn preview_kind(t: &str) -> Kind {
-    let t = t.to_lowercase();
-    let t = t.split(';').next().unwrap_or("").trim().to_string();
-    if t.starts_with("image/") {
-        Kind::Image
-    } else if t.starts_with("video/") {
-        Kind::Video
-    } else if t.starts_with("audio/") {
-        Kind::Audio
-    } else if t == "application/pdf" {
-        Kind::Pdf
-    } else if t.starts_with("text/") || t == "application/json" || t.ends_with("+json") {
-        Kind::Text
-    } else {
-        Kind::None
-    }
-}
-
-/// Image types the app draws (GPUI's `ImageFormat::from_mime_type`).
-pub(crate) fn drawable_image(mime: &str) -> bool {
-    matches!(
-        mime.to_ascii_lowercase()
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim(),
-        "image/png"
-            | "image/jpeg"
-            | "image/jpg"
-            | "image/webp"
-            | "image/gif"
-            | "image/svg+xml"
-            | "image/bmp"
-            | "image/tiff"
-            | "image/x-icon"
-            | "image/vnd.microsoft.icon"
-    )
-}
 
 /// The window's size from the last layout (`window.viewport_size()`):
 /// every Roostr view ends in `roostr_ui::root`, keyed `kit-root`.
@@ -241,9 +190,7 @@ fn load(s: &mut State, object_id: &str, force: bool) {
         let (bytes, fetched) = files::fetch_file_blob(&fields, &relays, harness.as_deref()).await?;
         // The object's MIME wins over whatever the transfer labelled it.
         let kind = if mime.is_empty() { fetched } else { mime };
-        let text = (preview_kind(&kind) == Kind::Text).then(|| {
-            String::from_utf8_lossy(&bytes[..bytes.len().min(TEXT_PREVIEW_BYTES)]).into_owned()
-        });
+        let text = text_of(&kind, &bytes);
         anyhow::Ok((bytes, kind, text))
     });
     let oid = object_id.to_string();
@@ -607,10 +554,10 @@ pub fn file_view(
                                 .build(t),
                             ),
                         );
-                        if size > TEXT_PREVIEW_BYTES as f64 {
+                        if size > TEXT_BYTES as f64 {
                             sec = sec.child(muted(format!(
                                 "Showing the first {} - download for the rest.",
-                                files::human_size(TEXT_PREVIEW_BYTES as f64)
+                                files::human_size(TEXT_BYTES as f64)
                             )));
                         }
                     }
@@ -722,22 +669,4 @@ pub fn file_view(
             .item(key("STORED ON", stored_line), stored, 1)
             .build(t),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn previews_follow_the_mime_type() {
-        assert!(preview_kind("image/png") == Kind::Image);
-        assert!(preview_kind("Text/Plain; charset=utf-8") == Kind::Text);
-        assert!(preview_kind("application/ld+json") == Kind::Text);
-        assert!(preview_kind("application/pdf") == Kind::Pdf);
-        assert!(preview_kind("audio/mpeg") == Kind::Audio);
-        assert!(preview_kind("video/mp4") == Kind::Video);
-        assert!(preview_kind("application/zip") == Kind::None);
-        assert!(drawable_image("image/jpeg"));
-        assert!(!drawable_image("image/heic"));
-    }
 }

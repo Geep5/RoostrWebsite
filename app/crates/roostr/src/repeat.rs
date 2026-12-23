@@ -269,6 +269,7 @@ fn times(draft: Draft) -> impl IntoElement {
                         row = row.child(
                             button()
                                 .accessibility_label("Remove time")
+                                .tooltip(crate::tips::tip("Remove time"))
                                 .on_press(move || draft.update(|d| rule::remove_time(d, k, n)))
                                 .child(text("×").text_color(|| theme().muted_foreground)),
                         );

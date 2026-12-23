@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use nsh_base::{ColorPickerEvent, button, color_area, color_picker, color_slider, dialog, input, theme};
-use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
 use roostr_account::compare::compare;
 use roostr_account::export::{ExportFormat, export_all};
@@ -23,6 +22,7 @@ use roostr_core::{Backend as _, State, api, io, lite_ui, profile};
 use roostr_replica::remote::{FIND_TIMEOUT, Remote};
 use serde_json::{Value as Json, json};
 
+use crate::files::{self, Want};
 use crate::fonts::{self, FONTS};
 use crate::live::{Typed, act, peek, read};
 use crate::props::{Pick, picks, popped};
@@ -288,12 +288,9 @@ fn profile_section() -> impl IntoElement {
         });
     };
     let choose = move || {
-        let mut request = FilePickRequest::default();
-        request.limit = 1;
-        let picked = pick_files(request);
         spawn(async move {
-            let Some(file) = picked.await.into_iter().next() else { return };
-            match image_to_avatar(file.data.bytes()) {
+            let Some(file) = files::choose(Want::Picture).await.into_iter().next() else { return };
+            match image_to_avatar(&file.bytes) {
                 Ok(data) => save(profile::patch("picture", &data)),
                 Err(why) => state.set(why.to_string()),
             }

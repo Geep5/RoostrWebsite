@@ -19,7 +19,7 @@ use crate::live::{act, later, peek, read};
 use crate::palette::{self, Palette};
 use crate::sidebar::{Carried, dropping, ghost};
 use crate::tips::{self, tip};
-use crate::{chat, find, gate, install, join, page, props, settings, sidebar, sync_dot, tabs};
+use crate::{chat, find, finder, gate, install, join, page, props, settings, sidebar, sync_dot, tabs};
 
 const RAIL: &str = "rail-width";
 /// The spaces' width with their icons alone, and the most it takes with their names.
@@ -46,7 +46,7 @@ pub(crate) fn shell() -> impl IntoElement {
                 when(ready, || {
                     // Roostr Ext's side panel has its own header over the chat it frames.
                     when(|| read(roostr_core::launch::chat_alone), chat_alone)
-                        .otherwise(|| when(is_phone, crate::phone::phone).otherwise(workspace))
+                        .otherwise(|| view().flex_1().child(when(is_phone, crate::phone::phone).otherwise(workspace)).child(finder::finder()))
                 })
                 .otherwise(|| when(unpaired, gate::pair).otherwise(|| when(no_space, looking).otherwise(opening)))
             })
@@ -209,7 +209,7 @@ fn workspace() -> impl IntoElement {
     let aside = computed(|| read(|s| s.pane.any_open()));
     let beside = |on: bool| if on { "Hide sidebar" } else { "Show sidebar" };
     let along = |on: bool| if on { "Hide chat and properties" } else { "Show chat and properties" };
-    let has_columns = computed(|| read(|s| matches!(s.nav.route(), Route::Object(_) | Route::Chat(_))));
+    let has_columns = computed(|| read(|s| matches!(s.nav.route(), Route::Object(_))));
     view()
         .flex_1()
         .flex_row()
@@ -323,6 +323,14 @@ pub(crate) fn icon(at: impl Fn() -> (String, String) + 'static, size: f32) -> im
 /// A width kept on this device, as the older app wrote it.
 fn kept_width(key: &str) -> Option<f32> {
     peek(|s| s.ui.get::<String>(key))?.parse().ok()
+}
+
+/// Where the spaces end, from the window's left.
+pub(crate) fn rail_ends() -> f32 {
+    read(|s| match sidebar_hidden(s) {
+        true => 0.0,
+        false => GAP + s.ui.get::<String>(RAIL).and_then(|w| w.parse().ok()).unwrap_or(NARROW).clamp(NARROW, WIDEST),
+    })
 }
 
 /// The spaces, and under them how sync stands, the graph and the person's settings: icons alone,
@@ -439,6 +447,7 @@ fn rail() -> impl IntoElement {
                 .items_center()
                 .py(px(8.0))
                 .child(view().tooltip(tips::says(|| read(|s| sync_tip(&s.store.status)))).child(sync_dot::sync_dot()))
+                .child(tool("🧭", "Finder", finder::toggle))
                 .child(tool("⌬", "Graph", || act(|s| navigate(Route::Graph { focus: None }, s))))
                 .child(
                     tile()
@@ -488,9 +497,16 @@ fn set_open(tab: PaneTab, open: bool) {
 }
 
 /// The chat and the properties beside the page, each as wide as it was dragged and each folded
-/// on its own. `room` is what they share with the page.
+/// on its own; an object whose page is its chat has no second one. `room` is what they share
+/// with the page.
 fn columns(id: String, room: Signal<f32>) -> impl IntoElement {
-    later(|s| s.pane.publish(true, true, 0, 0));
+    let of = id.clone();
+    let talks = computed(move || read(|s| !chat::is_chat(&of, s)));
+    let messages = chat::count(&id);
+    effect(move || {
+        let talks = talks.get();
+        later(move |s| s.pane.publish(true, talks, 0, 0));
+    });
     cleanup(|| act(|s| s.pane.publish(false, false, 0, 0)));
     find::properties(&id);
     let layout = computed(move || {
@@ -520,7 +536,7 @@ fn columns(id: String, room: Signal<f32>) -> impl IntoElement {
             let id = id.clone();
             match how.get() {
                 How::Away => None,
-                How::Strip => Some(strip(tab).into_element()),
+                How::Strip => Some(strip(tab, messages).into_element()),
                 How::Open => Some(untracked(|| {
                     let from = signal(0.0f32);
                     let side = grip(
@@ -545,7 +561,7 @@ fn columns(id: String, room: Signal<f32>) -> impl IntoElement {
                         PaneTab::Properties => scroll().flex_1().child(props::properties(id)).into_element(),
                     };
                     let name = if tab == PaneTab::Chat { "column-chat" } else { "column-properties" };
-                    card().test_id(name).w(move || px(width())).child(column_head(tab)).child(body).child(side).into_element()
+                    card().test_id(name).w(move || px(width())).child(column_head(tab, talks, messages)).child(body).child(side).into_element()
                 })),
             }
         })
@@ -555,9 +571,9 @@ fn columns(id: String, room: Signal<f32>) -> impl IntoElement {
 }
 
 /// A column's name, the way back for the other when that is folded, and the button that folds it.
-fn column_head(tab: PaneTab) -> impl IntoElement {
+fn column_head(tab: PaneTab, talks: Memo<bool>, messages: Memo<usize>) -> impl IntoElement {
     let other = tab.other();
-    let folded = computed(move || read(|s| !s.pane.is_open(other)));
+    let folded = computed(move || (other != PaneTab::Chat || talks.get()) && read(|s| !s.pane.is_open(other)));
     let (hide, show) = match tab {
         PaneTab::Chat => ("Hide chat", "Show properties"),
         PaneTab::Properties => ("Hide properties", "Show chat"),
@@ -569,7 +585,13 @@ fn column_head(tab: PaneTab) -> impl IntoElement {
         .pl(px(12.0))
         .pr(px(6.0))
         .child(text(tab.name()).font_weight(FontWeight::BOLD).text_size(px(13.0)).flex_1())
-        .child(when(move || folded.get(), move || tool(sign_of(other), show, move || set_open(other, true))))
+        .child(when(move || folded.get(), move || {
+            view()
+                .flex_row()
+                .items_center()
+                .child((other == PaneTab::Chat).then(|| waiting(messages)))
+                .child(tool(sign_of(other), show, move || set_open(other, true)))
+        }))
         .child(tool("›", hide, move || set_open(tab, false)))
 }
 
@@ -580,14 +602,19 @@ fn sign_of(tab: PaneTab) -> &'static str {
     }
 }
 
+/// How many messages the folded chat has.
+fn waiting(messages: Memo<usize>) -> impl IntoElement {
+    when(move || messages.get() > 0, move || chat::quiet(move || SharedString::from(chat::badge(messages.get()))))
+}
+
 /// A column the window has no room for: a press gives it the place of the other.
-fn strip(tab: PaneTab) -> impl IntoElement {
+fn strip(tab: PaneTab, messages: Memo<usize>) -> impl IntoElement {
     let show = if tab == PaneTab::Chat { "Show chat" } else { "Show properties" };
     card().w(px(36.0)).items_center().pt(px(6.0)).child(tool(sign_of(tab), show, move || {
         act(|s| {
             s.pane.set_open(tab, true, &mut s.ui);
         });
-    }))
+    })).child((tab == PaneTab::Chat).then(|| waiting(messages)))
 }
 
 /// The page shown and its chat, made again for another object.
@@ -604,6 +631,9 @@ fn main() -> impl IntoElement {
         let route = route.get();
         if let Route::Graph { focus } = route {
             return card().flex_1().child(untracked(|| crate::graph::graph(focus))).into_element();
+        }
+        if let Route::Chat(id) = route {
+            return card().flex_1().child(untracked(|| chat::chat_page(id))).into_element();
         }
         let Some(id) = route.object_id().map(str::to_owned) else {
             return untracked(nothing_open).into_element();

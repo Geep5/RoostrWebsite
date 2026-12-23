@@ -36,14 +36,19 @@ pub(crate) fn page(id: String) -> impl IntoElement {
     });
     let (of, named) = (id.clone(), id.clone());
     let head = computed(move || read(|s| s.store.space(&of).map(|c| (c.icon.clone(), c.name.clone())).unwrap_or_default()));
-    let sign = signal(String::new());
+    let picking = signal(false);
     let signed = id.clone();
-    let set_icon = move |t: String| {
-        if !t.is_empty() {
-            sign.set(String::new());
-            tell(act(|s| api::note::set_field(&signed, "iconEmoji", Value::string(t), s)), why);
-        }
-    };
+    let sign = popped(
+        picking,
+        view().label("Change icon").child(icon(move || head.get(), 38.0)),
+        move || {
+            let id = signed.clone();
+            crate::emoji::icons(move |icon| {
+                picking.set(false);
+                tell(act(|s| roostr_props::icon::set(&id, &icon, s)), why);
+            })
+        },
+    );
     let (kind, members, bin, gone) = (id.clone(), id.clone(), id.clone(), id);
     scroll().flex_1().child(
         view()
@@ -54,7 +59,7 @@ pub(crate) fn page(id: String) -> impl IntoElement {
             .pb(px(60.0))
             .child(crate::install::card())
             .child(
-                view().flex_row().items_center().gap(px(12.0)).child(icon(move || head.get(), 38.0)).child(
+                view().flex_row().items_center().gap(px(12.0)).child(sign).child(
                     input()
                         .value(move || head.with(|h| h.1.clone()))
                         .label("Space name")
@@ -68,7 +73,6 @@ pub(crate) fn page(id: String) -> impl IntoElement {
                         }),
                 ),
             )
-            .child(line().child(field(sign, "Emoji or picture address", set_icon.clone()).w(px(220.0))).child(quiet("Set icon", move || set_icon(sign.get_untracked()))))
             .child(says(why, true))
             .child(heading("New things are"))
             .child(makes(kind, why))

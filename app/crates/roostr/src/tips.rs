@@ -3,8 +3,8 @@
 use nsh_base::{TooltipElement, theme, tooltip};
 use nsh_core::prelude::*;
 
-/// Every shortcut of the window, by what it does.
-pub(crate) const KEYS: [(&str, &str); 10] = [
+/// Every shortcut of the window and of its text, by what it does.
+pub(crate) const KEYS: [(&str, &str); 16] = [
     ("Search", "mod+k"),
     ("Create", "mod+n"),
     ("Settings", "mod+,"),
@@ -15,6 +15,12 @@ pub(crate) const KEYS: [(&str, &str); 10] = [
     ("Hide sidebar", "mod+\\"),
     ("Hide chat and properties", "mod+shift+\\"),
     ("Graph", "mod+shift+g"),
+    ("Finder", "mod+j"),
+    ("Bold", "mod+b"),
+    ("Italic", "mod+i"),
+    ("Underline", "mod+u"),
+    ("Strikethrough", "mod+shift+s"),
+    ("Code", "mod+e"),
 ];
 
 /// The keys that do `name`.

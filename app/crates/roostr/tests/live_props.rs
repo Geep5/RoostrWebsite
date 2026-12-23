@@ -18,7 +18,6 @@ fn properties_change_in_the_pane() {
     let page = store.make(&space, "Properties test (throwaway)", "task", fields);
     store.with(&[&page], || {
         let mut app = store::app(&page);
-        app.wait_for("Description").unwrap();
         app.wait_for("label:Done").unwrap();
         let becomes = |app: &mut Headless, key: &str, want: Value| {
             let mut last = json!(null);

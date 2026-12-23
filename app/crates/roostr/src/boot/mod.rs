@@ -2,17 +2,26 @@
 
 #[cfg(not(target_family = "wasm"))]
 mod desktop;
+#[cfg(target_os = "ios")]
+mod ios;
 #[cfg(target_family = "wasm")]
 mod router;
 #[cfg(target_family = "wasm")]
 mod web;
 
+#[cfg(target_os = "ios")]
+use nsh_core::prelude::*;
 use roostr_core::State;
 use roostr_core::nav::{Route, SitePage};
 
-/// The state over this computer's store (`GLON_DATA`, `ROOSTR_API`) or this app's own copy.
+/// The state over this computer's store (`GLON_DATA`, `ROOSTR_API`) or this app's own copy; on an
+/// iPhone over the phone's own copy, unless a simulator run names a store.
 #[cfg(not(target_family = "wasm"))]
 pub fn state() -> State {
+    #[cfg(target_os = "ios")]
+    if ios::own() {
+        return ios::state();
+    }
     let mut s = State::unopened();
     desktop::open(&mut s);
     // A test run: the account's shared tabs stay as they are.
@@ -39,6 +48,10 @@ pub(crate) fn again() {
         if !matches!(s.get::<Stage>(), Some(Stage::Failed(_))) {
             return s.store.reconnect();
         }
+        #[cfg(target_os = "ios")]
+        if ios::own() {
+            return Owner::detached().run(|| ios::open_vault(s));
+        }
         #[cfg(not(target_family = "wasm"))]
         desktop::open(s);
         // A page that could not open starts over whole.
@@ -63,11 +76,11 @@ pub enum Stage {
 #[cfg(target_family = "wasm")]
 pub(crate) struct Lapsed;
 
-/// The route asked for at launch, opened once a space is picked.
+/// The route asked for, at launch or by a link, opened once a space is picked.
 #[derive(Default)]
 struct Asked(Option<Route>);
 
-fn register(s: &mut State, path: Option<String>) {
+pub(crate) fn register(s: &mut State, path: Option<String>) {
     s.slot::<Asked>().0 = path.map(|p| Route::parse(&p));
     s.on_poll(settle);
     // What was opened lately comes first where objects are looked up.
@@ -78,8 +91,10 @@ fn register(s: &mut State, path: Option<String>) {
     });
     crate::moves::register(s);
     roostr_files::register(s);
+    crate::files::register(s);
     crate::table::register(s);
     crate::chat::register(s);
+    roostr_finder::register(s);
 }
 
 /// Once the vault loaded: the space shown last (or the first), the page asked for at launch, a
