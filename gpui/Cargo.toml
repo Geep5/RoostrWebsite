@@ -9,6 +9,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+roostr-account = { path = "crates/roostr-account" }
 roostr-core = { path = "crates/roostr-core" }
 roostr-rt = { path = "crates/roostr-rt" }
 roostr-host = { path = "crates/roostr-host" }

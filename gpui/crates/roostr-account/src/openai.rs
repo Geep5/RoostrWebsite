@@ -12,8 +12,8 @@ use roostr_core::{State, api, http};
 use roostr_rt::Task;
 use serde_json::json;
 
-pub(crate) const SERVICE: &str = "openai";
-pub(crate) const KEY_FIELD: &str = "key_api_key";
+pub const SERVICE: &str = "openai";
+pub const KEY_FIELD: &str = "key_api_key";
 const CREDENTIAL_TYPE: &str = "credential";
 /// A key check that hangs gives up and saves the key unchecked.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
@@ -22,7 +22,7 @@ const CHECK_LIMIT: u64 = 4 << 20;
 
 /// The key as the owned spaces' OpenAI credentials hold it.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct KeyStatus {
+pub struct KeyStatus {
     /// Spaces this identity owns.
     pub owned: usize,
     /// Owned spaces whose OpenAI credential has a key.
@@ -33,7 +33,7 @@ pub(crate) struct KeyStatus {
 
 /// One credential write of a save or a removal.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Write {
+pub enum Write {
     /// Set `key_api_key` on this credential.
     Set(String),
     /// The space has no OpenAI credential: make `openai-<space>` with the
@@ -46,7 +46,7 @@ pub(crate) enum Write {
 
 /// What a key check found.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Check {
+pub enum Check {
     Works,
     /// OpenAI answered 401/403.
     Refused,
@@ -55,7 +55,7 @@ pub(crate) enum Check {
 }
 
 /// The spaces this identity administers (`SpaceJSON.owner` "").
-pub(crate) fn owned_spaces(s: &State) -> Vec<String> {
+pub fn owned_spaces(s: &State) -> Vec<String> {
     s.store
         .channels
         .iter()
@@ -92,7 +92,7 @@ fn last4(key: &str) -> String {
     key.chars().skip(n.saturating_sub(4)).collect()
 }
 
-pub(crate) fn status(owned: &[String], creds: &[QueryRow]) -> KeyStatus {
+pub fn status(owned: &[String], creds: &[QueryRow]) -> KeyStatus {
     let mut endings: Vec<String> = Vec::new();
     let mut saved = 0;
     for space in owned {
@@ -117,7 +117,7 @@ pub(crate) fn status(owned: &[String], creds: &[QueryRow]) -> KeyStatus {
 /// The writes that put `key` on every owned space's OpenAI credential, or
 /// (`key` "") clear every key on them. A credential that already holds the
 /// key is left alone; shared spaces are never touched.
-pub(crate) fn writes(owned: &[String], creds: &[QueryRow], key: &str) -> Vec<Write> {
+pub fn writes(owned: &[String], creds: &[QueryRow], key: &str) -> Vec<Write> {
     let mut out = Vec::new();
     for space in owned {
         if key.is_empty() {
@@ -148,7 +148,7 @@ pub(crate) fn writes(owned: &[String], creds: &[QueryRow], key: &str) -> Vec<Wri
 
 /// The section's status line: how many owned spaces hold a key and the
 /// key's last four characters - never the key.
-pub(crate) fn status_line(status: &KeyStatus) -> String {
+pub fn status_line(status: &KeyStatus) -> String {
     let spaces = |n: usize| {
         if n == 1 {
             "1 space".to_string()
@@ -181,7 +181,7 @@ fn credentials(s: &State) -> Task<Result<Vec<QueryRow>>> {
 }
 
 /// The owned spaces' key status.
-pub(crate) fn load(s: &mut State) -> Task<Result<KeyStatus>> {
+pub fn load(s: &mut State) -> Task<Result<KeyStatus>> {
     let owned = owned_spaces(s);
     let creds = credentials(s);
     s.rt.spawn(async move |_| Ok(status(&owned, &creds.await?)))
@@ -201,7 +201,7 @@ fn base_url() -> String {
 
 /// Asks OpenAI for its model list with `key` (the browser can: the API
 /// allows any origin).
-pub(crate) fn check(s: &State, key: &str) -> Task<Check> {
+pub fn check(s: &State, key: &str) -> Task<Check> {
     let url = format!("{}/v1/models", base_url());
     let auth = format!("Bearer {key}");
     s.rt.background(async move {
@@ -223,7 +223,7 @@ pub(crate) fn check(s: &State, key: &str) -> Task<Check> {
 
 /// Puts `key` on every owned space's OpenAI credential (`key` "" clears
 /// them); resolves to how many credentials it wrote.
-pub(crate) fn write(s: &mut State, key: String) -> Task<Result<usize>> {
+pub fn write(s: &mut State, key: String) -> Task<Result<usize>> {
     let owned = owned_spaces(s);
     let creds = credentials(s);
     s.rt.spawn(async move |cx| {

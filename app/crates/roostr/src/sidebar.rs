@@ -164,6 +164,10 @@ fn head() -> impl IntoElement {
                 .number_of_lines(1)
                 .flex_1(),
         )
+        .child(tool("⋯", "Space settings", || {
+            let space = peek(|s| s.nav.space().to_owned());
+            go(&space);
+        }))
         .child(tool("⌕", "Search", || palette::open(Palette::Find)))
         .child(tool("+", "Create", || palette::open(Palette::Make)))
 }

@@ -75,7 +75,7 @@ fn remember(path: &'static str, body: Option<Json>, s: &mut State) -> Task<Resul
             };
             return Ok(serde_json::from_value::<Profile>(answer)?);
         }
-        let harness = harness.ok_or_else(|| anyhow!("No local daemon for this app."))?;
+        let harness = harness.ok_or_else(|| anyhow!("This needs the Roostr on this computer, which this app isn't paired with."))?;
         let answer = match body {
             Some(body) => harness.post_json(path, &body).await,
             None => harness.get_json(path).await,

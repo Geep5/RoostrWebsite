@@ -4861,6 +4861,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "roostr-account"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "dirs",
+ "image",
+ "log",
+ "roostr-core",
+ "roostr-rt",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "roostr-app"
 version = "0.1.0"
 dependencies = [
@@ -5302,6 +5318,7 @@ dependencies = [
  "image",
  "log",
  "parking_lot",
+ "roostr-account",
  "roostr-core",
  "roostr-host",
  "roostr-rt",

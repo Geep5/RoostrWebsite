@@ -540,7 +540,7 @@ fn pick_avatar(s: &mut State) {
             return;
         }
         let picture = cx
-            .background(async move { profile::image_to_avatar(&path) })
+            .background(async move { profile::image_to_avatar(&std::fs::read(&path)?) })
             .await;
         let result = match picture {
             Ok(picture) => {

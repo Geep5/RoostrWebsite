@@ -16,9 +16,11 @@ mod page;
 mod palette;
 mod phone;
 mod props;
+mod settings;
 mod shell;
 mod sidebar;
 mod slash;
+mod space;
 mod table;
 mod tabs;
 
@@ -32,5 +34,6 @@ fn native(registry: &mut Registry) {
 #[component]
 pub fn App() -> impl IntoElement {
     live::start(boot::state());
+    settings::apply_theme();
     app_window().id("main").content(shell::shell)
 }

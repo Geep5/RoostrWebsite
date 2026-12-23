@@ -8,18 +8,15 @@
 //! layer every frame, and opens Settings with [`open_settings`]. Every window
 //! picks its palette with [`theme_pref`].
 
-mod export;
 mod identity_gate;
 mod install;
 mod keys;
-mod local;
-mod openai;
-mod profile;
 mod section_nav;
 mod settings;
 mod space_manage;
 mod widgets;
 
+use roostr_account::{export, local, openai, profile};
 use roostr_core::{NavEvent, Route, State};
 use roostr_ui::ThemePref;
 use rune::Tx;

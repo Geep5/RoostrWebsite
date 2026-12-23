@@ -1,16 +1,14 @@
 //! `imageToAvatar` (engine/profile.ts): the avatar a profile picture upload
 //! saves. The profile itself is `roostr_core::profile`.
 
-use std::path::Path;
-
 use anyhow::{Result, anyhow};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 /// A square 256 px JPEG (quality 0.85) data URL of the image's centred
 /// square. Blocking.
-pub fn image_to_avatar(path: &Path) -> Result<String> {
-    let img = image::open(path).map_err(|_| anyhow!("unreadable image"))?;
+pub fn image_to_avatar(bytes: &[u8]) -> Result<String> {
+    let img = image::load_from_memory(bytes).map_err(|_| anyhow!("unreadable image"))?;
     let side = img.width().min(img.height());
     let square = img
         .crop_imm(

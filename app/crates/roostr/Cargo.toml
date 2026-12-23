@@ -6,6 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+roostr-account.workspace = true
 roostr-core.workspace = true
 roostr-chat.workspace = true
 roostr-doc.workspace = true

@@ -26,7 +26,7 @@ fn an_object_is_found_and_binned() {
         app.press_keys(&["enter"]).unwrap();
         app.wait_for_within("⋯", SOON).unwrap();
 
-        app.press("text:⋯").unwrap();
+        app.press("id:page >> text:⋯").unwrap();
         app.press("text:Move to bin").unwrap();
         for _ in 0..60 {
             app.wait(Duration::from_millis(100)).unwrap();

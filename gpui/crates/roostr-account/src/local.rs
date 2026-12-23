@@ -17,7 +17,7 @@ pub fn get<T: DeserializeOwned + Send + 'static>(
     let path = path.into();
     let harness = s.harness.clone();
     s.rt.background(async move {
-        let harness = harness.ok_or_else(|| anyhow!("No local daemon for this app."))?;
+        let harness = harness.ok_or_else(|| anyhow!("This needs the Roostr on this computer, which this app isn't paired with."))?;
         Ok(serde_json::from_value(harness.get_json(&path).await?)?)
     })
 }
@@ -31,7 +31,7 @@ pub fn post<T: DeserializeOwned + Send + 'static>(
     let path = path.into();
     let harness = s.harness.clone();
     s.rt.background(async move {
-        let harness = harness.ok_or_else(|| anyhow!("No local daemon for this app."))?;
+        let harness = harness.ok_or_else(|| anyhow!("This needs the Roostr on this computer, which this app isn't paired with."))?;
         Ok(serde_json::from_value(
             harness.post_json(&path, &body).await?,
         )?)
@@ -39,7 +39,7 @@ pub fn post<T: DeserializeOwned + Send + 'static>(
 }
 
 /// One agent provider's credential state on this computer.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct ProviderStatus {
     #[serde(default)]
     pub mode: String,
@@ -48,13 +48,13 @@ pub struct ProviderStatus {
 }
 
 /// `GET /auth/status`.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct AgentAuth {
     #[serde(default)]
     pub kimi: ProviderStatus,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct PlanSpace {
     #[serde(default)]
     pub id: String,
@@ -69,7 +69,7 @@ pub struct PlanSpace {
 }
 
 /// The Claude plan, space-wide (harness `claude-plan.ts`).
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanStatus {
     #[serde(default)]
@@ -87,7 +87,7 @@ pub struct PlanStatus {
 }
 
 /// A pending request to join one of this identity's spaces.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct JoinRequest {
     pub key: String,
@@ -120,7 +120,7 @@ pub fn list_join_requests(s: &State) -> Task<Result<Vec<JoinRequest>>> {
                 .map(|row| serde_json::from_value(row).map_err(|_| anyhow!("Invalid join request")))
                 .collect();
         }
-        let harness = harness.ok_or_else(|| anyhow!("No local daemon for this app."))?;
+        let harness = harness.ok_or_else(|| anyhow!("This needs the Roostr on this computer, which this app isn't paired with."))?;
         let value = harness
             .get_json("/join-requests")
             .await
@@ -139,7 +139,7 @@ pub fn clear_join_request(key: &str, s: &State) -> Task<Result<()>> {
     }
     let body = serde_json::json!({ "key": key });
     s.rt.background(async move {
-        let harness = harness.ok_or_else(|| anyhow!("No local daemon for this app."))?;
+        let harness = harness.ok_or_else(|| anyhow!("This needs the Roostr on this computer, which this app isn't paired with."))?;
         harness
             .post_json("/join-requests/clear", &body)
             .await

@@ -10,7 +10,7 @@ use crate::boot::Stage;
 use crate::live::{act, read};
 use crate::palette::{self, Palette};
 use crate::sidebar::{Carried, dropping, ghost};
-use crate::{chat, gate, page, props, sidebar, tabs};
+use crate::{chat, gate, page, props, settings, sidebar, tabs};
 
 pub(crate) fn shell() -> impl IntoElement {
     let ready = computed(|| read(|s| s.store.loaded && !s.nav.space().is_empty()));
@@ -27,6 +27,7 @@ pub(crate) fn shell() -> impl IntoElement {
             .otherwise(|| when(unpaired, gate::pair).otherwise(|| when(no_space, gate::first_space).otherwise(opening)))
         }))
         .child(palette::palette())
+        .child(settings::settings())
 }
 
 /// A phone, or a window as narrow as one (Roostr Ext's side panel).
@@ -94,6 +95,7 @@ fn shortcuts() {
     on_key_with("mod+n", keys, |_| palette::open(Palette::Make));
     on_key_with("mod+[", keys, |_| act(|s| s.nav.back(&mut s.ui)));
     on_key_with("mod+]", keys, |_| act(|s| s.nav.forward(&mut s.ui)));
+    on_key_with("mod+,", keys, |_| settings::open());
     on_key_with("mod+w", keys, |_| {
         act(|s| {
             let at = s.nav.active_index();
@@ -176,6 +178,7 @@ fn rail() -> impl IntoElement {
             },
         )).child(add_space())),
     )
+    .child(view().items_center().py(px(8.0)).child(tool("⚙", "Settings", settings::open)))
 }
 
 /// The rail's last tile: a new space.
