@@ -6,6 +6,30 @@
   "rust": ".",
   "root": "App",
   "theme": "theme.json",
+  "icon": {
+    "ios": "icons/ios.png"
+  },
+  "schemes": ["roostr"],
+  "links": [
+    { "host": "roostr.space", "paths": ["/app", "/app/*", "/j"] }
+  ],
+  "ios": {
+    "infoPlist": {
+      "MinimumOSVersion": "17.0"
+    },
+    "launchScreen": {
+      "background": "#141416"
+    },
+    "privacyManifest": {
+      "NSPrivacyTracking": false,
+      "NSPrivacyAccessedAPITypes": [
+        {
+          "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+          "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]
+        }
+      ]
+    }
+  },
   "window": {
     "title": "Roostr",
     "defaultSize": {

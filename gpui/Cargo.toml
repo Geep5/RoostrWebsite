@@ -34,6 +34,7 @@ roostr-engine = { path = "crates/roostr-engine" }
 roostr-replica-store = { path = "crates/roostr-replica-store" }
 roostr-replica = { path = "crates/roostr-replica" }
 roostr-direct = { path = "crates/roostr-direct" }
+roostr-phone = { path = "crates/roostr-phone" }
 # Rune is pre-release: pin a rev of upstream anomalyco/rune `dev` (cb9bbfab0, 2026-12-09), and patch
 # the crates below at the same rev. The Geep5/rune fork's four patches (a click on a link in a text
 # field opens it, the hand cursor over it, web Backspace at a field's start reaching the app, and

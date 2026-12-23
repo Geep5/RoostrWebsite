@@ -5122,12 +5122,10 @@ dependencies = [
 name = "roostr-ios"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "block2 0.6.2",
  "dispatch2",
  "env_logger",
  "futures",
- "hex",
  "log",
  "objc2 0.6.5",
  "objc2-core-foundation",
@@ -5140,16 +5138,13 @@ dependencies = [
  "parking_lot",
  "roostr-app",
  "roostr-core",
- "roostr-engine",
  "roostr-host",
+ "roostr-phone",
  "roostr-replica",
- "roostr-replica-store",
  "roostr-rt",
  "roostr-shell",
  "roostr-ui",
  "rune",
- "security-framework",
- "serde_json",
  "unicode-segmentation",
 ]
 
@@ -5193,6 +5188,27 @@ dependencies = [
  "web-sys",
  "web-time",
  "webpki-roots",
+]
+
+[[package]]
+name = "roostr-phone"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "block2 0.6.2",
+ "futures",
+ "hex",
+ "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications 0.3.2",
+ "parking_lot",
+ "roostr-core",
+ "roostr-engine",
+ "roostr-replica",
+ "roostr-replica-store",
+ "security-framework",
+ "serde_json",
 ]
 
 [[package]]

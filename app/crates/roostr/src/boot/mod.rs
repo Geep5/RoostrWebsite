@@ -1,5 +1,7 @@
 //! What vault the app opens with.
 
+#[cfg(target_os = "ios")]
+mod ios;
 #[cfg(target_family = "wasm")]
 mod router;
 #[cfg(target_family = "wasm")]
@@ -11,9 +13,14 @@ use std::sync::Arc;
 use roostr_core::State;
 use roostr_core::nav::Route;
 
-/// The state over this computer's store (`GLON_DATA`, `ROOSTR_API`).
+/// The state over this computer's store (`GLON_DATA`, `ROOSTR_API`); on an iPhone over the
+/// phone's own replica, unless a simulator run names a store.
 #[cfg(not(target_family = "wasm"))]
 pub fn state() -> State {
+    #[cfg(target_os = "ios")]
+    if std::env::var_os("GLON_DATA").is_none() {
+        return ios::state();
+    }
     use roostr_core::daemon::{DaemonBackend, DaemonConfig};
     use roostr_core::harness::Harness;
     let mut s = match DaemonConfig::from_env() {
@@ -50,7 +57,7 @@ pub enum Stage {
     Failed(String),
 }
 
-/// The route asked for at launch, opened once a space is picked.
+/// The route asked for, at launch or by a link, opened once a space is picked.
 #[derive(Default)]
 struct Asked(Option<Route>);
 
