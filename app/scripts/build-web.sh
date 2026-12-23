@@ -49,6 +49,9 @@ cp "$STATIC"/site/*.html "$OUT/"
 mkdir -p "$OUT/site"
 cp -R "$STATIC"/site/{site.css,office.js,fonts} "$OUT/site/"
 cp "$STATIC"/{engine.wasm,engine-core.json,favicon.png,logo.png,manifest.json,robots.txt,roostr-anim.webp,roostr-poster.webp} "$OUT/"
+# What a kept page of the app before this one asks for.
+cp scripts/start-over.js "$OUT/main.js"
+cp scripts/start-over.js "$OUT/roostr_web.js"
 # The fonts a person can pick (fonts.rs), and the landing page's own.
 mkdir -p "$OUT/fonts"
 cp "$APP/../gpui/crates/roostr-ui/fonts/"{IBMPlexSans,Intern,Geist,Allo,Satoshi,Sentient}*.ttf "$STATIC/fonts/"*.ttf "$OUT/fonts/"
