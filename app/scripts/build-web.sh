@@ -20,6 +20,7 @@ if [[ -z $WANT || $(shasum -a 256 "$STATIC/engine.wasm" | cut -d' ' -f1) != "$WA
 fi
 
 rm -rf "$MADE" "$OUT"
+mkdir -p "$(dirname "$OUT")"
 (cd crates/roostr && PATH="$HOME/.cargo/bin:$PATH" nsh package --target web --out "$MADE")
 mv "$MADE/Roostr" "$OUT"
 
@@ -30,7 +31,9 @@ page() {
 page 200.html "Roostr" ""
 page j.html "Join a space — Roostr" '<meta name="robots" content="noindex">'
 
-# The website's own pages, the landing page in the place of the app's.
+# The website's own pages, the landing page in the place of the app's, whose compressed copies
+# would otherwise be served for it.
+rm -f "$OUT"/index.html.{br,gz}
 cp "$STATIC"/site/*.html "$OUT/"
 mkdir -p "$OUT/site"
 cp -R "$STATIC"/site/{site.css,office.js,fonts} "$OUT/site/"
