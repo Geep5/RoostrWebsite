@@ -3978,11 +3978,14 @@ dependencies = [
 name = "roostr-props"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "chrono",
  "iana-time-zone",
  "roostr-core",
  "roostr-rt",
+ "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

@@ -22,6 +22,7 @@ mod shell;
 mod sidebar;
 mod slash;
 mod space;
+mod status;
 mod table;
 mod tabs;
 

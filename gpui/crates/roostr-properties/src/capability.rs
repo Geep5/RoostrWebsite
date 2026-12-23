@@ -5,154 +5,27 @@
 //! with Approve / Reject.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use roostr_core::create::this_machine_id;
-use roostr_core::harness::HarnessError;
 use roostr_core::serving::{MachineRow, fetch_machines, machine_name, served_by_machine_id};
-use roostr_core::types::{AgentEndpoint, AgentMessage, field_str};
-use roostr_core::{State, api};
+use roostr_core::types::field_str;
+use roostr_core::State;
+pub(crate) use roostr_props::capability::capability_status_text;
+use roostr_props::capability::{
+    CapabilityRequest, OPEN_REQUEST, REQUEST_POLL, actions, list_requests, resolve_request, stage_request,
+};
 use roostr_rt::Task;
 use roostr_ui::ty;
 use roostr_ui::{Alert, Glyph, KitSize, Label, Tag, Theme, radius};
 use rune::{El, col, el, row};
-use serde::Deserialize;
-use serde_json::{Value as Json, json};
 
 use crate::widgets::{act_button, later, note, rule};
 
-/// Request statuses still waiting on a human or running.
-const OPEN_REQUEST: [&str; 3] = ["pending", "awaiting_approval", "processing"];
-const REQUEST_POLL: Duration = Duration::from_millis(2_000);
-
-/// A capability's status in words.
-pub(crate) fn capability_status_text(status: &str) -> String {
-    match if status.is_empty() { "missing" } else { status } {
-        "active" => "Active".into(),
-        "needs_auth" => "Needs sign-in".into(),
-        "needs_approval" => "Awaiting approval".into(),
-        "processing" => "Working…".into(),
-        "disabled" => "Switched off".into(),
-        "broken" => "Broken".into(),
-        "missing" => "Not installed".into(),
-        other => other.replace('_', " "),
-    }
-}
-
 /// The status row's badge: glyph and palette color name.
 pub(crate) fn capability_status_badge(status: &str) -> (Glyph, &'static str) {
-    match if status.is_empty() { "missing" } else { status } {
-        "active" => (Glyph::BadgeCheck, "lime"),
-        "needs_auth" | "needs_approval" | "processing" => (Glyph::BadgeClock, "orange"),
-        "broken" => (Glyph::BadgeX, "red"),
-        _ => (Glyph::BadgeDashed, ""),
-    }
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct CapabilityRequest {
-    object_id: String,
-    message_id: String,
-    operation: String,
-    status: String,
-    error: String,
-    can_approve: bool,
-}
-
-fn list_requests(s: &State) -> Task<Result<Vec<CapabilityRequest>>> {
-    let Some(h) = s.harness.clone() else {
-        return Task::ready(Err(anyhow!("no harness")));
-    };
-    s.rt.background(async move {
-        let answer = h.get_json("/capability-requests").await.map_err(|e| {
-            match e.downcast_ref::<HarnessError>() {
-                Some(he) => anyhow!("Cannot load approvals (HTTP {}).", he.status),
-                None => e,
-            }
-        })?;
-        Ok(serde_json::from_value(
-            answer
-                .get("requests")
-                .cloned()
-                .unwrap_or(Json::Array(vec![])),
-        )?)
-    })
-}
-
-/// Stage one operation into the capability's mailbox, sent by this machine's own machine object.
-fn stage_request(
-    capability_id: String,
-    key: String,
-    operation: String,
-    s: &mut State,
-) -> Task<Result<()>> {
-    let here = this_machine_id(s);
-    let machines = api::query_all(json!({ "type": "machine" }), s);
-    let open = list_requests(s);
-    s.rt.spawn(async move |cx| {
-        let id = here.await;
-        if id.is_empty() {
-            return Err(anyhow!(
-                "Cannot identify this computer. Is the harness running?"
-            ));
-        }
-        let Some(source) = machines
-            .await?
-            .into_iter()
-            .find(|r| field_str(&r.fields, "machine_id") == id)
-        else {
-            return Err(anyhow!("This computer has not published its object yet."));
-        };
-        let open = open.await.unwrap_or_default();
-        if open.iter().any(|r| {
-            r.object_id == capability_id
-                && r.operation == operation
-                && OPEN_REQUEST.contains(&r.status.as_str())
-        }) {
-            return Err(anyhow!("This request is already waiting for approval."));
-        }
-        let message = AgentMessage {
-            id: uuid::Uuid::new_v4().to_string(),
-            exchange_id: uuid::Uuid::new_v4().to_string(),
-            sender: AgentEndpoint {
-                object_id: source.id.clone(),
-                agent_id: String::new(),
-            },
-            recipients: vec![AgentEndpoint {
-                object_id: capability_id.clone(),
-                agent_id: String::new(),
-            }],
-            text: format!("Request {operation} for {key}."),
-            reply_to: String::new(),
-            sent_at: chrono::Utc::now().timestamp_millis(),
-            title: "Capability request".into(),
-            request_reply: true,
-            historical: false,
-            operation: operation.clone(),
-            author: String::new(),
-            ..Default::default()
-        };
-        cx.update(|s| api::mailbox::send(&message, s)).await?;
-        Ok(())
-    })
-}
-
-/// Approve or reject a waiting request; approval executes on this machine's harness.
-fn resolve_request(request: &CapabilityRequest, action: &str, s: &State) -> Task<Result<()>> {
-    let Some(h) = s.harness.clone() else {
-        return Task::ready(Err(anyhow!("no harness")));
-    };
-    let path = format!("/capability-requests/{action}");
-    let body = json!({ "objectId": request.object_id, "messageId": request.message_id });
-    s.rt.background(async move {
-        let answer = h.post_json(&path, &body).await?;
-        if let Some(e) = answer.get("error").and_then(Json::as_str) {
-            return Err(anyhow!(e.to_string()));
-        }
-        Ok(())
-    })
+    let (badge, color) = roostr_props::capability::capability_status_badge(status);
+    (crate::credentials::glyph(badge), color)
 }
 
 #[derive(Default)]
@@ -360,19 +233,7 @@ pub(crate) fn capability_status(
     };
     let paired = s.harness.is_some();
     let can_act = paired && !st.this_machine.is_empty() && st.this_machine == served_by;
-    let actions: &[(&'static str, &str)] = match status.as_str() {
-        "active" => &[
-            ("skill.check", "Check"),
-            ("skill.disable", "Switch off"),
-            ("skill.uninstall", "Uninstall"),
-        ],
-        "disabled" => &[
-            ("skill.enable", "Switch on"),
-            ("skill.uninstall", "Uninstall"),
-        ],
-        "missing" | "broken" | "" => &[("skill.install", "Install")],
-        _ => &[],
-    };
+    let actions = actions(&status);
     let mut c = col().key("capability-status").gap(8.0).min_w(220.0).child(
         Label::new(capability_status_text(&status))
             .text_size(14.0)

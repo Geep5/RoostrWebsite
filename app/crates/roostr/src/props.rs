@@ -203,6 +203,11 @@ pub(crate) fn faint(line: &'static str) -> impl IntoElement {
 pub(crate) fn editor(cell: Cell) -> AnyElement {
     let format = cell.rel.format.clone();
     let fixed = cell.rel.read_only || cell.locked;
+    if cell.rel.key == "status"
+        && let Some(status) = crate::status::status(&cell.object)
+    {
+        return status;
+    }
     match format.as_str() {
         "checkbox" => {
             let (value, save) = (cell.clone(), cell.clone());

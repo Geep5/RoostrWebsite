@@ -460,6 +460,9 @@ fn cell(held: &Held, at: &DataTableCell) -> AnyElement {
             .child(line(at.text.clone()).font_weight(FontWeight::MEDIUM))
             .into_element();
     }
+    if let Some(offer) = crate::status::signed_out(row, key) {
+        return boxed.child(offer).into_element();
+    }
     let value = row.fields.get(key);
     match format_of(&held.relations, key) {
         "tag" | "status" => {
