@@ -142,7 +142,7 @@ fn has_value(v: Option<&Value>) -> bool {
 }
 
 /// Every object id `fields` points at: link values anywhere, object-format property ids, `collectionIds`.
-fn outgoing_ids(fields: &Fields, object_keys: &HashSet<&str>) -> Vec<String> {
+pub(crate) fn outgoing_ids(fields: &Fields, object_keys: &HashSet<&str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut push = |id: &str| {
         if !out.iter().any(|o| o == id) {

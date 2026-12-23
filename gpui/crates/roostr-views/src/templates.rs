@@ -30,12 +30,13 @@ pub enum Line {
     Para(String),
 }
 
-/// The object of the type a view's New makes; `None` when it has none here.
+/// The object of the type a view's New makes; `None` when it has none here, or the space says.
 pub fn type_of(view: &Object, kind: DataViewKind, s: &State) -> Option<String> {
+    let own = || Some(field_str(&view.fields, "viewDefaultType").to_owned()).filter(|key| !key.is_empty());
     let key = match kind {
         DataViewKind::Type => return Some(view.id.clone()),
-        DataViewKind::Query => config::sources(&view.fields).into_iter().next()?,
-        DataViewKind::Collection => return None,
+        DataViewKind::Query => config::sources(&view.fields).into_iter().next().or_else(own)?,
+        DataViewKind::Collection => own()?,
     };
     let space = field_str(&view.fields, "channel");
     let named = || s.store.types.iter().filter(|t| t.key == key);

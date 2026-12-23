@@ -48,7 +48,7 @@ pub(crate) fn property_page(id: String) -> impl IntoElement {
     let of = id.clone();
     let what = computed(move || read(|s| s.store.object(&of).map(|o| def(&o, s))).unwrap_or_default());
     let about = RelationDef { key: "description".into(), name: "What it is for".into(), format: "longtext".into(), ..RelationDef::default() };
-    let about = Cell { object: id.as_str().into(), rel: Rc::new(about), locked: false, opened: false, bulk: None };
+    let about = Cell { object: id.as_str().into(), rel: Rc::new(about), locked: false, opened: None, bulk: None };
 
     let of = id.clone();
     let under = computed(move || {

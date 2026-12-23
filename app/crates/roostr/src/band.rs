@@ -1,4 +1,4 @@
-//! Which row of a table a point is on, and picking rows by dragging a box over them.
+//! Picking a table's or a list's rows by dragging a box over them.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -8,17 +8,25 @@ use nsh_core::prelude::*;
 use nsh_core::{PointerType, TouchEvent, TouchPhase};
 
 use crate::rows::Picked;
-use crate::table::{ROW, Shown};
+use crate::table::Shown;
 
 /// How far the pointer goes before a press is a drag.
 const SLOP: f32 = 6.0;
 
-/// The rows drawn, each by the first of its cells: the table says no other way where its rows are.
+/// The rows drawn, each by its own view: rows are as tall as what they say.
 #[derive(Clone, Default)]
 pub(crate) struct Places(Rc<RefCell<Vec<(usize, ElementRef)>>>);
 
+/// A row and where it stands in the window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Placed {
+    row: usize,
+    top: f32,
+    bottom: f32,
+}
+
 impl Places {
-    /// Marks the cell being drawn as one of the row `row`.
+    /// Marks the view being made as the row `row`.
     pub(crate) fn mark(&self, row: usize) -> ElementRef {
         let at = element_ref();
         self.0.borrow_mut().push((row, at));
@@ -27,32 +35,59 @@ impl Places {
         at
     }
 
-    /// Where the first row starts in the window, scrolled out of sight or not.
-    async fn top(&self) -> Option<f32> {
+    /// The rows drawn, from the top.
+    async fn drawn(&self) -> Vec<Placed> {
         let drawn = self.0.borrow().clone();
+        let mut out = Vec::with_capacity(drawn.len());
         for (row, at) in drawn {
             if let Some(m) = at.measure().await {
-                return Some(m.page.y.0 - row as f32 * ROW);
+                let top = m.page.y.0;
+                out.push(Placed { row, top, bottom: top + m.frame.size.height.0 });
             }
         }
-        None
-    }
-
-    /// The row at `y` in the window; past the last one, a number no row has.
-    pub(crate) async fn row(&self, y: Points) -> Option<usize> {
-        let at = (y.0 - self.top().await?) / ROW;
-        (at >= 0.0).then_some(at as usize)
+        out.sort_by_key(|p| p.row);
+        out
     }
 }
 
-/// Where a drag began: in the window, and under the first row's start.
+/// Where a drag began: in the window, and in the table's rows.
 #[derive(Clone, Copy, PartialEq)]
 struct Start {
     at: Point<Points>,
-    depth: f32,
+    /// The row it began on, none under the last, and how far under that row's top or the last
+    /// one's end.
+    row: Option<usize>,
+    into: f32,
     /// The table in the window.
     table: Point<Points>,
     moving: bool,
+}
+
+impl Start {
+    /// Where it is now that the rows may have scrolled: a row out of sight is past the edge.
+    fn y(&self, rows: &[Placed]) -> f32 {
+        const FAR: f32 = 100_000.0;
+        let (Some(first), Some(last)) = (rows.first(), rows.last()) else { return self.at.y.0 };
+        match self.row {
+            None => last.bottom + self.into,
+            Some(row) => match rows.iter().find(|p| p.row == row) {
+                Some(place) => place.top + self.into,
+                None if row < first.row => -FAR,
+                None => FAR,
+            },
+        }
+    }
+
+    /// The rows from where it began to `y`.
+    fn over(&self, y: f32, rows: &[Placed]) -> Option<(usize, usize)> {
+        let from = self.y(rows);
+        let (above, under) = (from.min(y), from.max(y));
+        let mut hit = rows.iter().filter(|p| p.top < under && p.bottom > above).map(|p| p.row);
+        let first = hit.next().or(self.row)?;
+        let last = hit.last().unwrap_or(first);
+        let own = self.row.unwrap_or(first);
+        Some((first.min(own), last.max(own)))
+    }
 }
 
 /// The box dragged over a table's rows.
@@ -61,8 +96,8 @@ pub(crate) struct Band {
     places: Places,
     picked: Picked,
     shown: Signal<Shown>,
-    /// The row whose cell is being changed: a drag there selects its text.
-    busy: Memo<Option<String>>,
+    /// How tall the titles are, at the top of the table's own view.
+    head: f32,
     /// The table's own view.
     pub over: ElementRef,
     start: Signal<Option<Start>>,
@@ -71,8 +106,8 @@ pub(crate) struct Band {
 }
 
 impl Band {
-    pub(crate) fn new(places: Places, picked: Picked, shown: Signal<Shown>, busy: Memo<Option<String>>) -> Self {
-        Self { places, picked, shown, busy, over: element_ref(), start: signal(None), drawn: signal(None) }
+    pub(crate) fn new(places: Places, picked: Picked, shown: Signal<Shown>, head: f32) -> Self {
+        Self { places, picked, shown, head, over: element_ref(), start: signal(None), drawn: signal(None) }
     }
 
     /// Follows the mouse. A finger scrolls instead.
@@ -105,23 +140,16 @@ impl Band {
     async fn begin(self, at: Point<Points>) -> Option<()> {
         let table = self.over.measure().await?.page;
         // Its titles are dragged to move and to widen the columns.
-        if at.y.0 < table.y.0 + ROW {
+        if at.y.0 < table.y.0 + self.head {
             return None;
         }
-        let depth = at.y.0 - self.places.top().await?;
-        let row = (depth / ROW) as usize;
-        let (id, end) = self.shown.with_untracked(|s| {
-            let rows = &s.0.loaded.rows;
-            (rows.get(row).map(|r| r.id.clone()), rows.len())
-        });
-        if id.is_some() && id == self.busy.get_untracked() {
-            return None;
-        }
-        // Under the rows and the line that adds one.
-        if row > end {
+        let rows = self.places.drawn().await;
+        let on = rows.iter().find(|p| p.top <= at.y.0 && at.y.0 < p.bottom);
+        let into = at.y.0 - on.map_or_else(|| rows.last().map_or(at.y.0, |p| p.bottom), |p| p.top);
+        if on.is_none() {
             self.picked.none();
         }
-        self.start.set(Some(Start { at, depth, table, moving: false }));
+        self.start.set(Some(Start { at, row: on.map(|p| p.row), into, table, moving: false }));
         Some(())
     }
 
@@ -136,36 +164,36 @@ impl Band {
             start.moving = true;
             self.start.set(Some(start));
         }
-        let top = self.places.top().await?;
+        let rows = self.places.drawn().await;
         // Let go meanwhile.
         self.start.get_untracked()?;
-        let depth = to.y.0 - top;
-        let (above, under) = (start.depth.min(depth), start.depth.max(depth));
-        let ids = self.shown.with_untracked(|s| {
-            let rows = &s.0.loaded.rows;
-            let end = ((under / ROW).ceil().max(0.0) as usize).min(rows.len());
-            let first = ((above / ROW).floor().max(0.0) as usize).min(end);
-            rows[first..end].iter().map(|r| r.id.clone()).collect()
+        let ids = self.shown.with_untracked(|s| match start.over(to.y.0, &rows) {
+            Some((first, last)) => {
+                let all = &s.0.loaded.rows;
+                let end = (last + 1).min(all.len());
+                all[first.min(end)..end].iter().map(|r| r.id.clone()).collect()
+            }
+            None => Vec::new(),
         });
         self.picked.boxed(ids);
-        let left = start.at.x.0.min(to.x.0) - start.table.x.0;
-        let origin = point(px(left), px(top + above - start.table.y.0));
-        let size = Size { width: px((to.x.0 - start.at.x.0).abs()), height: px(under - above) };
+        let from = start.y(&rows);
+        let origin = point(px(start.at.x.0.min(to.x.0) - start.table.x.0), px(from.min(to.y.0) - start.table.y.0));
+        let size = Size { width: px((to.x.0 - start.at.x.0).abs()), height: px((from - to.y.0).abs()) };
         self.drawn.set(Some(Bounds { origin, size }));
         Some(())
     }
 
     /// The box itself, under the titles.
     pub(crate) fn shown(&self) -> impl IntoElement + use<> {
-        let drawn = self.drawn;
-        view().absolute().left_0().right_0().bottom_0().top(px(ROW)).overflow_hidden().pointer_events(PointerEvents::None).child(
+        let (drawn, head) = (self.drawn, self.head);
+        view().absolute().left_0().right_0().bottom_0().top(px(head)).overflow_hidden().pointer_events(PointerEvents::None).child(
             dynamic(move || {
                 let b = drawn.get()?;
                 Some(
                     view()
                         .absolute()
                         .left(b.origin.x)
-                        .top(px(b.origin.y.0 - ROW))
+                        .top(px(b.origin.y.0 - head))
                         .w(b.size.width)
                         .h(b.size.height)
                         .rounded(px(2.0))
@@ -175,5 +203,26 @@ impl Band {
                 )
             }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rows are not all as tall, and some are out of sight.
+    #[test]
+    fn a_box_takes_the_rows_it_touches() {
+        let rows = [(3, 0.0, 48.0), (4, 48.0, 150.0), (5, 150.0, 198.0)];
+        let rows = rows.map(|(row, top, bottom)| Placed { row, top, bottom });
+        let start = |row, into| Start { at: Point::default(), row, into, table: Point::default(), moving: true };
+        assert_eq!(start(Some(4), 80.0).over(160.0, &rows), Some((4, 5)));
+        assert_eq!(start(Some(4), 80.0).over(10.0, &rows), Some((3, 4)));
+        // Scrolled away since: everything between is taken too.
+        assert_eq!(start(Some(1), 10.0).over(60.0, &rows), Some((1, 4)));
+        assert_eq!(start(Some(9), 10.0).over(60.0, &rows), Some((4, 9)));
+        // From under the rows, up into them; and staying there.
+        assert_eq!(start(None, 30.0).over(100.0, &rows), Some((4, 5)));
+        assert_eq!(start(None, 30.0).over(260.0, &rows), None);
     }
 }

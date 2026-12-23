@@ -47,17 +47,17 @@ impl PartialEq for Map {
 }
 
 #[derive(Clone, Copy)]
-struct Page {
+pub(crate) struct Page {
     map: Signal<Option<Map>>,
-    says: Signal<String>,
-    at: Signal<Camera>,
-    size: Signal<(f64, f64)>,
+    pub says: Signal<String>,
+    pub at: Signal<Camera>,
+    pub size: Signal<(f64, f64)>,
     hover: Signal<Option<Sel>>,
     pin: Signal<Option<Sel>>,
     /// Counts the zooms; a newer one stops the one running.
     turn: Signal<u64>,
     /// The person has moved it: it no longer fits itself to the window.
-    touched: Signal<bool>,
+    pub touched: Signal<bool>,
 }
 
 fn ink(hex: u32, alpha: f32) -> Hsla {
@@ -70,6 +70,19 @@ fn of_type(t: &GraphType, alpha: f64) -> Hsla {
 }
 
 impl Page {
+    pub(crate) fn new() -> Self {
+        Self {
+            map: signal(None),
+            says: signal("Loading graph…".to_owned()),
+            at: signal(Camera { s: 0.3, x: 0.0, y: 0.0 }),
+            size: signal((0.0, 0.0)),
+            hover: signal(None),
+            pin: signal(None),
+            turn: signal(0),
+            touched: signal(false),
+        }
+    }
+
     fn wide(self) -> bool {
         self.size.with(|s| s.0) > 900.0
     }
@@ -189,16 +202,7 @@ impl Page {
 }
 
 pub(crate) fn graph(focus: Option<String>) -> impl IntoElement {
-    let page = Page {
-        map: signal(None),
-        says: signal("Loading graph…".to_owned()),
-        at: signal(Camera { s: 0.3, x: 0.0, y: 0.0 }),
-        size: signal((0.0, 0.0)),
-        hover: signal(None),
-        pin: signal(None),
-        turn: signal(0),
-        touched: signal(false),
-    };
+    let page = Page::new();
     load(page, focus);
     // Fits the window until the person takes over.
     effect(move || {
@@ -272,6 +276,26 @@ fn load(page: Page, focus: Option<String>) {
 }
 
 fn stage(page: Page) -> impl IntoElement {
+    let press = move |hit: Option<Sel>, again: bool| {
+        if again
+            && let (Some(Sel::Obj(t, j)), Some(Map(b))) = (&hit, page.map.get_untracked())
+        {
+            let id = b.object(*t, *j).id.clone();
+            return act(|s| navigate(Route::Object(id), s));
+        }
+        page.pin.set(hit);
+    };
+    surface(page, move |x, y| page.under(x, y), page.hover, press).child(canvas(move || draw(page)).absolute().inset_0()).child(computer(page))
+}
+
+/// What a graph is moved and zoomed on. `under` says what is at a point: that goes in `hover`
+/// under the pointer, and to `press`, with whether it is the second press on end.
+pub(crate) fn surface<T: Clone + PartialEq + 'static>(
+    page: Page,
+    under: impl Fn(f64, f64) -> Option<T> + Copy + 'static,
+    hover: Signal<Option<T>>,
+    press: impl Fn(Option<T>, bool) + 'static,
+) -> View {
     let from = Rc::new(Cell::new((0.0, 0.0)));
     let moved = Rc::new(Cell::new(false));
     let last = Rc::new(Cell::new(f64::MIN));
@@ -300,20 +324,13 @@ fn stage(page: Page) -> impl IntoElement {
             if moved.get() {
                 return;
             }
-            let hit = page.under(f64::from(e.location.x.0), f64::from(e.location.y.0));
-            let again = e.timestamp - last.replace(e.timestamp) < 400.0;
-            if again
-                && let (Some(Sel::Obj(t, j)), Some(Map(b))) = (&hit, page.map.get_untracked())
-            {
-                let id = b.object(*t, *j).id.clone();
-                return act(|s| navigate(Route::Object(id), s));
-            }
-            page.pin.set(hit);
+            let hit = under(f64::from(e.location.x.0), f64::from(e.location.y.0));
+            press(hit, e.timestamp - last.replace(e.timestamp) < 400.0);
         })
         .on_mouse_move(move |e: &MouseEvent| {
-            page.hover.set(page.under(f64::from(e.position.x.0), f64::from(e.position.y.0)));
+            hover.set(under(f64::from(e.position.x.0), f64::from(e.position.y.0)));
         })
-        .on_mouse_leave(move |_: &MouseEvent| page.hover.set(None))
+        .on_mouse_leave(move |_: &MouseEvent| hover.set(None))
         .on_wheel(move |e: &WheelEvent| {
             let dy = f64::from(e.delta.points(px(40.0)).y.0);
             let k = if e.modifiers.ctrl { 0.01 } else { 0.0016 };
@@ -322,8 +339,6 @@ fn stage(page: Page) -> impl IntoElement {
         .on_pinch(move |e: &PinchEvent| {
             page.zoom_about(1.0 + f64::from(e.delta.0), f64::from(e.position.x.0), f64::from(e.position.y.0));
         })
-        .child(canvas(move || draw(page)).absolute().inset_0())
-        .child(computer(page))
 }
 
 type P = Point<Points>;
@@ -337,7 +352,7 @@ fn bent(p: Painter, a: (f64, f64), b: (f64, f64), pull: f64) -> Painter {
     p.move_to(a.0 as f32, a.1 as f32).quadratic_curve_to(at((a.0 + b.0) * pull, (a.1 + b.1) * pull), at(b.0, b.1))
 }
 
-fn disc(p: Painter, x: f64, y: f64, r: f64) -> Painter {
+pub(crate) fn disc(p: Painter, x: f64, y: f64, r: f64) -> Painter {
     p.move_to((x + r) as f32, y as f32).arc(x as f32, y as f32, r as f32, 0.0, TAU)
 }
 
@@ -484,7 +499,7 @@ fn draw(page: Page) -> Painter {
 }
 
 /// A name cut to the room beside its dot; the panel has all of it.
-fn short(name: &str) -> String {
+pub(crate) fn short(name: &str) -> String {
     const ROOM: usize = 18;
     if name.chars().count() <= ROOM {
         return name.to_owned();

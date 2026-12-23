@@ -2,7 +2,7 @@
 
 use roostr_core::create::{default_template_of, default_type_key};
 use roostr_core::types::field_str;
-use roostr_core::{Object, State, Value, api};
+use roostr_core::{Fields, Object, State, Value, api};
 use roostr_rt::Task;
 
 use crate::bulk;
@@ -21,6 +21,18 @@ pub fn create_in_view(
     kind: DataViewKind,
     name: String,
     template: Option<Option<String>>,
+    s: &mut State,
+) -> Task<anyhow::Result<Option<String>>> {
+    create_with(object, kind, name, template, Fields::new(), s)
+}
+
+/// [`create_in_view`], with `own` for where in the view it is made: a board's column, a day.
+fn create_with(
+    object: &Object,
+    kind: DataViewKind,
+    name: String,
+    template: Option<Option<String>>,
+    own: Fields,
     s: &mut State,
 ) -> Task<anyhow::Result<Option<String>>> {
     let relations = scoped_relations(s, object);
@@ -74,6 +86,7 @@ pub fn create_in_view(
                 fields.insert(date_key, Value::int(now));
             }
         }
+        fields.extend(own);
         let id = cx
             .update(|s| api::note::create(&name, Some(&type_key), Some(fields), s))
             .await?;
@@ -98,7 +111,19 @@ pub fn add_to_view(
     template: Option<Option<String>>,
     s: &mut State,
 ) -> Task<anyhow::Result<Option<String>>> {
-    let made = create_in_view(object, kind, name, template, s);
+    add_with(object, kind, name, template, Fields::new(), s)
+}
+
+/// [`add_to_view`], with `own` for where in the view it is made: a board's column, a day.
+pub fn add_with(
+    object: &Object,
+    kind: DataViewKind,
+    name: String,
+    template: Option<Option<String>>,
+    own: Fields,
+    s: &mut State,
+) -> Task<anyhow::Result<Option<String>>> {
+    let made = create_with(object, kind, name, template, own, s);
     let view = object.id.clone();
     s.rt.spawn(async move |cx| {
         let made = made.await?;

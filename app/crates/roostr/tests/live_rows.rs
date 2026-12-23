@@ -36,7 +36,7 @@ fn a_cell_and_several_rows_are_changed_from_the_table() {
         let mut app = store::app(&view);
         app.wait_for("2 objects").unwrap();
         app.press("label:Description of Rows one (throwaway)").unwrap();
-        app.type_text("id:page >> label:Description", "typed here").unwrap();
+        app.type_text("id:editing >> label:Description", "typed here").unwrap();
         app.press("label:Description of Rows two (throwaway)").unwrap();
         until(&mut app, "the cell saved", || field(&one, "description")["stringValue"] == "typed here");
 

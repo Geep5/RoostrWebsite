@@ -488,7 +488,7 @@ fn rail() -> impl IntoElement {
                         .drag_preview(ghost(icon_now, name))
                         .child(sign(icon(move || space.with(|c| (c.1.clone(), c.2.clone())), 28.0).into_element()))
                         .child(called(named));
-                    dropping(tile, |c| matches!(c, Carried::Space(_)), move |c, below| {
+                    dropping(tile, |c: &Carried| matches!(c, Carried::Space(_)), move |c, below| {
                         if let Carried::Space(moved) = c {
                             act(|s| roostr_core::api::space::move_beside(s, &moved, &target, below));
                         }

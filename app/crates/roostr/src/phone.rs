@@ -416,7 +416,7 @@ fn space_card(space: ReadSignal<Card>) -> impl IntoElement {
         .child(view().w(px(38.0)).items_center().child(icon(move || space.with(|c| c.face.clone()), 34.0)))
         .child(names)
         .child(faint(text(move || latest().map(|l| short_date(l.1)).unwrap_or_default())));
-    dropping(card, |c| matches!(c, Carried::Space(_)), move |c, below| {
+    dropping(card, |c: &Carried| matches!(c, Carried::Space(_)), move |c, below| {
         if let Carried::Space(moved) = c {
             act(|s| roostr_core::api::space::move_beside(s, &moved, &target, below));
         }

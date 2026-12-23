@@ -26,6 +26,8 @@ pub const SETTINGS: &[&str] = &[
     "viewHideIcon",
     "viewWrap",
     "viewGroupColors",
+    "viewGroups",
+    "viewCardOrder",
     "viewPageLimit",
     "viewDefaultType",
     "viewDefaultTemplate",

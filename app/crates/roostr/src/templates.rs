@@ -7,18 +7,17 @@ use nsh_core::prelude::*;
 use roostr_core::State;
 use roostr_core::types::Object;
 use roostr_rt::Task;
-use roostr_views::query::DataViewKind;
 use roostr_views::templates::{self as rules, Line, Template};
 
 use crate::controls::room;
 use crate::live::{act, peek, read};
-use crate::props::{menu_row, plain, popped};
+use crate::props::{plain, popped};
 use crate::rows::finished;
 use crate::settings::{hint, says, sure};
 use crate::table::{follow_commits, open};
 
 /// The templates of the type `of` names, kept up to date.
-fn listed(of: Memo<Option<String>>) -> Signal<Vec<Template>> {
+pub(crate) fn listed(of: Memo<Option<String>>) -> Signal<Vec<Template>> {
     let found = signal(Vec::new());
     let owner = Owner::current();
     let load = move || {
@@ -44,7 +43,7 @@ fn listed(of: Memo<Option<String>>) -> Signal<Vec<Template>> {
     found
 }
 
-fn named(t: &Template) -> String {
+pub(crate) fn named(t: &Template) -> String {
     if t.name.is_empty() { "Untitled".to_owned() } else { t.name.clone() }
 }
 
@@ -60,33 +59,6 @@ fn usual(of: Memo<Option<String>>) -> Memo<String> {
     })
 }
 
-/// Beside New, when what it makes has templates: which of them to start with, or none.
-pub(crate) fn choice(view_id: Rc<str>, kind: DataViewKind, make: impl Fn(Option<String>) + 'static) -> impl IntoElement {
-    let of = computed(move || read(|s| s.store.object(&view_id).and_then(|o| rules::type_of(&o, kind, s))));
-    let (all, usual) = (listed(of), usual(of));
-    let opened = signal(false);
-    let make = Rc::new(make);
-    when(move || all.with(|a| !a.is_empty()), move || {
-        let make = make.clone();
-        let sign = view().label("New from a template").px(px(6.0)).child(text("▾").text_size(px(20.0)).text_color(|| theme().primary));
-        popped(opened, sign, move || {
-            let row = |id: Option<String>, name: String| {
-                let make = make.clone();
-                menu_row(move || {
-                    opened.set(false);
-                    make(id.clone());
-                })
-                .child(plain(name))
-                .into_element()
-            };
-            let star = |t: &Template| if usual.with_untracked(|u| *u == t.id) { " ★" } else { "" };
-            let mut rows = vec![row(None, "Blank".to_owned())];
-            rows.extend(all.get().iter().map(|t| row(Some(t.id.clone()), format!("{}{}", named(t), star(t)))));
-            view().child(rows)
-        })
-    })
-}
-
 /// A type's templates: a small preview of each, and what can be done with it.
 pub(crate) fn gallery(type_id: Rc<str>) -> impl IntoElement {
     let id = type_id.to_string();
@@ -95,7 +67,7 @@ pub(crate) fn gallery(type_id: Rc<str>) -> impl IntoElement {
     let count = move || {
         SharedString::from(all.with(|a| if a.is_empty() { "Templates".to_owned() } else { format!("Templates {}", a.len()) }))
     };
-    let sign = text(count).text_size(px(12.5)).px(px(7.0)).text_color(|| theme().muted_foreground);
+    let sign = text(count).text_size(px(12.5)).text_color(|| theme().muted_foreground);
     popped(signal(false), sign, move || {
         let trouble = signal(String::new());
         let of = type_id.clone();

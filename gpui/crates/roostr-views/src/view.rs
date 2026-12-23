@@ -14,6 +14,7 @@ use roostr_core::views::{SETTINGS, VIEWS};
 use roostr_core::{Fields, RelationDef, State, Value, api, field_str};
 use roostr_rt::Task;
 
+use crate::board::{self, CardOrder, Group};
 use crate::config::{self, Col, FilterRule, SortRule, stored};
 
 stored! {
@@ -55,7 +56,7 @@ impl Layout {
     /// the likeliest first.
     pub fn groupings(self, relations: &[RelationDef]) -> Vec<&RelationDef> {
         let formats: &[&str] = match self {
-            Self::Kanban => &["status", "tag", "checkbox"],
+            Self::Kanban => &["status", "tag", "checkbox", "object"],
             Self::Calendar | Self::Timeline => &["date"],
             _ => &[],
         };
@@ -118,6 +119,10 @@ pub struct View {
     pub hide_icon: bool,
     pub wrap: bool,
     pub group_colors: bool,
+    /// What was set of a board's columns, in their order; those it doesn't name come after.
+    pub groups: Vec<Group>,
+    /// The board's columns whose cards were put in an order by hand.
+    pub card_order: Vec<CardOrder>,
     /// The property a board has a column per value of; "" for none.
     pub group: String,
     /// The date a calendar and a timeline place records by.
@@ -158,6 +163,8 @@ impl View {
             hide_icon: flag("viewHideIcon"),
             wrap: flag("viewWrap"),
             group_colors: flag("viewGroupColors"),
+            groups: board::groups(settings),
+            card_order: board::card_order(settings),
             group: config::group_key(settings).to_owned(),
             date: config::date_key(settings).to_owned(),
             end: text("viewEndKey").to_owned(),
@@ -211,6 +218,8 @@ pub enum Change {
     HideIcon(bool),
     Wrap(bool),
     GroupColors(bool),
+    Groups(Vec<Group>),
+    CardOrder(Vec<CardOrder>),
     Group(String),
     Date(String),
     End(String),
@@ -236,6 +245,8 @@ impl Change {
             Self::HideIcon(v) => ("viewHideIcon", Value::bool(*v)),
             Self::Wrap(v) => ("viewWrap", Value::bool(*v)),
             Self::GroupColors(v) => ("viewGroupColors", Value::bool(*v)),
+            Self::Groups(v) => ("viewGroups", board::groups_value(v)),
+            Self::CardOrder(v) => ("viewCardOrder", board::card_order_value(v)),
             Self::Group(v) => ("viewGroupKey", Value::string(v)),
             Self::Date(v) => ("viewDateKey", Value::string(v)),
             Self::End(v) => ("viewEndKey", Value::string(v)),
@@ -599,6 +610,8 @@ mod tests {
                 Change::HideIcon(true),
                 Change::Wrap(true),
                 Change::GroupColors(true),
+                Change::Groups(vec![Group { id: n.into(), hidden: true, color: "red".into() }, Group::default()]),
+                Change::CardOrder(vec![CardOrder { group: String::new(), ids: vec![n.into(), "x".into()] }]),
                 Change::Group(n.into()),
                 Change::Date(n.into()),
                 Change::End(n.into()),
@@ -627,6 +640,8 @@ mod tests {
                 hide_icon: true,
                 wrap: true,
                 group_colors: true,
+                groups: vec![Group { id: n.into(), hidden: true, color: "red".into() }, Group::default()],
+                card_order: vec![CardOrder { group: String::new(), ids: vec![n.into(), "x".into()] }],
                 group: n.into(),
                 date: n.into(),
                 end: n.into(),
@@ -682,7 +697,8 @@ mod tests {
         let after = views(&moved);
         assert_eq!((&after[0], &after[1], &after[2]), (&before[1], &before[0], &before[2]));
         assert_eq!(read_by_older(&moved), unnamed(&before[1]));
-        // The filters of the one before don't stay behind.
+        // The filters of the one before don't stay behind, nor how its columns stood.
+        assert!(after[0].groups.is_empty() && after[0].card_order.is_empty());
         assert!(config::parse_filters(&moved).is_empty() && config::view_sorts(&moved).is_empty());
 
         let back = write(moved.clone(), move_to(&moved, MAIN, 0));

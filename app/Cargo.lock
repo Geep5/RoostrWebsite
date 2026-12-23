@@ -4244,6 +4244,7 @@ dependencies = [
  "nsh-platform-apple",
  "nsh-platform-macos",
  "nsh-testing",
+ "parking_lot",
  "roostr-account",
  "roostr-chat",
  "roostr-core",
