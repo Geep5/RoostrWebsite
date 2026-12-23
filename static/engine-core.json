@@ -1,9 +1,9 @@
 {
   "abiVersion": 2,
-  "compiler": "/opt/homebrew/bin/odin version dev-2026-08:8412dc37a",
+  "compiler": "/opt/homebrew/bin/odin version dev-2026-07:819fdc7a8",
   "target": "js_wasm32",
   "artifact": "engine.wasm",
-  "sha256": "20945c760dd5a55767f04286df41c2e80bfd64b466b32f8e0ff7620514e39800",
+  "sha256": "c895d3e96fc7a6f06719c6364b721760d1bcf48626ee5e6900cf346d12f28ac2",
   "sourceFingerprint": "3774b1448278e2066409e86c0b71b2eb64ed316881f3bca5a34a29bc2827be62",
   "sourceFiles": {
     "abi/abi.odin": "34d035764a9dabadcd1a6ad474a36c27ba2a3a39d32273375af93e2d316b3507",
