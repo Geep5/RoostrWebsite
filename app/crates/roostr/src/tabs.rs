@@ -13,7 +13,7 @@ use crate::shell::{icon, listed, token, tool};
 /// The tab a drag carries.
 struct Carried(u64);
 
-fn label(route: &Route, s: &State) -> (String, String) {
+pub(crate) fn label(route: &Route, s: &State) -> (String, String) {
     match route.object_id() {
         Some(id) => match s.store.space(id) {
             Some(space) => (space.icon.clone(), space.name.clone()),
@@ -33,7 +33,7 @@ struct Tab {
 }
 
 /// Runs `f` with where tab `uid` is now.
-fn at(uid: u64, f: impl FnOnce(&mut State, usize)) {
+pub(crate) fn at(uid: u64, f: impl FnOnce(&mut State, usize)) {
     act(|s| {
         if let Some(at) = s.nav.tabs().iter().position(|t| t.uid == uid) {
             f(s, at);
@@ -41,7 +41,7 @@ fn at(uid: u64, f: impl FnOnce(&mut State, usize)) {
     });
 }
 
-fn close(uid: u64) {
+pub(crate) fn close(uid: u64) {
     at(uid, |s, at| s.nav.close(at, &mut s.ui));
 }
 

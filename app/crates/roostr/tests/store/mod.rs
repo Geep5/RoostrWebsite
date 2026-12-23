@@ -1,18 +1,20 @@
-//! The running store the live tests write to.
+//! The running store the live tests write to: this computer's, or the one that `ROOSTR_API` and
+//! `GLON_DATA` name, as for the app.
 
-use nsh_core::geometry::{px, size};
+use nsh_core::geometry::{Points, Size, px, size};
 use nsh_core::platform::Os;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
 
 pub struct Store {
+    at: String,
     token: String,
 }
 
 impl Store {
     pub fn call(&self, path: &str, body: Option<Value>) -> Value {
-        let url = format!("http://127.0.0.1:7333{path}");
+        let url = format!("{}{path}", self.at);
         let auth = format!("Bearer {}", self.token);
         let reply = match body {
             Some(body) => ureq::post(url).header("Authorization", auth).send_json(body),
@@ -27,9 +29,11 @@ impl Store {
 
     /// A store with the token of this computer's, and the first space in it.
     pub fn open() -> (Self, Value) {
-        let home = std::env::var("HOME").unwrap();
-        let token = std::fs::read_to_string(format!("{home}/.glon/api-token")).unwrap();
-        let store = Store { token: token.trim().to_owned() };
+        let env = |name: &str| std::env::var(name);
+        let data = env("GLON_DATA").unwrap_or_else(|_| format!("{}/.glon", env("HOME").unwrap()));
+        let token = std::fs::read_to_string(format!("{data}/api-token")).unwrap();
+        let at = env("ROOSTR_API").unwrap_or_else(|_| "http://127.0.0.1:7333".to_owned());
+        let store = Store { at, token: token.trim().to_owned() };
         let spaces = store.call("/api/channels", None);
         let space = spaces.as_array().or(spaces["channels"].as_array()).unwrap()[0]["id"].clone();
         (store, space)
@@ -53,17 +57,26 @@ impl Store {
 }
 
 /// The app on an object's page, its tabs and settings its own.
+#[allow(dead_code)] // The phone has its own.
 pub fn app(id: &str) -> Headless {
+    open(&format!("/app/object/{id}"), Os::MacOs, size(px(1400.0), px(900.0)))
+}
+
+/// The app on an iPhone, at the address `path`.
+#[allow(dead_code)] // Not every test here is of the phone.
+pub fn phone(path: &str) -> Headless {
+    open(path, Os::Ios, size(px(390.0), px(844.0)))
+}
+
+fn open(path: &str, os: Os, viewport: Size<Points>) -> Headless {
+    let name = path.replace('/', "-");
     // SAFETY: a test binary here runs one test, before any other thread reads the environment.
     unsafe {
-        std::env::set_var("ROOSTR_OPEN", format!("/app/object/{id}"));
+        std::env::set_var("ROOSTR_OPEN", path);
         std::env::set_var("ROOSTR_ALONE", "1");
-        std::env::set_var("ROOSTR_UI_STATE", std::env::temp_dir().join(format!("roostr-test-{id}.json")));
+        std::env::set_var("ROOSTR_UI_STATE", std::env::temp_dir().join(format!("roostr-test{name}.json")));
     }
-    let mut config = EngineConfig {
-        viewport: size(px(1400.0), px(900.0)),
-        ..EngineConfig::new(Root::of::<roostr::App>())
-    };
-    config.environment.os = Os::MacOs;
+    let mut config = EngineConfig { viewport, ..EngineConfig::new(Root::of::<roostr::App>()) };
+    config.environment.os = os;
     Headless::start(config).unwrap()
 }

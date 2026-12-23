@@ -30,6 +30,9 @@ mod sync_dot;
 mod table;
 mod tabs;
 
+/// When this app was built.
+pub(crate) const BUILT: &str = env!("ROOSTR_BUILT");
+
 use nsh_core::{element::desktop::window as app_window, prelude::*};
 
 #[native_module("roostr/native")]

@@ -53,6 +53,13 @@ impl PartialEq for Held {
     }
 }
 
+/// How many messages the object `id` has.
+pub(crate) fn count(id: &str) -> Memo<usize> {
+    let id = id.to_owned();
+    let object = computed(move || Held(read(|s| s.store.object(&id))));
+    computed(move || object.with(|o| o.0.as_ref().map_or(0, |o| object_chat_messages(o).len())))
+}
+
 /// One object's chat on screen.
 #[derive(Clone)]
 pub(crate) struct Chat {

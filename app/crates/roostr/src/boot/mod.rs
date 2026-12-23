@@ -8,8 +8,11 @@ mod web;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
+use nsh_core::prelude::untracked;
 use roostr_core::State;
 use roostr_core::nav::Route;
+
+use crate::shell::is_phone;
 
 /// The state over this computer's store (`GLON_DATA`, `ROOSTR_API`).
 #[cfg(not(target_family = "wasm"))]
@@ -77,6 +80,11 @@ fn settle(s: &mut State) -> bool {
         }
         let space = found.unwrap_or_else(|| s.store.channels[0].id.clone());
         s.nav.use_space(&space, &mut s.ui);
+        // A phone starts at its spaces, not at the page open last.
+        if untracked(is_phone) {
+            s.nav.set_phone(true, &mut s.ui);
+            s.nav.navigate(Route::Home, &mut s.ui);
+        }
         changed = true;
     }
     if let Some(route) = s.slot::<Asked>().0.take() {
@@ -84,6 +92,7 @@ fn settle(s: &mut State) -> bool {
         changed = true;
     }
     if *s.nav.route() == Route::Home
+        && !untracked(is_phone)
         && let Some(pin) = roostr_core::nav::top_pin(&s.nav.space().to_owned(), s)
     {
         s.nav.replace(Route::Object(pin), &mut s.ui);

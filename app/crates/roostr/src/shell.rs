@@ -106,7 +106,7 @@ fn chat_alone() -> impl IntoElement {
 }
 
 /// The window's shortcuts, wherever the caret is.
-fn shortcuts() {
+pub(crate) fn shortcuts() {
     let keys = KeyOptions { when: When::Always, ..Default::default() };
     on_key_with("mod+k", keys, |_| palette::open(Palette::Find));
     on_key_with("mod+n", keys, |_| palette::open(Palette::Make));
