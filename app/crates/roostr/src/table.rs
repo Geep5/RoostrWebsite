@@ -7,16 +7,20 @@ use std::time::Duration;
 
 use nsh_base::data_table::ColumnFixed;
 use nsh_base::{
-    DataTableCell, DataTableClasses, DataTableContextMenu, DataTableColumn, DataTableColumnMove, DataTableEvent,
-    DataTableRows, DataTableSort, DataTableSortDirection, button, data_table, input, theme,
+    DataTable, DataTableApi, DataTableCell, DataTableClasses, DataTableColumn, DataTableColumnMove,
+    DataTableContextMenu, DataTableEvent, DataTableHeaderCell, DataTablePress, DataTableRows, DataTableSort, DataTableSortDirection,
+    data_table, input, theme, tooltip,
 };
 use nsh_core::element::palette::{self, Hue};
+use nsh_core::keymap::{Modifiers, OverFocused, When};
 use nsh_core::prelude::*;
+use nsh_core::{AccessibilityRole, AccessibilityState, Checked, AuxClickButton, AuxClickEvent, MouseEvent, PressEvent, TouchEvent};
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, type_icon};
-use roostr_core::relations::object_space_id;
-use roostr_core::types::{QueryRow, RelationDef, Value};
-use roostr_core::{State, StoreEvent, api, options};
+use roostr_core::relations::{current_space_id, object_space_id};
+use roostr_core::serving::{MachineRow, machine_name};
+use roostr_core::types::{QueryRow, RelationDef, Value, field_str, is_locked_tool};
+use roostr_core::{State, StoreEvent, api, lite, lite_ui, options};
 use roostr_views::config::{self, Col, FilterRule, MIN_WIDTH, NAME_MIN_WIDTH, SortRule};
 use roostr_views::input::ViewInput;
 use roostr_views::load::{Ask, Loaded};
@@ -25,24 +29,34 @@ use roostr_views::query::{
 };
 use roostr_views::rows::{cell_value, col_name, format_of, is_editable};
 
-use crate::cards::{board, gallery, month};
-use crate::controls::controls;
-use crate::live::{act, peek, read};
-use crate::rows::{self, Picked};
-use crate::props;
+use crate::band::{Band, Places};
+use crate::cards::{Cards, board, gallery, month};
+use crate::controls::{add_column, controls, make};
+use crate::live::{act, later, peek, read};
+use crate::props::{self, Pick, picks, popped};
+use crate::rows::{self, Menu, Picked, pick_box, spot};
+use crate::settings::{hint, quiet, says};
 use crate::shell::{listed, token};
 
 /// Rows asked for at a time.
 const PAGE: usize = 100;
 const EVERY: usize = 5000;
+/// A row's height, and the titles'.
+pub(crate) const ROW: f32 = 35.0;
 /// The column of boxes that pick rows.
 const PICK: &str = "__pick";
+/// The column under the "+" that adds one.
+const PLUS: &str = "__plus";
 /// Commits come in bursts; the rows are asked for once per burst.
 const SETTLE: Duration = Duration::from_millis(400);
 
 /// Counts what was written, here or on another device.
 #[derive(Default)]
 struct Commits(u64);
+
+fn commits() -> Memo<u64> {
+    computed(|| read(|s| s.get::<Commits>().map_or(0, |c| c.0)))
+}
 
 /// Follows the store's commits, for the open tables.
 pub(crate) fn register(s: &mut State) {
@@ -116,7 +130,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
     let of = id.clone();
     let spec = computed(move || search.with(|q| read(|s| spec(&of, kind, q, s))));
     let chosen = signal(None::<(String, bool)>);
-    let picked = Picked(signal(Vec::new()));
+    let picked = Picked::new();
     let ask = computed(move || {
         let chosen = chosen.get();
         let chosen = chosen.as_ref().map(|(key, desc)| (key.as_str(), *desc));
@@ -132,6 +146,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
         })
     });
     let shown = signal(Shown::default());
+    let entry = Entry::new(shown);
     let loading = signal(false);
     // Only the answer to the last question counts.
     let turn = Rc::new(Cell::new(0u64));
@@ -151,6 +166,9 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
             });
         }
     });
+    // How many rows were asked for. One question can take the place of another still unanswered:
+    // it asks for what that one would have brought too.
+    let reach = Cell::new(PAGE);
     // `more`: the page after the rows held; else those rows again.
     let load = Rc::new(move |more: bool, keep: bool| {
         turn.set(turn.get() + 1);
@@ -163,9 +181,16 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
         let (from, limit) = match (more, keep) {
             // A board, a month and a gallery show every record.
             _ if !table_shown => (0, EVERY),
-            (true, _) => (held, PAGE),
-            (false, true) => (0, held.max(PAGE)),
-            (false, false) => (0, PAGE),
+            (true, _) => {
+                reach.set(held + PAGE);
+                (held, PAGE)
+            }
+            (false, keep) => {
+                if !keep {
+                    reach.set(PAGE);
+                }
+                (0, reach.get())
+            }
         };
         loading.set(true);
         let rows = act(|s| ask.load(from, limit, s));
@@ -211,12 +236,19 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
             (true, n) => format!("{n} objects"),
         })
     };
+    let holds = kind == DataViewKind::Collection;
+    let empty = computed(move || {
+        let none = shown.with(|r| r.0.asked && r.0.loaded.rows.is_empty()) && !loading.get();
+        none.then(|| spec.with(|s| s.as_ref().map(|s| nothing(s, holds, search.with(String::is_empty)))).unwrap_or_default())
+    });
+    let about = id.clone();
     view()
         .flex_1()
         .min_h(px(0.0))
         .child(
             view()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .gap(px(10.0))
                 .px(px(48.0))
@@ -228,33 +260,88 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
                         .placeholder("Search…")
                         .text_size(px(13.0))
                         .text_color(|| theme().foreground)
+                        .min_w(px(120.0))
                         .flex_1(),
                 )
                 .child(text(total).text_size(px(12.0)).text_color(|| theme().muted_foreground))
                 .child({
                     let (of, named) = (id.clone(), id.clone());
-                    when(move || !picked.0.with(Vec::is_empty), move || {
-                        rows::bar(named.as_str().into(), picked, kind == DataViewKind::Collection)
-                    })
-                    .otherwise(move || controls(of.clone(), kind, spec))
+                    when(move || picked.any(), move || rows::bar(named.as_str().into(), picked, holds))
+                        .otherwise(move || controls(of.clone(), kind, spec, entry))
                 }),
         )
+        .child(view().px(px(48.0)).child(whole(about, kind)).child(says(entry.trouble, true)).child(dynamic(move || {
+            Some(view().pb(px(8.0)).child(hint(empty.get()?)))
+        })))
         .child(dynamic(move || {
             let (id, load) = (id.clone(), load.clone());
             let layout = layout.get();
-            Some(untracked(|| match layout.as_str() {
-                "kanban" => board(spec, shown).into_element(),
-                "calendar" => month(spec, shown).into_element(),
-                "gallery" => gallery(spec, shown).into_element(),
-                _ => grid(id, Look { spec, shown, chosen, picked, holds: kind == DataViewKind::Collection }, loading, move || load(true, true)).into_element(),
+            Some(untracked(|| {
+                let cards = || Cards { spec, shown, menu: Menu::new(Picked::new()) };
+                match layout.as_str() {
+                    "kanban" => board(id, holds, cards()).into_element(),
+                    "calendar" => month(id, holds, cards()).into_element(),
+                    "gallery" => gallery(id, holds, cards()).into_element(),
+                    _ => {
+                        let look = Look { spec, shown, chosen, picked, entry, editing: signal(None) };
+                        grid(id, kind, look, loading, move || load(true, true)).into_element()
+                    }
+                }
             }))
         }))
+}
+
+/// What a view without rows says.
+fn nothing(s: &Spec, holds: bool, searched: bool) -> &'static str {
+    if holds && s.input.body.is_none() {
+        "Nothing in this collection yet. Add objects, or make a new one."
+    } else if !searched || !s.filters.is_empty() {
+        "No objects match."
+    } else {
+        "Nothing here yet."
+    }
+}
+
+/// On a device that holds only part of the account: gets what the view shows, and says so until
+/// it is here.
+fn whole(id: String, kind: DataViewKind) -> impl IntoElement {
+    let of = id.clone();
+    // The space it looks through; a collection's members are got one by one.
+    let space = computed(move || {
+        read(|s| {
+            let object = s.store.object(&of).filter(|_| kind != DataViewKind::Collection)?;
+            Some(object_space_id(&s.store, &object.fields)).map(|id| if id.is_empty() { current_space_id(s) } else { id })
+        })
+    });
+    let missing = computed(move || space.get().filter(|space| read(|s| !lite_ui::space_held(space, s))));
+    effect(move || {
+        if let Some(space) = missing.get() {
+            later(move |s| lite_ui::ensure_space(&space, s));
+        }
+    });
+    let members = computed(move || {
+        read(|s| {
+            let object = s.store.object(&id).filter(|_| kind == DataViewKind::Collection && lite::status(s).is_some())?;
+            Some(config::member_ids(&object.fields))
+        })
+    });
+    effect(move || {
+        if let Some(ids) = members.get() {
+            later(move |s| lite_ui::fetch(ids, s));
+        }
+    });
+    let notice = computed(move || space.get().and_then(|space| read(|s| lite_ui::space_notice(&space, s))));
+    dynamic(move || {
+        let notice = notice.get()?;
+        let load = notice.action.map(|action| quiet(action.label(), move || act(|s| action.run(s))));
+        Some(view().flex_row().items_center().gap(px(10.0)).pb(px(8.0)).child(hint(notice.text)).child(load))
+    })
 }
 
 /// Asks for the rows again once what was written has settled.
 pub(crate) fn follow_commits(load: impl Fn() + 'static) {
     let load = Rc::new(load);
-    let commits = computed(|| read(|s| s.get::<Commits>().map_or(0, |c| c.0)));
+    let commits = commits();
     let seen = Cell::new(commits.get_untracked());
     let waiting = Rc::new(Cell::new(false));
     let table = Owner::current();
@@ -272,6 +359,36 @@ pub(crate) fn follow_commits(load: impl Fn() + 'static) {
     });
 }
 
+/// The line under a table's rows that adds one by its name.
+#[derive(Clone, Copy)]
+pub(crate) struct Entry {
+    on: Signal<bool>,
+    name: Signal<String>,
+    /// Why nothing was added.
+    pub trouble: Signal<String>,
+    shown: Signal<Shown>,
+    table: ComponentRef<DataTable>,
+}
+
+impl Entry {
+    fn new(shown: Signal<Shown>) -> Self {
+        Self { on: signal(false), name: signal(String::new()), trouble: signal(String::new()), shown, table: component_ref() }
+    }
+
+    /// Ready to type, and in sight.
+    pub(crate) fn begin(self) {
+        self.on.set(true);
+        if let Some(table) = self.table.api::<DataTableApi>() {
+            table.scroll_to_row(self.shown.with_untracked(|s| s.0.loaded.rows.len() as u32), Some(true));
+        }
+    }
+
+    fn end(self) {
+        self.name.set(String::new());
+        self.on.set(false);
+    }
+}
+
 /// What a table draws from.
 #[derive(Clone, Copy)]
 struct Look {
@@ -279,21 +396,42 @@ struct Look {
     shown: Signal<Shown>,
     chosen: Signal<Option<(String, bool)>>,
     picked: Picked,
-    /// A collection: its rows can be taken out of it.
-    holds: bool,
+    entry: Entry,
+    /// The cell being changed: its row and its property.
+    editing: Signal<Option<(String, String)>>,
 }
 
-fn grid(id: String, with: Look, loading: Signal<bool>, more: impl Fn() + 'static) -> impl IntoElement {
-    let Look { spec, shown, chosen, picked, holds } = with;
-    // The cell being changed: its row and its property.
-    let editing = signal(None::<(String, String)>);
-    let at = signal(None::<Point<Points>>);
-    let menu = rows::at_point(id.as_str().into(), picked, holds, at);
-    let columns = move || {
+impl Look {
+    /// The row at `at`; none for the line that adds one.
+    fn row(self, at: u32) -> Option<String> {
+        self.shown.with_untracked(|r| Some(r.0.loaded.rows.get(at as usize)?.id.clone()))
+    }
+}
+
+fn grid(id: String, kind: DataViewKind, with: Look, loading: Signal<bool>, more: impl Fn() + 'static) -> impl IntoElement {
+    let Look { spec, shown, chosen, picked, entry, editing } = with;
+    let menu = Menu::new(picked);
+    let holds = kind == DataViewKind::Collection;
+    let places = Places::default();
+    let busy = computed(move || editing.with(|e| e.as_ref().map(|e| e.0.clone())));
+    let band = Band::new(places.clone(), picked, shown, busy);
+    let columns = computed(move || {
         let relations = shown.with(|r| r.0.clone());
         spec.with(|s| s.as_ref().map(|s| columns(s, &relations.relations)).unwrap_or_default())
+    });
+    // What a cell says also hangs on what it links, which only a commit changes.
+    let commits = commits();
+    let rows = move || {
+        commits.get();
+        shown.with(|r| texts(&r.0, spec))
     };
-    let rows = move || shown.with(|r| texts(&r.0, spec));
+    let marked = move || {
+        if !picked.any() {
+            return Vec::new();
+        }
+        let class = |r: &QueryRow| if picked.has(&r.id) { "bg-accent" } else { "" }.into();
+        shown.with(|r| r.0.loaded.rows.iter().map(class).collect())
+    };
     let sort = move || {
         let own = || spec.with(|s| s.as_ref()?.input.sorts.first().map(|s| (s.key.clone(), s.desc)));
         chosen.get().or_else(own).map(|(key, desc)| {
@@ -303,24 +441,35 @@ fn grid(id: String, with: Look, loading: Signal<bool>, more: impl Fn() + 'static
             sort
         })
     };
-    let layout = Rc::new(Layout { id, widths: RefCell::default(), order: RefCell::default(), turn: Cell::new(0) });
+    let layout = Rc::new(Layout { id: id.clone(), widths: RefCell::default(), order: RefCell::default(), turn: Cell::new(0) });
     let moved = layout.clone();
+    let made: Rc<str> = id.as_str().into();
+    let drawn = places.clone();
     let table = data_table()
+        .component_ref(&entry.table)
         .flex_1()
-        .columns(columns)
+        .columns(move || columns.get())
+        // The table's own titles stay as they were first drawn, whatever the columns become.
+        .render_header_cell(move |at: &DataTableHeaderCell| {
+            let at = at.column as usize;
+            text(move || columns.with(|c| c.get(at).and_then(|c| c.title.clone())).unwrap_or_default()).number_of_lines(1)
+        })
         .data(rows)
+        .row_classes(marked)
         .sort(sort)
         .on_sort_change(move |s: &Option<DataTableSort>| {
             chosen.set(s.as_ref().map(|s| {
                 (s.key.to_string(), s.direction == DataTableSortDirection::Descending)
             }));
         })
-        .row_height(px(35.0))
+        .row_height(px(ROW))
         .font_size(px(13.0))
         .row_header(Some(false))
         .column_selectable(false)
-        .loading(move || loading.get())
-        .has_more(move || shown.with(|r| r.0.loaded.rows.len() < r.0.loaded.total))
+        .select_on_modifier_press(false)
+        // More rows would push the line being typed in away. (The table's own `loading` would
+        // cover the rows, and take every press on them.)
+        .has_more(move || !loading.get() && !entry.on.get() && shown.with(|r| r.0.loaded.rows.len() < r.0.loaded.total))
         .on_load_more(more)
         .on_column_resize(move |event: &DataTableEvent| {
             if let DataTableEvent::ColumnResize(key, width) = event {
@@ -329,22 +478,88 @@ fn grid(id: String, with: Look, loading: Signal<bool>, more: impl Fn() + 'static
         })
         .on_column_move(move |event: &DataTableColumnMove| moved.clone().moved(event))
         .on_row_activate(move |row: &u32| {
-            if let Some(id) = shown.with_untracked(|r| Some(r.0.loaded.rows.get(*row as usize)?.id.clone())) {
+            if let Some(id) = with.row(*row) {
                 open(id);
             }
         })
+        .on_row_press(move |e: &DataTablePress| match with.row(e.row) {
+            Some(id) => {
+                let keys = Modifiers { ctrl: e.control, alt: e.alt, shift: e.shift, cmd: e.platform, ..Modifiers::default() };
+                picked.press(&id, keys, shown);
+            }
+            None => entry.begin(),
+        })
         .on_context_menu(move |e: &DataTableContextMenu| {
-            let row = e.row.and_then(|row| shown.with_untracked(|r| r.0.loaded.rows.get(row as usize).map(|r| r.id.clone())));
-            if let Some(id) = row {
-                picked.aim(&id);
-                at.set(Some(point(e.x, e.y)));
+            if let Some(id) = e.row.and_then(|row| with.row(row)) {
+                menu.open(&id, point(e.x, e.y));
             }
         })
-        .render_cell(move |at: &DataTableCell| {
-            shown.with_untracked(|r| cell(&r.0, at, picked, editing))
-        })
+        .render_cell(move |at: &DataTableCell| shown.with_untracked(|r| match r.0.loaded.rows.get(at.row as usize) {
+            Some(row) => cell(&r.0, row, at, with, &drawn),
+            None => entry_cell(at, entry, &made, kind, &drawn),
+        }))
         .classes(look());
-    view().flex_1().min_h(px(0.0)).child(table).child(menu)
+    let over = signal(false);
+    effect(move || {
+        if over.get() {
+            sideways(entry.table, spec);
+        }
+    });
+    let (follow, middle) = (band.clone(), places);
+    let body = view()
+        .flex_1()
+        .min_h(px(0.0))
+        .element_ref(&band.over)
+        .on_touch(move |e: &TouchEvent| follow.follow(e))
+        .on_mouse_enter(move |_: &MouseEvent| over.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| over.set(false))
+        .on_aux_click(move |e: &AuxClickEvent| {
+            let (places, y) = (middle.clone(), e.page_position.y);
+            if e.button == AuxClickButton::Middle {
+                spawn(async move {
+                    if let Some(id) = places.row(y).await.and_then(|row| with.row(row as u32)) {
+                        open_tab(id);
+                    }
+                });
+            }
+        })
+        .child(table)
+        .child(band.shown())
+        .child(
+            view()
+                .absolute()
+                .top_0()
+                .right_0()
+                .size(px(ROW))
+                .items_center()
+                .justify_center()
+                .bg(|| theme().background)
+                .border_b_1()
+                .border_color(|| theme().border)
+                .child(add_column(id.as_str().into(), spec)),
+        );
+    view().flex_1().min_h(px(0.0)).child(body).child(menu.shown(id.as_str().into(), holds))
+}
+
+/// The left and right arrows move the columns of the table under the pointer.
+fn sideways(table: ComponentRef<DataTable>, spec: Memo<Option<Spec>>) {
+    let keys = || KeyOptions { when: When::NotEditing, repeat: true, over_focused: OverFocused::Always, ..KeyOptions::default() };
+    let go = move |right: bool| {
+        let Some(table) = table.api::<DataTableApi>() else { return };
+        let seen = table.visible_columns();
+        let key = spec.with_untracked(|s| {
+            let cols = &s.as_ref()?.cols;
+            // The first two, picking and the name, stay where they are.
+            let first = (seen.start as usize).saturating_sub(2);
+            let to = if right { first + 1 } else { first.saturating_sub(1) };
+            Some(cols.get(to).or(cols.last())?.key.clone())
+        });
+        if let Some(key) = key {
+            table.scroll_to_column(key, Some(true));
+        }
+    };
+    on_key_with("left", keys(), move |_| go(false));
+    on_key_with("right", keys(), move |_| go(true));
 }
 
 fn look() -> DataTableClasses {
@@ -384,20 +599,35 @@ fn columns(s: &Spec, relations: &[RelationDef]) -> Vec<DataTableColumn> {
     pick.movable = Some(false);
     pick.resizable = Some(false);
     pick.selectable = Some(false);
-    [pick, name].into_iter().chain(rest).collect()
+    let mut plus = DataTableColumn::default();
+    plus.key = PLUS.into();
+    plus.title = Some("".into());
+    plus.width = Some(px(ROW));
+    plus.fixed = ColumnFixed::Right;
+    plus.movable = Some(false);
+    plus.resizable = Some(false);
+    plus.selectable = Some(false);
+    [pick, name].into_iter().chain(rest).chain([plus]).collect()
 }
 
-/// The cells as text: what is copied, measured and read out.
+/// The cells as text: what is copied, measured and read out. The line that adds a row is the last.
 fn texts(held: &Held, spec: Memo<Option<Spec>>) -> DataTableRows {
     let rows = &held.loaded.rows;
-    let mut out = DataTableRows::new(rows.len()).texts("name", rows.iter().map(row_name));
+    let count = if held.asked { rows.len() + 1 } else { 0 };
+    // A row is drawn again when a field here changes: its tick and icon have none of their own.
+    let changed = rows.iter().map(|r| r.updated_at as f64);
+    let mut out = DataTableRows::new(count).texts("name", rows.iter().map(row_name)).numbers("__changed", changed);
     let cols = spec.with(|s| s.as_ref().map(|s| s.cols.clone()).unwrap_or_default());
-    read(|s| {
+    peek(|s| {
         for col in cols {
             let text = |r| one_line(&cell_value(s, r, &col.key, &held.relations, &held.loaded.serving));
             out = std::mem::take(&mut out).texts(&col.key, rows.iter().map(text));
         }
     });
+    if !held.loaded.serving.is_empty() {
+        let why = |r: &QueryRow| held.loaded.serving.get(&r.id).map(|s| s.text.as_str()).unwrap_or_default();
+        out = out.texts("__serving", rows.iter().map(why));
+    }
     out
 }
 
@@ -407,6 +637,16 @@ pub(crate) fn one_line(line: &str) -> String {
 
 pub(crate) fn open(id: String) {
     act(|s| navigate(Route::Object(id), s));
+}
+
+/// Opens it in a tab of its own, behind this one.
+pub(crate) fn open_tab(id: String) {
+    act(|s| s.nav.open_tab(Route::Object(id), true, &mut s.ui));
+}
+
+/// Opens it here, or in a tab of its own when Command was held.
+pub(crate) fn opens(id: String, e: &PressEvent) {
+    if e.modifiers.cmd || e.modifiers.ctrl { open_tab(id) } else { open(id) }
 }
 
 /// The widths and the order the reader gives the columns, saved once they stop changing.
@@ -465,37 +705,96 @@ pub(crate) fn mark(icon: &str) -> AnyElement {
     text(icon.to_owned()).text_size(px(13.0)).flex_shrink(0.0).into_element()
 }
 
-fn cell(held: &Held, at: &DataTableCell, picked: Picked, editing: Signal<Option<(String, String)>>) -> AnyElement {
-    let boxed = view().flex_1().h_full().flex_row().items_center().gap(px(5.0)).px(px(10.0)).overflow_hidden();
-    let Some(row) = held.loaded.rows.get(at.row as usize) else {
-        return boxed.into_element();
-    };
-    let key = at.key.as_ref();
-    if key == PICK {
-        return rows::pick_box(row.id.clone(), row_name(row), picked);
+fn boxed() -> View {
+    view().flex_1().h_full().flex_row().items_center().gap(px(5.0)).px(px(10.0)).overflow_hidden()
+}
+
+/// A cell of the line under the rows.
+fn entry_cell(at: &DataTableCell, entry: Entry, view_id: &Rc<str>, kind: DataViewKind, places: &Places) -> AnyElement {
+    match at.key.as_ref() {
+        PICK => boxed().element_ref(&places.mark(at.row as usize)).into_element(),
+        "name" => {
+            let view_id = view_id.clone();
+            let add = Rc::new(move |name: &str| {
+                let name = name.trim().to_owned();
+                if name.is_empty() {
+                    return entry.end();
+                }
+                entry.name.set(String::new());
+                // The line stays, for the next one.
+                let kept = name.clone();
+                make(&view_id, kind, name, None, move |made| {
+                    entry.trouble.set(made.err().map(|why| why.to_string()).unwrap_or_default());
+                    if entry.trouble.with_untracked(|t| !t.is_empty()) {
+                        entry.name.set(kept.clone());
+                    }
+                });
+            });
+            let typing = move || {
+                let add = add.clone();
+                input()
+                    .value(move || entry.name.get())
+                    .on_change(move |t: &str| entry.name.set(t.to_owned()))
+                    .on_submit(move |t: &str| add(t))
+                    .submit_behavior(SubmitBehavior::Submit)
+                    .on_key_press(move |key: &str| {
+                        if key == "Escape" {
+                            entry.end();
+                        }
+                    })
+                    .on_blur(move || {
+                        if entry.name.with_untracked(String::is_empty) {
+                            entry.on.set(false);
+                        }
+                    })
+                    .auto_focus(true)
+                    .placeholder("Name, then Return")
+                    .label("New object's name")
+                    .text_size(px(13.0))
+                    .text_color(|| theme().foreground)
+                    .flex_1()
+                    .h(px(24.0))
+            };
+            let sign = move || {
+                spot("New object")
+                    .justify_center()
+                    .on_press(move || entry.begin())
+                    .child(text("+ New object").text_size(px(13.0)).text_color(|| theme().muted_foreground))
+            };
+            boxed().child(when(move || entry.on.get(), typing).otherwise(sign)).into_element()
+        }
+        _ => boxed().into_element(),
     }
-    if key == "name" {
-        let id = row.id.clone();
-        return button()
-            .flex_1()
-            .h_full()
-            .flex_row()
-            .items_center()
-            .gap(px(7.0))
-            .px(px(10.0))
-            .overflow_hidden()
-            .on_press(move || open(id.clone()))
-            .child(mark(&peek(|s| row_icon(s, row))))
-            .child(line(at.text.clone()).font_weight(FontWeight::MEDIUM))
-            .into_element();
+}
+
+fn cell(held: &Held, row: &QueryRow, at: &DataTableCell, with: Look, places: &Places) -> AnyElement {
+    let Look { shown, picked, editing, .. } = with;
+    let key = at.key.as_ref();
+    match key {
+        PICK => {
+            return pick_box(row.id.clone(), row_name(row), picked, shown)
+                .element_ref(&places.mark(at.row as usize))
+                .into_element();
+        }
+        PLUS => return boxed().into_element(),
+        "name" => return name_cell(row, at, with),
+        _ => {}
     }
     if let Some(offer) = crate::status::signed_out(row, key) {
-        return boxed.child(offer).into_element();
+        return boxed().child(offer).into_element();
     }
+    let locked = is_locked_tool(&row.fields);
+    if key == "serving" {
+        return served(held, row, locked, with);
+    }
+    let editable = !locked && is_editable(&held.relations, key);
     let format = format_of(&held.relations, key);
-    let rel = find_rel(&held.relations, key).filter(|_| format != "checkbox" && is_editable(&held.relations, key));
-    let shown = value_of(held, row, at, boxed);
-    let Some(rel) = rel.cloned() else { return shown };
+    let label = col_name(key, &held.relations);
+    if format == "checkbox" {
+        return tick(row, key, label, editable, with).flex_1().px(px(10.0)).into_element();
+    }
+    let value = value_of(held, row, at, boxed());
+    let Some(rel) = find_rel(&held.relations, key).filter(|_| editable).cloned() else { return value };
     let (rel, id) = (Rc::new(rel), row.id.clone());
     let me = (id.clone(), key.to_owned());
     let mine = {
@@ -504,7 +803,7 @@ fn cell(held: &Held, at: &DataTableCell, picked: Picked, editing: Signal<Option<
     };
     let edited = when(move || mine.get(), move || {
         let of = id.clone();
-        crate::live::later(move |s| s.store.ensure_object(&of));
+        later(move |s| s.store.ensure_object(&of));
         let cell = props::Cell { object: id.as_str().into(), rel: rel.clone(), locked: false, opened: true, bulk: None };
         view()
             .absolute()
@@ -517,15 +816,99 @@ fn cell(held: &Held, at: &DataTableCell, picked: Picked, editing: Signal<Option<
             .overflow_hidden()
             .child(props::editor(cell))
     });
-    let label = col_name(key, &held.relations);
-    button()
-        .flex_1()
-        .h_full()
-        .accessibility_label(format!("{label} of {}", row_name(row)))
-        .on_press(move || editing.set(Some(me.clone())))
-        .child(shown)
+    spot(format!("{label} of {}", row_name(row)))
+        .on_press(move |e: &PressEvent| {
+            if !picked.held(&me.0, e.modifiers, shown) {
+                editing.set(Some(me.clone()));
+            }
+        })
+        .child(value)
         .child(edited)
         .into_element()
+}
+
+/// A row's name, after its icon, or its tick for what is done or not.
+fn name_cell(row: &QueryRow, at: &DataTableCell, with: Look) -> AnyElement {
+    let Look { shown, picked, .. } = with;
+    let task = peek(|s| s.store.layout_of(&row.type_key)) == "task";
+    let lead = match task {
+        true => tick(row, "done", format!("{} is done", row_name(row)), true, with).into_element(),
+        false => mark(&peek(|s| row_icon(s, row))),
+    };
+    let id = row.id.clone();
+    boxed()
+        .gap(px(7.0))
+        .role(AccessibilityRole::Button)
+        .on_press(move |e: &PressEvent| picked.press(&id, e.modifiers, shown))
+        .child(lead)
+        .child(line(at.text.clone()).font_weight(FontWeight::MEDIUM))
+        .into_element()
+}
+
+/// Which computer serves a row: a press chooses another, and says why the one it has can't.
+fn served(held: &Held, row: &QueryRow, locked: bool, with: Look) -> AnyElement {
+    let Some(info) = held.loaded.serving.get(&row.id) else { return boxed().into_element() };
+    let bad = info.warning;
+    let sign = view()
+        .flex_row()
+        .items_center()
+        .gap(px(5.0))
+        .child((!info.icon.is_empty()).then(|| mark(&info.icon)))
+        .child(line(info.label.clone()).text_color(move || if bad { theme().destructive } else { theme().foreground }));
+    let why = info.text.clone();
+    let about = tooltip()
+        .max_w(px(300.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(7.0))
+        .bg(|| theme().popover)
+        .border_1()
+        .border_color(|| theme().border)
+        .child(text(why.clone()).text_size(px(12.0)).text_color(|| theme().popover_foreground));
+    let cell = boxed().label(format!("Served by of {}", row_name(row))).tooltip(about);
+    if locked {
+        return cell.child(sign).into_element();
+    }
+    let open = signal(false);
+    let (id, machines) = (row.id.clone(), Rc::new(held.loaded.machines.clone()));
+    let now = field_str(&row.fields, "served_by").to_owned();
+    let of = id.clone();
+    let cell = cell.on_press(move |e: &PressEvent| {
+        if !with.picked.held(&of, e.modifiers, with.shown) {
+            open.set(true);
+        }
+    });
+    cell.child(popped(open, sign, move || {
+        let (id, now, machines) = (id.clone(), now.clone(), machines.clone());
+        let mine = now.clone();
+        let all = move |q: &str| {
+            let named = |m: &MachineRow| Pick {
+                id: m.machine_id.clone(),
+                icon: "🖥️".to_owned(),
+                name: machine_name(&machines, &m.machine_id),
+                color: None,
+                chosen: m.machine_id == mine,
+            };
+            let all = machines.iter().filter(|m| !m.machine_id.is_empty()).map(named);
+            all.filter(|p| p.name.to_lowercase().contains(q)).collect()
+        };
+        let pick = move |p: Pick| {
+            open.set(false);
+            act(|s| {
+                let set = match p.id == now {
+                    // The one it had: none in particular.
+                    true => api::note::delete_field(&id, "served_by", s),
+                    false => api::note::set_field(&id, "served_by", Value::string(p.id), s),
+                };
+                set.detach_and_log_err(&s.rt);
+            });
+        };
+        view()
+            .max_w(px(300.0))
+            .child(view().px(px(8.0)).py(px(6.0)).child(hint(why.clone())))
+            .child(picks(all, pick, None))
+    }))
+    .into_element()
 }
 
 /// A property's value as a cell shows it.
@@ -545,14 +928,12 @@ fn value_of(held: &Held, row: &QueryRow, at: &DataTableCell, boxed: View) -> Any
             let links = value.map(link_ids).unwrap_or_default().into_iter().map(link);
             boxed.child(links.collect::<Vec<_>>()).into_element()
         }
-        "checkbox" => tick(row.id.clone(), key.to_owned(), value, is_editable(&held.relations, key)).into_element(),
         _ => {
-            let serving = held.loaded.serving.get(&row.id).filter(|_| key == "serving");
-            let bad = !at.text.is_empty() && key == "error" || serving.is_some_and(|s| s.warning);
+            let bad = !at.text.is_empty() && key == "error";
             let quiet = matches!(key, "type" | "createdAt" | "updatedAt");
             let icon = match key {
                 "type" => peek(|s| type_icon(&s.store, &row.type_key, &object_space_id(&s.store, &row.fields))),
-                _ => serving.map(|s| s.icon.clone()).unwrap_or_default(),
+                _ => String::new(),
             };
             let label = line(at.text.clone()).text_color(move || {
                 let theme = theme();
@@ -615,7 +996,8 @@ fn hue(hue: options::Hue) -> Hue {
 /// A linked object: it opens on a press.
 fn link(id: String) -> AnyElement {
     let (icon, name) = peek(|s| listed(&id, s));
-    button()
+    view()
+        .role(AccessibilityRole::Link)
         .flex_row()
         .items_center()
         .gap(px(4.0))
@@ -623,24 +1005,27 @@ fn link(id: String) -> AnyElement {
         .px(px(7.0))
         .rounded(px(6.0))
         .bg(|| token("accent"))
-        .on_press(move || open(id.clone()))
+        .on_press(move |e: &PressEvent| opens(id.clone(), e))
         .child(mark(&icon))
         .child(text(name).text_size(px(12.0)).number_of_lines(1))
         .into_element()
 }
 
-/// A checkbox: a press anywhere in its cell flips it.
-fn tick(id: String, key: String, value: Option<&Value>, editable: bool) -> impl IntoElement {
-    let on = signal(value.and_then(|v| v.bool_value) == Some(true));
-    let label = key.clone();
-    button()
-        .flex_1()
+/// A checkbox as tall as its row: a press flips it.
+fn tick(row: &QueryRow, key: &str, label: String, editable: bool, with: Look) -> View {
+    let on = signal(row.fields.get(key).and_then(|v| v.bool_value) == Some(true));
+    let (id, key) = (row.id.clone(), key.to_owned());
+    view()
         .h_full()
         .justify_center()
-        .px(px(10.0))
+        .role(AccessibilityRole::Checkbox)
+        .label(label)
+        .accessibility_state(move || AccessibilityState { checked: Some(if on.get() { Checked::True } else { Checked::False }), ..AccessibilityState::default() })
         .disabled(!editable)
-        .accessibility_label(label)
-        .on_press(move || {
+        .on_press(move |e: &PressEvent| {
+            if with.picked.held(&id, e.modifiers, with.shown) {
+                return;
+            }
             on.set(!on.get_untracked());
             let value = Value::bool(on.get_untracked());
             act(|s| api::note::set_field(&id, &key, value, s).detach_and_log_err(&s.rt));
@@ -660,3 +1045,6 @@ pub(crate) fn tick_box(on: impl Fn() -> bool + Copy + 'static) -> impl IntoEleme
         .bg(move || if on() { theme().primary } else { theme().background })
         .child(when(on, || text("✓").text_size(px(11.0)).text_color(|| theme().primary_foreground)))
 }
+
+#[cfg(test)]
+mod tests;

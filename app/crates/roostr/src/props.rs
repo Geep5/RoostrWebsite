@@ -799,7 +799,7 @@ fn add(object: Rc<str>, rows: Memo<(Sections, bool)>, added: Signal<HashSet<Stri
 }
 
 /// What the new property `name` holds: a press makes it in `space`.
-fn formats(name: String, space: String, made: impl Fn(RelationDef) + Clone + 'static) -> impl IntoElement {
+pub(crate) fn formats(name: String, space: String, made: impl Fn(RelationDef) + Clone + 'static) -> impl IntoElement {
     let head = plain(format!("{name} holds")).px(px(8.0)).py(px(6.0)).text_color(|| theme().muted_foreground);
     let rows: Vec<AnyElement> = FORMAT_NAMES
         .iter()

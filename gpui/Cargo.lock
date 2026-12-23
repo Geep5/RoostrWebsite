@@ -5227,6 +5227,7 @@ dependencies = [
  "roostr-props",
  "roostr-rt",
  "roostr-ui",
+ "roostr-views",
  "rune",
  "serde",
  "serde_json",
