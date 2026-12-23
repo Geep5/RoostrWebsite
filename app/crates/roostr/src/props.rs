@@ -10,26 +10,30 @@ use nsh_base::{
 };
 use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
-use roostr_core::objects::{is_image_icon, object_icon, relation_emoji};
-use roostr_core::options::add_option;
+use roostr_core::objects::{is_image_icon, relation_emoji, type_glyph};
+use roostr_core::options::{TAG_COLORS, add_option, delete_option, rename_option, set_option_color};
 use roostr_core::relations::{
     FORMAT_NAMES, create_relation, empty_value_for, format_glyph, object_space_id, space_relations,
 };
-use roostr_core::serving::{MachineRow, fetch_machines, machine_name};
-use roostr_core::types::{Object, RelationDef, Value, is_locked_tool, repeat_of};
+use roostr_core::store::TypeDef;
+use roostr_core::types::{Object, RelationDef, RelationOption, Value, is_locked_tool, repeat_of};
 use roostr_core::{State, api};
+use roostr_props::credentials::now_ms;
+use roostr_props::judged::{Judged, ask_again, judged};
 use roostr_props::repeat::NO_REPEAT;
 use roostr_props::role::Role;
 use roostr_props::rows::{
-    allowed_type_keys, create_type, date_label, is_secret_field, is_set, number_text, object_ids,
-    own_rows, parse_js_number, plain_text, row_label, sections, shown, type_key_of, view_keys,
+    SKILL_HELP, alert_hint, date_label, href, is_secret_field, is_set, number_text, overdue, own_rows, parse_js_number,
+    plain_text, row_label, sections, shown, type_key_of, view_keys,
 };
-use roostr_views::query::{link_name, string_items};
+use roostr_rt::Task;
+use roostr_views::query::string_items;
 
 use crate::chat::panel;
+use crate::linked::{links, machine, project_folder};
 use crate::live::{Typed, act, later, peek, read};
-use crate::shell::{listed, token};
-use crate::table::{pill, tick_box};
+use crate::settings::{hint, line, quiet, says, sure};
+use crate::table::{hue, pill, tick_box};
 
 /// A property of one object, being shown or changed.
 #[derive(Clone, PartialEq)]
@@ -53,7 +57,7 @@ pub(crate) struct Bulk {
 
 impl Cell {
     /// Its value, followed.
-    fn value(&self) -> Option<Value> {
+    pub(crate) fn value(&self) -> Option<Value> {
         if let Some(bulk) = &self.bulk {
             return bulk.shared.get();
         }
@@ -81,7 +85,7 @@ impl Cell {
         act(|s| api::note::delete_field(&self.object, &self.rel.key, s).detach_and_log_err(&s.rt));
     }
 
-    fn space(&self) -> String {
+    pub(crate) fn space(&self) -> String {
         peek(|s| s.store.object(&self.object).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default())
     }
 }
@@ -119,6 +123,20 @@ pub(crate) fn properties(id: String) -> impl IntoElement {
         let of = id.clone();
         computed(move || read(|s| s.store.object(&of).is_some_and(|o| !NO_REPEAT.contains(&o.type_key.as_str()))))
     };
+    // What each run should do is asked for from the moment a repeat is being set.
+    let repeating = signal(false);
+    effect(move || {
+        if repeating.get() {
+            spawn(async move {
+                added.update(|a| {
+                    a.insert(INSTRUCTIONS.to_owned());
+                });
+            });
+        }
+    });
+    let of = id.clone();
+    // A Skill with no software can become a question Jev answers.
+    let plain_skill = computed(move || read(|s| s.store.object(&of).is_some_and(|o| o.type_key == "skill" && o.field_str("key").is_empty())));
     let object: Rc<str> = id.into();
     let adder = object.clone();
     view()
@@ -143,7 +161,7 @@ pub(crate) fn properties(id: String) -> impl IntoElement {
                     }))
                     .child(when(move || role == Role::When && repeats.get(), move || {
                         named("↻".to_owned(), "Repeat".to_owned())
-                            .child(view().flex_1().min_w(px(0.0)).child(crate::repeat::repeat(timed.clone())))
+                            .child(view().flex_1().min_w(px(0.0)).child(crate::repeat::repeat(timed.clone(), repeating)))
                     }))
                     .child(each(
                         move || section.with(|s| s.1.clone()),
@@ -160,8 +178,12 @@ pub(crate) fn properties(id: String) -> impl IntoElement {
                     ))
             },
         ))
+        .child(when(move || plain_skill.get(), || view().pt(px(8.0)).child(hint(SKILL_HELP.replace("**", "").replace('`', "")))))
         .child(add(adder, rows, added))
 }
+
+/// What each run of a repeat should do.
+const INSTRUCTIONS: &str = "repeat_instructions";
 
 type Sections = Vec<(Role, Vec<RelationDef>)>;
 
@@ -172,14 +194,24 @@ fn rows(object: &Object, viewed: &HashSet<String>, added: &HashSet<String>, s: &
     let own = own_rows(object, &type_key, &relations);
     let own_keys = own.iter().map(|r| r.key.clone()).collect();
     let shown = shown(viewed, object, &type_key, &relations, &own_keys);
-    // What each run should do is asked for as soon as it repeats.
-    let runs = repeat_of(&object.fields).is_some();
+    let runs = added.contains(INSTRUCTIONS) || repeat_of(&object.fields).is_some();
     let mut out = sections(&own, &shown, &type_key, |key| {
-        added.contains(key) || is_set(&object.fields, key) || (runs && key == "repeat_instructions")
+        added.contains(key) || is_set(&object.fields, key) || (runs && key == INSTRUCTIONS)
     });
+    let asked = |s: &(Role, Vec<RelationDef>)| s.1.iter().any(|r| r.key == INSTRUCTIONS);
+    let missing = runs && !out.iter().any(asked);
     if let Some((_, when)) = out.iter_mut().find(|s| s.0 == Role::When) {
+        if missing {
+            let own = relations.iter().find(|r| r.key == INSTRUCTIONS).cloned();
+            when.push(own.unwrap_or_else(|| RelationDef {
+                key: INSTRUCTIONS.into(),
+                name: "Repeat instructions".into(),
+                format: "longtext".into(),
+                ..RelationDef::default()
+            }));
+        }
         when.sort_by_key(|r| match r.key.as_str() {
-            "repeat_instructions" => 0,
+            INSTRUCTIONS => 0,
             "check_first" => 1,
             _ => 2,
         });
@@ -205,7 +237,7 @@ fn row(cell: Cell) -> impl IntoElement {
     let gone = cell.clone();
     named(icon, row_label(&cell.rel))
         .group()
-        .child(view().flex_1().min_w(px(0.0)).min_h(px(24.0)).justify_center().child(editor(cell.clone())))
+        .child(view().flex_1().min_w(px(0.0)).min_h(px(24.0)).justify_center().child(editor(cell.clone())).child(note(&cell)))
         .child((!cell.rel.read_only && !cell.locked).then(|| {
             button()
                 .accessibility_label(format!("Remove {}", row_label(&cell.rel)))
@@ -214,6 +246,56 @@ fn row(cell: Cell) -> impl IntoElement {
                 .on_press(move || gone.remove())
                 .child(text("×").text_color(|| theme().muted_foreground))
         }))
+}
+
+/// How sure Jev was of a value it set; a press says which Skill asked, and asks again.
+fn note(cell: &Cell) -> impl IntoElement {
+    let of = cell.clone();
+    let note = computed(move || read(|s| judged(s, &*s.store.object(&of.object)?, &of.rel.key)));
+    let (object, key) = (cell.object.clone(), cell.rel.key.clone());
+    when(move || note.with(Option::is_some), move || {
+        let (object, key) = (object.clone(), key.clone());
+        let of = move |f: fn(&Judged) -> &String| SharedString::from(note.with(|n| n.as_ref().map(|n| f(n).clone())).unwrap_or_default());
+        let asking = signal(false);
+        let trouble = signal(String::new());
+        popped(signal(false), hint(move || of(|n| &n.text)), move || {
+            let (object, key) = (object.clone(), key.clone());
+            let ask = move || {
+                let task = peek(|s| ask_again(&object, &key, s));
+                asking.set(true);
+                trouble.set(String::new());
+                Owner::detached().run(|| {
+                    spawn(async move {
+                        if let Err(why) = task.await {
+                            trouble.try_set(why.to_string());
+                        }
+                        asking.try_set(false);
+                    })
+                });
+            };
+            let question = move || {
+                let skill = note.with_untracked(|n| n.as_ref().map(|n| n.skill_id.clone())).unwrap_or_default();
+                act(|s| navigate(Route::Object(skill), s));
+            };
+            let name = move || SharedString::from(if asking.get() { "Asking…" } else { "Ask again" });
+            let buttons = line()
+                .child(quiet(name, ask).disabled(move || asking.get()))
+                .child(when(move || note.with(|n| n.as_ref().is_some_and(|n| !n.skill_id.is_empty())), move || quiet("Edit question", question)));
+            view().w(px(280.0)).p(px(8.0)).gap(px(8.0)).child(hint(move || of(|n| &n.title))).child(buttons).child(says(trouble, true))
+        })
+    })
+}
+
+/// Runs `task` whether or not its view stays open, saying in `trouble` why it failed.
+pub(crate) fn run<T: 'static>(task: Task<anyhow::Result<T>>, trouble: Signal<String>) {
+    trouble.try_set(String::new());
+    Owner::detached().run(|| {
+        spawn(async move {
+            if let Err(why) = task.await {
+                trouble.try_set(why.to_string());
+            }
+        })
+    });
 }
 
 /// A property as a row of a page.
@@ -240,30 +322,62 @@ pub(crate) fn editor(cell: Cell) -> AnyElement {
     }
     match format.as_str() {
         "checkbox" => {
-            let (value, save) = (cell.clone(), cell.clone());
+            let (value, save, of) = (cell.clone(), cell.clone(), cell.clone());
             let on = computed(move || value.value().and_then(|v| v.bool_value) == Some(true));
-            button()
+            let more = computed(move || read(|s| alert_hint(&of.rel.key, &s.store.object(&of.object)?.fields)));
+            let tick = button()
                 .self_start()
                 .disabled(fixed)
                 .accessibility_label(row_label(&cell.rel))
                 .on_press(move || save.save(Value::bool(!on.get_untracked())))
-                .child(tick_box(move || on.get()))
-                .into_element()
+                .child(tick_box(move || on.get()));
+            view().child(tick).child(dynamic(move || more.get().map(hint))).into_element()
         }
         "date" => date(cell, fixed).into_element(),
         "tag" | "status" => options(cell, fixed).into_element(),
         _ if cell.rel.key == "served_by" => machine(cell, fixed).into_element(),
         "object" => links(cell, fixed).into_element(),
         _ if fixed => {
-            let value = cell.clone();
-            plain(move || SharedString::from(plain_text(value.value().as_ref()))).into_element()
+            let (value, format) = (cell.clone(), format.clone());
+            let shown = computed(move || plain_text(value.value().as_ref()));
+            let line = plain(move || SharedString::from(shown.get())).flex_shrink(1.0);
+            view().flex_row().items_center().gap(px(4.0)).child(line).child(opener(format, shown)).into_element()
         }
-        _ => written(cell).into_element(),
+        "url" | "email" | "phone" => {
+            let value = cell.clone();
+            let stored = computed(move || plain_text(value.value().as_ref()));
+            let field = view().flex_1().min_w(px(0.0)).child(written(cell, "Empty"));
+            view().flex_row().items_center().gap(px(4.0)).child(field).child(opener(format, stored)).into_element()
+        }
+        _ if cell.rel.key == "chat_color" => {
+            let value = cell.clone();
+            let now = computed(move || plain_text(value.value().as_ref()));
+            crate::color::picker(now, "Default grey", move |hex| cell.save(Value::string(hex))).into_element()
+        }
+        // In a table, or for several objects, only its path.
+        _ if cell.rel.key == "repo_path" && !cell.opened && cell.bulk.is_none() => project_folder(cell).into_element(),
+        _ => written(cell, "Empty").into_element(),
     }
 }
 
-/// A value that is typed: kept when the field is left.
-fn written(cell: Cell) -> impl IntoElement {
+/// Opens a web address, writes to an email, calls a number.
+fn opener(format: String, value: Memo<String>) -> impl IntoElement {
+    let to = computed(move || value.with(|v| href(&format, v)));
+    when(move || to.with(Option::is_some), move || {
+        button()
+            .accessibility_label("Open")
+            .px(px(4.0))
+            .on_press(move || {
+                if let Some(to) = to.get_untracked() {
+                    let _ = open_url(to);
+                }
+            })
+            .child(text("↗").text_size(px(14.0)).text_color(|| theme().primary))
+    })
+}
+
+/// A value that is typed: kept when the field is left. `empty` is what it says with nothing in it.
+pub(crate) fn written(cell: Cell, empty: &'static str) -> impl IntoElement {
     let format = cell.rel.format.clone();
     let long = format == "longtext" || cell.rel.key == "error";
     let value = cell.clone();
@@ -304,7 +418,7 @@ fn written(cell: Cell) -> impl IntoElement {
         .on_blur(move || left.done())
         .on_content_size_change(move |size: &Size<Points>| height.set(px(size.height.0.clamp(20.0, 220.0))))
         .auto_focus(opened)
-        .placeholder("Empty")
+        .placeholder(empty)
         .label(label)
         .text_size(px(13.0))
         .line_height(px(20.0))
@@ -318,39 +432,61 @@ fn date(cell: Cell, fixed: bool) -> impl IntoElement {
         let ms = value.value().and_then(|v| v.int_value.or(v.float_value.map(|f| f as i64)));
         ms.filter(|ms| *ms != 0)
     });
+    let of = cell.object.clone();
+    let due = cell.rel.key == "due_date" && cell.bulk.is_none();
+    let late = computed(move || due && read(|s| s.store.object(&of).is_some_and(|o| overdue(&o.fields, now_ms()))));
+    let shown = dynamic(move || {
+        Some(match at.get() {
+            Some(ms) if late.get() => plain(date_label(ms)).text_color(|| theme().destructive).into_element(),
+            Some(ms) => plain(date_label(ms)).into_element(),
+            None => faint("Empty").into_element(),
+        })
+    });
     if fixed {
-        return dynamic(move || at.get().map(|ms| plain(date_label(ms)))).into_element();
+        return shown.into_element();
     }
     let clear = cell.clone();
     let clear: Rc<dyn Fn()> = Rc::new(move || clear.save(Value::int(0)));
     let open = signal(cell.opened);
-    day_picker(open, at, move |ms| cell.save(Value::int(ms)), Some(clear)).into_element()
+    days(open, shown, at, move |ms| cell.save(Value::int(ms)), Some(clear)).into_element()
 }
 
 /// A day, chosen from a calendar under it.
 pub(crate) fn day_picker(open: Signal<bool>, at: Memo<Option<i64>>, pick: impl Fn(i64) + 'static, clear: Option<Rc<dyn Fn()>>) -> impl IntoElement {
-    let pick = Rc::new(pick);
     let label = move || match at.get() {
         Some(ms) => plain(date_label(ms)).into_element(),
         None => faint("Empty").into_element(),
     };
+    days(open, dynamic(label), at, pick, clear)
+}
+
+/// Noon of `day`, so no time zone moves it to another.
+fn noon(day: chrono::NaiveDate) -> Option<i64> {
+    Some(day.and_hms_opt(12, 0, 0)?.and_local_timezone(chrono::Local).earliest()?.timestamp_millis())
+}
+
+/// [`day_picker`] with what is shown given.
+fn days(open: Signal<bool>, shown: impl IntoElement, at: Memo<Option<i64>>, pick: impl Fn(i64) + 'static, clear: Option<Rc<dyn Fn()>>) -> impl IntoElement {
+    let pick: Rc<dyn Fn(chrono::NaiveDate)> = Rc::new(move |day| {
+        if let Some(noon) = noon(day) {
+            open.set(false);
+            pick(noon);
+        }
+    });
     let day = move || {
         let Some(at) = at.get().and_then(chrono::DateTime::from_timestamp_millis) else { return Date::default() };
         Date::Single(Some(at.with_timezone(&chrono::Local).date_naive()))
     };
-    popped(open, dynamic(label), move || {
-        let (pick, clear) = (pick.clone(), clear.clone());
+    popped(open, shown, move || {
+        let (pick, today, clear) = (pick.clone(), pick.clone(), clear.clone());
         view()
             .child(
                 calendar()
                     .value(day)
+                    .first_day_of_week(1)
                     .on_change(move |next: &Date| {
-                        let Date::Single(Some(day)) = next else { return };
-                        // Noon, so no time zone moves it to another day.
-                        let noon = day.and_hms_opt(12, 0, 0).and_then(|t| t.and_local_timezone(chrono::Local).earliest());
-                        if let Some(noon) = noon {
-                            open.set(false);
-                            pick(noon.timestamp_millis());
+                        if let Date::Single(Some(day)) = next {
+                            pick(*day);
                         }
                     })
                     .previous_accessibility_label("Previous month")
@@ -358,16 +494,23 @@ pub(crate) fn day_picker(open: Signal<bool>, at: Memo<Option<i64>>, pick: impl F
                     .item_class("rounded-md hover:bg-accent selected:bg-primary selected:text-primary-foreground disabled:opacity-40")
                     .render_item(day_cell),
             )
-            .child(clear.map(|clear| {
-                button()
-                    .p(px(6.0))
-                    .on_press(move || {
-                        open.set(false);
-                        clear();
-                    })
-                    .child(text("Clear").text_size(px(12.0)).text_color(|| theme().muted_foreground))
-            }))
+            .child(
+                view()
+                    .flex_row()
+                    .justify_between()
+                    .child(foot("Today", move || today(chrono::Local::now().date_naive())))
+                    .child(clear.map(|clear| {
+                        foot("Clear", move || {
+                            open.set(false);
+                            clear();
+                        })
+                    })),
+            )
     })
+}
+
+fn foot(name: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
+    button().p(px(6.0)).on_press(press).child(text(name).text_size(px(12.0)).text_color(|| theme().muted_foreground))
 }
 
 fn day_cell(item: &CalendarEntry) -> impl IntoElement + use<> {
@@ -417,6 +560,17 @@ pub(crate) fn picks(
     pick: impl Fn(Pick) + 'static,
     make: Option<(String, Rc<dyn Fn(String)>)>,
 ) -> impl IntoElement {
+    picks_with(all, pick, make, None)
+}
+
+/// [`picks`] with a ⋯ on each row that changes the thing itself (`edit`).
+fn picks_with(
+    all: impl Fn(&str) -> Vec<Pick> + 'static,
+    pick: impl Fn(Pick) + 'static,
+    make: Option<(String, Rc<dyn Fn(String)>)>,
+    edit: Option<Rc<dyn Fn(Pick)>>,
+) -> impl IntoElement {
+    let placeholder = if make.is_some() { "Search, or name a new one…" } else { "Search…" };
     let query = signal(String::new());
     let found = computed(move || {
         let q = query.with(|q| q.trim().to_lowercase());
@@ -459,7 +613,7 @@ pub(crate) fn picks(
                 .on_submit(submit)
                 .submit_behavior(SubmitBehavior::Submit)
                 .auto_focus(true)
-                .placeholder("Search…")
+                .placeholder(placeholder)
                 .label("Search")
                 .text_size(px(13.0))
                 .text_color(|| theme().foreground)
@@ -482,19 +636,35 @@ pub(crate) fn picks(
             list(move || found.with(Vec::len), move |at| {
                 let shown = computed(move || found.with(|f| f.get(at.index()).cloned()));
                 let pick = pick.clone();
-                menu_row(move || {
+                let more = edit.clone().map(|edit| {
+                    button()
+                        .accessibility_label(move || SharedString::from(format!("Edit {}", shown.with(|p| p.as_ref().map(|p| p.name.clone()).unwrap_or_default()))))
+                        .px(px(8.0))
+                        .h(px(30.0))
+                        .justify_center()
+                        .on_press(move || {
+                            if let Some(p) = shown.get_untracked() {
+                                edit(p);
+                            }
+                        })
+                        .child(text("⋯").text_color(|| theme().muted_foreground))
+                });
+                let row = menu_row(move || {
                     if let Some(p) = shown.get_untracked() {
                         pick(p);
                     }
                 })
+                .flex_1()
+                .min_w(px(0.0))
                 .child(dynamic(move || {
                     let p = shown.get()?;
                     let label = match &p.color {
                         Some(color) => pill(p.name.clone(), color),
-                        None => named_object(&p.icon, p.name.clone()).into_element(),
+                        None => named_object(&p.icon, p.name.clone(), false).into_element(),
                     };
                     Some(view().flex_row().flex_1().items_center().justify_between().child(label).child(p.chosen.then(|| plain("✓"))))
-                }))
+                }));
+                view().flex_row().items_center().child(row).child(more)
             })
             .estimated_item_size(px(30.0))
             .h(move || px((found.with(Vec::len) as f32 * 30.0).min(240.0))),
@@ -512,13 +682,16 @@ pub(crate) fn menu_row(press: impl Fn() + 'static) -> nsh_base::ButtonElement {
         .on_press(press)
 }
 
-fn named_object(icon: &str, name: String) -> impl IntoElement + use<> {
+/// An icon and a name; `bad` when something is wrong with it.
+pub(crate) fn named_object(icon: &str, name: String, bad: bool) -> impl IntoElement + use<> {
     let mark = if is_image_icon(icon) {
         image(icon.to_owned()).size(px(15.0)).rounded(px(3.0)).into_element()
     } else {
         text(icon.to_owned()).text_size(px(13.0)).into_element()
     };
-    view().flex_row().items_center().gap(px(6.0)).child(mark).child(plain(name).number_of_lines(1).flex_shrink(1.0))
+    view().flex_row().items_center().gap(px(6.0)).child(mark).child(
+        plain(name).number_of_lines(1).flex_shrink(1.0).text_color(move || if bad { theme().destructive } else { theme().foreground }),
+    )
 }
 
 fn options(cell: Cell, fixed: bool) -> impl IntoElement {
@@ -546,8 +719,9 @@ fn options(cell: Cell, fixed: bool) -> impl IntoElement {
         return dynamic(shown).into_element();
     }
     let open = signal(cell.opened);
-    popped(open, dynamic(shown), move || {
-        let (save, add) = (cell.clone(), cell.clone());
+    let trouble = signal(String::new());
+    let menu = popped(open, dynamic(shown), move || {
+        let (save, add) = (cell.clone(), cell.rel.clone());
         let choose = Rc::new(move |name: String| {
             let mut next = chosen.get_untracked();
             match next.iter().position(|n| *n == name) {
@@ -562,23 +736,21 @@ fn options(cell: Cell, fixed: bool) -> impl IntoElement {
         });
         let made = choose.clone();
         let make: Rc<dyn Fn(String)> = Rc::new(move |name| {
-            let added = act(|s| {
-                let rel = s.store.relations.iter().find(|r| r.id == add.rel.id).cloned();
-                add_option(rel.as_ref().unwrap_or(&add.rel), &name, s)
-            });
+            let added = act(|s| add_option(&add, &name, s));
             let made = made.clone();
+            trouble.set(String::new());
             spawn(async move {
                 match added.await {
                     Ok(option) => made(option.text),
-                    Err(error) => log::error!("add option: {error:#}"),
+                    Err(why) => trouble.set(why.to_string()),
                 }
             });
         });
-        let all = move |q: &str| {
+        let all = Rc::new(move |q: &str| {
             let chosen = chosen.get();
             options.with(|options| {
-                let hit = |o: &&roostr_core::types::RelationOption| o.text.to_lowercase().contains(q);
-                let pick = |o: &roostr_core::types::RelationOption| Pick {
+                let hit = |o: &&RelationOption| o.text.to_lowercase().contains(q);
+                let pick = |o: &RelationOption| Pick {
                     id: o.id.clone(),
                     icon: String::new(),
                     name: o.text.clone(),
@@ -587,168 +759,105 @@ fn options(cell: Cell, fixed: bool) -> impl IntoElement {
                 };
                 options.iter().filter(hit).map(pick).collect()
             })
-        };
-        picks(all, move |p| choose(p.name), Some(("option".to_owned(), make)))
-    })
-    .into_element()
+        });
+        // The option being changed, in place of the list.
+        let changing = signal(None::<String>);
+        let edit: Rc<dyn Fn(Pick)> = Rc::new(move |p| changing.set(Some(p.id)));
+        let rel = cell.rel.clone();
+        dynamic(move || {
+            let (all, choose, make, edit, rel) = (all.clone(), choose.clone(), make.clone(), edit.clone(), rel.clone());
+            Some(match changing.get() {
+                Some(id) => untracked(|| option_editor(rel, id, options, trouble, move || changing.set(None))).into_element(),
+                None => untracked(|| {
+                    picks_with(move |q: &str| all(q), move |p| choose(p.name), Some(("option".to_owned(), make)), Some(edit))
+                })
+                .into_element(),
+            })
+        })
+    });
+    view().child(menu).child(says(trouble, true)).into_element()
 }
 
-/// What an object property may link: the objects of its space it is limited to.
-fn candidates(cell: &Cell, space: &str, linked: &[String], q: &str, s: &State) -> Vec<Pick> {
-    let allowed = allowed_type_keys(s, &cell.rel);
-    let here = |of: &str| space.is_empty() || of.is_empty() || of == space;
-    let hit = |name: &str| q.is_empty() || name.to_lowercase().contains(q);
-    let pick = |id: &str, icon: String, name: &str| Pick {
-        id: id.to_owned(),
-        icon,
-        name: if name.is_empty() { "Untitled".to_owned() } else { name.to_owned() },
-        color: None,
-        chosen: linked.iter().any(|l| l == id),
-    };
-    if allowed.iter().any(|k| k == "agent") {
-        let agents = s.store.agents.iter().filter(|a| here(&a.channel) && hit(&a.name));
-        return agents.map(|a| pick(&a.id, object_icon(&s.store, &a.icon, "agent", &a.channel), &a.name)).collect();
-    }
-    let system = roostr_core::types::is_system_type;
-    s.store
-        .summaries
-        .iter()
-        .filter(|o| if allowed.is_empty() { !system(&o.type_key) } else { allowed.contains(&o.type_key) })
-        .filter(|o| here(&o.channel_id) && hit(&o.name))
-        .take(if allowed.is_empty() { 50 } else { 500 })
-        .map(|o| pick(&o.id, object_icon(&s.store, &o.icon, &o.type_key, &o.channel_id), &o.name))
-        .collect()
-}
-
-fn links(cell: Cell, fixed: bool) -> impl IntoElement {
-    let value = cell.clone();
-    let linked = computed(move || object_ids(value.value().as_ref()));
-    let one = cell.rel.max_count == 1;
-    let save = {
-        let cell = cell.clone();
-        Rc::new(move |ids: Vec<String>| {
-            let key = cell.rel.key.clone();
-            cell.save(Value::values(ids.into_iter().map(|id| Value::link(id, key.clone())).collect()));
+/// One option's name and color, and deleting it. What it is renamed to is written on every
+/// object that has it.
+fn option_editor(
+    rel: Rc<RelationDef>,
+    id: String,
+    options: Memo<Vec<RelationOption>>,
+    trouble: Signal<String>,
+    back: impl Fn() + Clone + 'static,
+) -> impl IntoElement {
+    let of = id.clone();
+    let now = computed(move || options.with(|o| o.iter().find(|o| o.id == of).cloned()).unwrap_or_default());
+    let name = computed(move || now.with(|o| o.text.clone()));
+    let saving = signal(false);
+    let write = Rc::new(move |task: Task<anyhow::Result<()>>| {
+        saving.try_set(true);
+        trouble.try_set(String::new());
+        Owner::detached().run(|| {
+            spawn(async move {
+                if let Err(why) = task.await {
+                    trouble.try_set(why.to_string());
+                }
+                saving.try_set(false);
+            })
+        });
+    });
+    let typed = {
+        let (rel, id, write) = (rel.clone(), id.clone(), write.clone());
+        Typed::new(name, move |to| {
+            let changed = !to.trim().is_empty() && now.try_get().is_none_or(|o| o.text != to.trim());
+            if changed {
+                write(act(|s| rename_option(&rel, &id, &to, s)));
+            }
+            changed
         })
     };
-    let open = signal(cell.opened);
-    let shown = move || {
-        let pills: Vec<AnyElement> = linked
-            .get()
-            .into_iter()
-            .map(|id| {
-                let of = id.clone();
-                let label = computed(move || read(|s| (listed(&of, s).0, link_name(&s.store, &of))));
-                button()
-                    .flex_row()
-                    .items_center()
-                    .px(px(7.0))
-                    .h(px(22.0))
-                    .rounded(px(6.0))
-                    .max_w(relative(1.0))
-                    .overflow_hidden()
-                    .bg(|| token("accent"))
-                    .on_press(move || {
-                        let id = id.clone();
-                        act(|s| navigate(Route::Object(id), s));
-                    })
-                    .child(dynamic(move || {
-                        let (icon, name) = label.get();
-                        Some(named_object(&icon, name))
-                    }))
-                    .into_element()
-            })
-            .collect();
-        view().flex_row().flex_wrap().gap(px(4.0)).max_w(relative(1.0)).child(pills)
+    let (shown, left, done) = (typed.clone(), typed.clone(), typed.clone());
+    let field = input()
+        .value(move || shown.get().unwrap_or_else(|| name.get()))
+        .on_change(move |t: &str| typed.set(t.to_owned()))
+        .on_submit(move |_: &str| done.done())
+        .on_blur(move || left.done())
+        .label("Option name")
+        .h(px(30.0))
+        .px(px(8.0))
+        .rounded(px(6.0))
+        .bg(|| theme().muted)
+        .text_size(px(13.0))
+        .text_color(|| theme().popover_foreground);
+    let colors: Vec<AnyElement> = TAG_COLORS
+        .iter()
+        .map(|c| {
+            let (rel, id, write) = (rel.clone(), id.clone(), write.clone());
+            button()
+                .size(px(20.0))
+                .rounded(px(10.0))
+                .bg(hue(c.hue).shade(500))
+                .border_2()
+                .border_color(move || if now.with(|o| o.color == c.name) { theme().foreground } else { theme().popover })
+                .accessibility_label(c.name)
+                .on_press(move || write(act(|s| set_option_color(&rel, &id, c.name, s))))
+                .into_element()
+        })
+        .collect();
+    let gone = back.clone();
+    let delete = move || {
+        let (rel, id, write, gone) = (rel.clone(), id.clone(), write.clone(), gone.clone());
+        sure("Delete option", "Delete it from every object?", move || {
+            write(act(|s| delete_option(&rel, &id, s)));
+            gone();
+        })
     };
-    if fixed {
-        return dynamic(move || Some(shown())).into_element();
-    }
-    let empty = move || linked.with(Vec::is_empty);
-    let sign = dynamic(move || if empty() { faint("Empty").into_element() } else { plain("+").into_element() });
-    let menu = popped(open, sign, move || {
-        let space = cell.space();
-        let (of, made) = (cell.clone(), cell.clone());
-        let choose = {
-            let save = save.clone();
-            Rc::new(move |id: String| {
-                let mut next = linked.get_untracked();
-                match next.iter().position(|n| *n == id) {
-                    Some(at) => drop(next.remove(at)),
-                    None if one => next = vec![id],
-                    None => next.push(id),
-                }
-                open.set(false);
-                save(next);
-            })
-        };
-        let kind = peek(|s| create_type(s, &made.rel));
-        // An agent or a prompt is set up, not just named.
-        let plain_kind = !matches!(kind.as_str(), "agent" | "system_prompt");
-        let what = peek(|s| s.store.types.iter().find(|t| t.key == kind).map(|t| t.name.to_lowercase()));
-        let (added, home) = (choose.clone(), space.clone());
-        let make: Rc<dyn Fn(String)> = Rc::new(move |name| {
-            let mut fields = roostr_core::Fields::new();
-            fields.insert("channel".into(), Value::string(&home));
-            let created = act(|s| roostr_core::create::from_type(&name, &kind, fields, s));
-            let added = added.clone();
-            spawn(async move {
-                match created.await {
-                    Ok(id) => added(id),
-                    Err(error) => log::error!("create: {error:#}"),
-                }
-            });
-        });
-        let all = move |q: &str| {
-            let linked = linked.get();
-            read(|s| candidates(&of, &space, &linked, q, s))
-        };
-        picks(all, move |p| choose(p.id), plain_kind.then(|| (what.unwrap_or_else(|| "object".into()), make)))
-    });
-    view().flex_row().flex_wrap().items_center().gap(px(4.0)).child(dynamic(move || Some(shown()))).child(menu).into_element()
-}
-
-/// Which computer serves it: stored as the machine's id, picked as the Computer.
-fn machine(cell: Cell, fixed: bool) -> impl IntoElement {
-    let machines = signal(Vec::<MachineRow>::new());
-    let asked = peek(fetch_machines);
-    spawn(async move {
-        if let Ok((_, all)) = asked.await {
-            machines.set(all);
-        }
-    });
-    let value = cell.clone();
-    let on = computed(move || plain_text(value.value().as_ref()));
-    let shown = move || match on.get() {
-        id if id.is_empty() => faint("Empty").into_element(),
-        id => plain(machines.with(|m| machine_name(m, &id))).into_element(),
-    };
-    if fixed {
-        return dynamic(shown).into_element();
-    }
-    let open = signal(cell.opened);
-    popped(open, dynamic(shown), move || {
-        let save = cell.clone();
-        let all = move |q: &str| {
-            machines.with(|m| {
-                let hit = |m: &&MachineRow| machine_name(std::slice::from_ref(*m), &m.machine_id).to_lowercase().contains(q);
-                let pick = |m: &MachineRow| Pick {
-                    id: m.machine_id.clone(),
-                    icon: "🖥️".to_owned(),
-                    name: machine_name(std::slice::from_ref(m), &m.machine_id),
-                    color: None,
-                    chosen: on.with(|on| *on == m.machine_id),
-                };
-                m.iter().filter(|m| !m.machine_id.is_empty()).filter(hit).map(pick).collect()
-            })
-        };
-        let pick = move |p: Pick| {
-            open.set(false);
-            save.save(Value::string(p.id));
-        };
-        picks(all, pick, None)
-    })
-    .into_element()
+    view()
+        .w(px(240.0))
+        .p(px(4.0))
+        .gap(px(8.0))
+        .child(menu_row(back).child(plain("‹ Options")))
+        .child(field)
+        .child(view().flex_row().flex_wrap().gap(px(5.0)).child(colors))
+        // A rename still being written would put the option back.
+        .child(when(move || saving.get(), || hint("Saving…")).otherwise(delete))
 }
 
 /// Adds one of the space's properties, or a new one.
@@ -798,32 +907,77 @@ fn add(object: Rc<str>, rows: Memo<(Sections, bool)>, added: Signal<HashSet<Stri
     }))
 }
 
-/// What the new property `name` holds: a press makes it in `space`.
+/// What the new property `name` holds, and for objects of which types: then it is made in `space`.
 fn formats(name: String, space: String, made: impl Fn(RelationDef) + Clone + 'static) -> impl IntoElement {
-    let head = plain(format!("{name} holds")).px(px(8.0)).py(px(6.0)).text_color(|| theme().muted_foreground);
-    let rows: Vec<AnyElement> = FORMAT_NAMES
-        .iter()
-        .map(|(format, called)| {
-            let (name, space, made) = (name.clone(), space.clone(), made.clone());
-            menu_row(move || {
-                let created = act(|s| create_relation(&name, format, &[], &space, s));
-                let made = made.clone();
-                Owner::detached().run(|| {
-                    spawn(async move {
-                        match created.await {
-                            Ok(rel) => made(rel),
-                            Err(error) => log::error!("create property: {error:#}"),
-                        }
-                    })
-                });
-            })
-            .gap(px(8.0))
-            .child(plain(format_glyph(format).to_owned()).w(px(20.0)))
-            .child(plain((*called).to_owned()))
-            .into_element()
+    let trouble = signal(String::new());
+    let limiting = signal(false);
+    let create = {
+        let (name, space) = (name.clone(), space.clone());
+        Rc::new(move |format: &str, types: &[String]| {
+            let created = act(|s| create_relation(&name, format, types, &space, s));
+            let made = made.clone();
+            trouble.set(String::new());
+            spawn(async move {
+                match created.await {
+                    Ok(rel) => made(rel),
+                    Err(why) => trouble.set(why.to_string()),
+                }
+            });
         })
-        .collect();
-    view().child(head).child(rows)
+    };
+    let body = dynamic(move || {
+        let create = create.clone();
+        if limiting.get() {
+            let types = signal(Vec::new());
+            let flip = move |id: String| types.update(|t| flipped(t, id));
+            let make = quiet("Create", move || create("object", &types.get_untracked()));
+            let ticks = untracked(|| type_ticks(space.clone(), move || types.get(), flip));
+            return Some(view().gap(px(6.0)).child(ticks).child(view().px(px(8.0)).pb(px(6.0)).child(make)).into_element());
+        }
+        let rows = FORMAT_NAMES.iter().map(|(format, called)| {
+            let create = create.clone();
+            menu_row(move || if *format == "object" { limiting.set(true) } else { create(format, &[]) })
+                .gap(px(8.0))
+                .child(plain(format_glyph(format).to_owned()).w(px(20.0)))
+                .child(plain((*called).to_owned()))
+                .into_element()
+        });
+        Some(view().child(rows.collect::<Vec<_>>()).into_element())
+    });
+    let head = plain(format!("{name} holds")).px(px(8.0)).py(px(6.0)).text_color(|| theme().muted_foreground);
+    view().child(head).child(body).child(says(trouble, true))
+}
+
+/// Puts `id` into `ids`, or takes it out.
+pub(crate) fn flipped(ids: &mut Vec<String>, id: String) {
+    match ids.iter().position(|i| *i == id) {
+        Some(at) => drop(ids.remove(at)),
+        None => ids.push(id),
+    }
+}
+
+/// The types of `space`, ticked where an object property links only those.
+pub(crate) fn type_ticks(space: String, chosen: impl Fn() -> Vec<String> + Clone + 'static, flip: impl Fn(String) + 'static) -> impl IntoElement {
+    let any = chosen.clone();
+    let all = move |q: &str| {
+        let chosen = chosen();
+        types_of(&space, q).into_iter().map(|(id, _, p)| Pick { chosen: chosen.contains(&id), id, ..p }).collect()
+    };
+    let says = move || SharedString::from(if any().is_empty() { "Any object can be linked. Pick types to link only those." } else { "Only these types can be linked." });
+    view().child(picks(all, move |p| flip(p.id), None)).child(view().px(px(8.0)).child(hint(says)))
+}
+
+/// The types of `space` whose name has `q`: each one's id and key, and how it is picked by key.
+pub(crate) fn types_of(space: &str, q: &str) -> Vec<(String, String, Pick)> {
+    read(|s| {
+        let here = s.store.types.iter().filter(|t| t.space.is_empty() || t.space == space);
+        let row = |t: &TypeDef| {
+            let name = if t.name.is_empty() { &t.key } else { &t.name };
+            let icon = if t.icon.is_empty() { type_glyph(&s.store, &t.key, space) } else { t.icon.clone() };
+            (t.id.clone(), t.key.clone(), Pick { id: t.key.clone(), icon, name: name.clone(), color: None, chosen: false })
+        };
+        here.map(row).filter(|t| t.2.name.to_lowercase().contains(q)).collect()
+    })
 }
 
 /// Makes a property of the open space: its name, then what it holds. `made` gets its id.

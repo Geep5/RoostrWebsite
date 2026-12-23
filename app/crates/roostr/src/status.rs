@@ -56,10 +56,12 @@ fn run<T: 'static>(task: Task<anyhow::Result<T>>, busy: Signal<bool>, trouble: S
     Owner::detached().run(|| {
         spawn(async move {
             match task.await {
-                Ok(answer) => done(answer),
-                Err(why) => trouble.set(why.to_string()),
+                // Its menu, and so what `done` tells, can be gone by now.
+                Ok(answer) if busy.try_set(false) => done(answer),
+                Ok(_) => {}
+                Err(why) => drop(trouble.try_set(why.to_string())),
             }
-            busy.set(false);
+            busy.try_set(false);
         })
     });
 }

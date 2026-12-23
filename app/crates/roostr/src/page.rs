@@ -26,11 +26,14 @@ use roostr_core::{JsonMap, State, api};
 use roostr_doc::Op;
 use roostr_page::{Page, baseline, diff, read as read_doc, schema, to_doc};
 use roostr_rt::Task;
+use roostr_views::query::DataViewKind;
 
+use crate::about::about;
 use crate::blocks::{Toggles, views};
 use crate::live::{Typed, act, later, read};
 use crate::shell::icon;
 use crate::more::more;
+use crate::property::{property_page, type_settings};
 use crate::handle::{Side, bar, handle};
 use crate::slash::put_file;
 use crate::table;
@@ -47,15 +50,16 @@ pub(crate) fn page(id: String) -> impl IntoElement {
     let of = id.clone();
     let state = computed(move || {
         read(|s| match s.store.object_slot(&of) {
-            Some(ObjectSlot::Ready(_)) => Ok(true),
+            // Another type can be another kind of page.
+            Some(ObjectSlot::Ready(o)) => Ok(Some(o.type_key.clone())),
             Some(ObjectSlot::Failed(why)) => Err(why.clone()),
-            _ => Ok(false),
+            _ => Ok(None),
         })
     });
     dynamic(move || match state.get() {
         Err(why) => note(format!("This page can't be opened: {why}")).into_element(),
-        Ok(false) => note("Loading…".to_owned()).into_element(),
-        Ok(true) => untracked(|| body(&id)).into_element(),
+        Ok(None) => note("Loading…".to_owned()).into_element(),
+        Ok(Some(_)) => untracked(|| body(&id)).into_element(),
     })
 }
 
@@ -75,15 +79,19 @@ fn body(id: &str) -> impl IntoElement {
         Some(kind) => view()
             .flex_1()
             .child(head(id.to_owned()))
+            .child((kind == DataViewKind::Type).then(|| type_settings(id.to_owned())))
             .child(table::table(id.to_owned(), kind))
             .into_element(),
+        None if object(id).is_some_and(|o| o.type_key == "relation") => {
+            view().flex_1().child(head(id.to_owned())).child(property_page(id.to_owned())).into_element()
+        }
         None => editor(id).into_element(),
     }
 }
 
-/// What is over a page's body: its cover, its icon and name.
+/// What is over a page's body: its cover, its icon and name, and what it is.
 fn head(id: String) -> impl IntoElement {
-    view().child(crate::cover::cover(id.clone())).child(title(id))
+    view().child(crate::cover::cover(id.clone())).child(title(id.clone())).child(about(id))
 }
 
 /// The icon and the name, and what can be done with the object.
@@ -161,7 +169,7 @@ fn editor(id: &str) -> impl IntoElement {
         })
         .auto_correct(true)
         .auto_capitalize(AutoCapitalize::Sentences)
-        .classes(move || look(TITLE + covered.get()))
+        .classes(move || look(TITLE + crate::about::TALL + covered.get()))
         // Over the room the text leaves at its top, so it scrolls with the page.
         .content_layer(above)
         .flex_1();

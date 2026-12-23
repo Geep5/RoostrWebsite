@@ -405,7 +405,10 @@ fn draw(line: Line, holds: Holds, folds: Signal<HashMap<String, bool>>, shut: Si
             .into_element(),
         Line::Month { pin } => calendar(pin, holds).into_element(),
         Line::Section { name, open } => section(name, open, shut).into_element(),
-        Line::Object(entry) => object_row(entry, 8.0).into_element(),
+        Line::Object(entry) => {
+            let lock = crate::property::lock(&entry.id);
+            object_row(entry, 8.0).child(lock).into_element()
+        }
         Line::Note(line) => view().px(px(16.0)).py(px(4.0)).child(small(line)).into_element(),
         Line::Gap(_) => view().h(px(6.0)).into_element(),
     }

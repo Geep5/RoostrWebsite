@@ -43,7 +43,7 @@ pub(crate) fn page(id: String) -> impl IntoElement {
             tell(act(|s| api::note::set_field(&signed, "iconEmoji", Value::string(t), s)), why);
         }
     };
-    let (kind, members, bin, gone) = (id.clone(), id.clone(), id.clone(), id);
+    let (kind, members, bin, gone) = (id.clone(), id.clone(), id.clone(), id.clone());
     scroll().flex_1().child(
         view()
             .gap(px(12.0))
@@ -64,7 +64,7 @@ pub(crate) fn page(id: String) -> impl IntoElement {
                             let name = Value::string(t.trim().to_owned());
                             tell(act(|s| api::note::set_field(&named, "name", name, s)), why);
                         }),
-                ),
+                ).child(crate::more::more(id)),
             )
             .child(line().child(field(sign, "Emoji or picture address", set_icon.clone()).w(px(220.0))).child(quiet("Set icon", move || set_icon(sign.get_untracked()))))
             .child(says(why, true))
