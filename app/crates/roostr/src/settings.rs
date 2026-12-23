@@ -421,7 +421,7 @@ fn account() -> impl IntoElement {
             match asked.await {
                 Ok(_) => {
                     close();
-                    act(|s| s.store.reconnect());
+                    crate::boot::start_over();
                 }
                 Err(error) => why.set(error.to_string()),
             }
@@ -497,7 +497,7 @@ fn leave(replica: bool, away: bool, why: Signal<String>) -> impl IntoElement {
                 match gone.await {
                     Ok(()) => {
                         close();
-                        act(|s| s.store.reconnect());
+                        crate::boot::start_over();
                     }
                     Err(error) => why.set(error.to_string()),
                 }

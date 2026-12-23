@@ -90,9 +90,13 @@ fn no_space() -> bool {
     read(|s| s.store.loaded && s.store.channels.is_empty() && matches!(s.store.connection, Connection::Ready))
 }
 
-/// Whether the account is known to have no space: a copy still syncing may just not have them yet.
+/// Whether the account is known to have no space: one still syncing may just not have them yet.
+/// Only a copy of its own knows that it has everything; the store on this computer doesn't say.
 fn surely_empty() -> bool {
-    read(|s| s.harness.is_some() || (s.store.status.phase == SyncPhase::Live && s.store.status.bootstrapped))
+    read(|s| {
+        let whole = roostr_core::account::account(s).is_some() && s.store.status.bootstrapped;
+        s.get::<gate::New>().is_some_and(|n| n.0) || (whole && s.store.status.phase == SyncPhase::Live)
+    })
 }
 
 /// No space here so far: said, with a way on for an account that is new.
@@ -107,7 +111,8 @@ fn looking() -> impl IntoElement {
             .p(px(24.0))
             .child(text("Looking for your spaces…").text_color(|| theme().muted_foreground))
             .child(far())
-            .child(settings::quiet("This account is new", move || new.set(true)).self_center())
+            .child(settings::hint("The first time on a device this can take a minute."))
+            .child(settings::quiet("This account has none yet", move || new.set(true)).self_center())
     })
 }
 
@@ -401,6 +406,15 @@ fn rail() -> impl IntoElement {
     let sign = move |inside: AnyElement| {
         view().w(px(40.0)).items_center().justify_center().child(inside)
     };
+    let go = move |mark: &'static str, name: &'static str, press: fn()| {
+        tile()
+            .h(px(32.0))
+            .label(name)
+            .tooltip(tip(name))
+            .on_press(press)
+            .child(sign(text(mark).text_size(px(18.0)).text_color(|| theme().muted_foreground).into_element()))
+            .child(called(computed(move || name.to_owned())))
+    };
     let person = computed(|| read(|s| (s.profile.picture().to_owned(), s.profile.name().to_owned())));
     let account = computed(move || {
         person.with(|p| if p.1.is_empty() { "Settings".to_owned() } else { format!("@{}", p.1.trim_start_matches('@')) })
@@ -458,8 +472,8 @@ fn rail() -> impl IntoElement {
                 .items_center()
                 .py(px(8.0))
                 .child(view().tooltip(tips::says(|| read(|s| sync_tip(&s.store.status)))).child(sync_dot::sync_dot()))
-                .child(tool("🧭", "Finder", finder::toggle))
-                .child(tool("⌬", "Graph", || act(|s| navigate(Route::Graph { focus: None }, s))))
+                .child(go("🧭", "Finder", finder::toggle))
+                .child(go("⌬", "Graph", || act(|s| navigate(Route::Graph { focus: None }, s))))
                 .child(
                     tile()
                         .label("Settings")
