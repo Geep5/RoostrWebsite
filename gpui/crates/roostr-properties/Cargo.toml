@@ -16,13 +16,11 @@ serde_json.workspace = true
 anyhow.workspace = true
 log.workspace = true
 chrono.workspace = true
-regex.workspace = true
 uuid.workspace = true
-base64.workspace = true
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 iana-time-zone = "0.1"
 
 [dev-dependencies]
+regex.workspace = true
 roostr-host.workspace = true
 parking_lot.workspace = true
 futures.workspace = true

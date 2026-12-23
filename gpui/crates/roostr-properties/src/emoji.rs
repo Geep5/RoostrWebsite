@@ -4,13 +4,11 @@
 //! pasted image URL or an uploaded image file becomes the icon.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use base64::Engine as _;
-use regex::Regex;
 use roostr_core::State;
+use roostr_props::icon;
 use roostr_ui::ty::Weights as _;
 use roostr_ui::{
     Button, ButtonCustomVariant, Input, InputState, ScrollArea, Theme, disabled, radius, ty,
@@ -46,114 +44,6 @@ static BY_GROUP: LazyLock<Vec<Vec<usize>>> = LazyLock::new(|| {
     groups
 });
 
-/// Extra search words for emoji whose CLDR name misses the obvious query.
-const ALIASES: &[(&str, &str)] = &[
-    ("📝", "note memo"),
-    ("📄", "page"),
-    ("📋", "clipboard list"),
-    ("📌", "pin"),
-    ("📎", "clip attach"),
-    ("🍾", "champagne"),
-    ("✏️", "edit"),
-    ("🗂️", "files organize"),
-    ("🗃️", "archive"),
-    ("🗄️", "cabinet"),
-    ("✅", "done task"),
-    ("☑️", "todo"),
-    ("🎯", "goal"),
-    ("🚀", "launch ship"),
-    ("🔥", "hot"),
-    ("⭐", "favorite"),
-    ("💡", "idea"),
-    ("⚡", "zap fast"),
-    ("🧠", "mind think"),
-    ("💭", "thought"),
-    ("🗒️", "notepad"),
-    ("📅", "date"),
-    ("⏰", "time"),
-    ("⌛", "time"),
-    ("🏢", "office work"),
-    ("🏗️", "build"),
-    ("💼", "work business"),
-    ("🛠️", "tools build fix"),
-    ("⚙️", "settings config"),
-    ("🔧", "fix"),
-    ("🔨", "build"),
-    ("💻", "laptop code"),
-    ("🖥️", "desktop"),
-    ("⌨️", "type"),
-    ("📱", "phone mobile"),
-    ("🌐", "web internet"),
-    ("🔗", "link"),
-    ("🧩", "puzzle"),
-    ("🤖", "bot agent ai"),
-    ("🎮", "game"),
-    ("🕹️", "arcade"),
-    ("💰", "money"),
-    ("💵", "cash money"),
-    ("🪙", "bitcoin crypto"),
-    ("📈", "growth stocks up"),
-    ("📉", "down"),
-    ("📊", "data chart"),
-    ("🛒", "shopping groceries"),
-    ("🛍️", "shopping"),
-    ("🎁", "present"),
-    ("❤️", "love"),
-    ("😀", "happy"),
-    ("😂", "funny lol"),
-    ("😎", "cool"),
-    ("🤔", "hmm"),
-    ("😴", "tired"),
-    ("🥳", "celebrate"),
-    ("🤝", "deal"),
-    ("👍", "ok approve"),
-    ("👀", "look watch"),
-    ("💪", "strong gym"),
-    ("🙏", "thanks please"),
-    ("👋", "hello bye"),
-    ("🌲", "nature"),
-    ("🍀", "luck"),
-    ("☀️", "sunny"),
-    ("🌙", "night"),
-    ("🪐", "space"),
-    ("🌍", "world"),
-    ("☄️", "space"),
-    ("☕", "cafe"),
-    ("🧋", "boba"),
-    ("🚗", "drive"),
-    ("✈️", "travel flight"),
-    ("🚲", "bike"),
-    ("⛵", "boat"),
-    ("🗺️", "travel"),
-    ("🧳", "trip"),
-    ("🎵", "song"),
-    ("🎨", "art design"),
-    ("📷", "photo"),
-    ("🎬", "movie film"),
-    ("⚽", "football"),
-    ("🧘", "yoga zen meditate"),
-    ("🏃", "exercise"),
-    ("🏋️", "gym weights"),
-    ("🔒", "secure private"),
-    ("🔑", "access"),
-    ("🛡️", "security"),
-    ("⚠️", "caution"),
-    ("❗", "important"),
-    ("🧪", "experiment science"),
-    ("🔬", "research"),
-    ("🧬", "biology"),
-    ("💊", "medicine health"),
-    ("🩺", "doctor health"),
-];
-
-static PICTOGRAPHIC: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\p{Extended_Pictographic}").expect("valid"));
-static IMAGE_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https?://\S+$").expect("valid"));
-
-/// Raster icons are scaled to fit this many pixels.
-const ICON_PX: u32 = 256;
-/// An icon (as a data URL) may not be larger than this.
-const MAX_ICON_BYTES: usize = 200_000;
 /// Cells per grid row: 320px wide, 8px padding, 32px cells with 2px gaps.
 const PER_ROW: usize = 9;
 
@@ -229,14 +119,6 @@ fn state_mut<'a>(s: &'a mut State, key: &str) -> &'a mut EmojiState {
         .or_insert_with(EmojiState::new)
 }
 
-fn is_emoji_query(q: &str) -> bool {
-    !q.is_empty() && PICTOGRAPHIC.is_match(q)
-}
-
-fn is_url_query(with_image: bool, q: &str) -> bool {
-    with_image && IMAGE_URL.is_match(q)
-}
-
 /// The emoji a search finds: name, CLDR keywords or Roostr's aliases contain `q` (lowercase).
 fn search(q: &str) -> Vec<usize> {
     DATA.emoji
@@ -245,10 +127,10 @@ fn search(q: &str) -> Vec<usize> {
         .filter(|(_, (e, name, _, keywords))| {
             name.contains(q)
                 || keywords.contains(q)
-                || ALIASES
+                || icon::WORDS
                     .iter()
-                    .find(|(a, _)| a == e)
-                    .is_some_and(|(_, words)| words.contains(q))
+                    .find(|(a, ..)| a == e)
+                    .is_some_and(|(.., words)| words.contains(q))
         })
         .map(|(i, _)| i)
         .collect()
@@ -293,20 +175,18 @@ fn upload(s: &mut State, key: String, on_pick: Option<PickFn>) {
         if !open {
             return;
         }
-        let result = cx.background(async move { icon_from_file(&path) }).await;
+        let result = cx
+            .background(async move {
+                let bytes = std::fs::read(&path)?;
+                icon::from_picture(&path.to_string_lossy(), &bytes)
+            })
+            .await;
         cx.update(|s| {
             let Some(me) = s.slot::<Pickers>().0.get_mut(&key) else {
                 return;
             };
             me.uploading = false;
             match result {
-                Ok(icon) if icon.len() > MAX_ICON_BYTES => {
-                    me.upload_error = format!(
-                        "that image is too big for an icon ({} KB after resizing; up to {} KB) - try a simpler image",
-                        (icon.len() as f64 / 1000.).round(),
-                        MAX_ICON_BYTES / 1000
-                    );
-                }
                 Ok(icon) => pick(s, &key, &on_pick, &icon),
                 Err(error) => me.upload_error = error.to_string(),
             }
@@ -364,8 +244,8 @@ impl EmojiPicker {
         let on_close = self.on_close;
         let raw = me.query.value().trim().to_string();
         let q = raw.to_lowercase();
-        let url = is_url_query(with_image, &raw);
-        let emoji_query = is_emoji_query(&raw);
+        let url = with_image && icon::is_address(&raw);
+        let emoji_query = icon::is_emoji(&raw);
 
         let pick_el = |k: String, value: String, child: El, tip: String| {
             let (pk, f) = (key.clone(), on_pick.clone());
@@ -536,41 +416,6 @@ impl EmojiPicker {
     }
 }
 
-/// An uploaded file as an icon data URL: an SVG as drawn, a raster image
-/// scaled to fit 256px as PNG (`iconFromFile`).
-fn icon_from_file(path: &Path) -> anyhow::Result<String> {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let bytes = std::fs::read(path).map_err(|e| anyhow::anyhow!("could not read the file: {e}"))?;
-    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-    if name.ends_with(".svg") {
-        let svg = String::from_utf8_lossy(&bytes);
-        if !Regex::new(r"(?i)<svg[\s>]").expect("valid").is_match(&svg) {
-            anyhow::bail!("that file isn't an SVG image");
-        }
-        return Ok(format!("data:image/svg+xml;base64,{}", b64(svg.as_bytes())));
-    }
-    let Ok(image) = image::load_from_memory(&bytes) else {
-        anyhow::bail!("choose an image file (PNG, JPG, WebP, GIF or SVG)");
-    };
-    let (w, h) = (image.width(), image.height());
-    let scale = (ICON_PX as f64 / w.max(h) as f64).min(1.);
-    let (nw, nh) = (
-        ((w as f64 * scale).round() as u32).max(1),
-        ((h as f64 * scale).round() as u32).max(1),
-    );
-    let resized = if scale < 1. {
-        image.resize_exact(nw, nh, image::imageops::FilterType::Lanczos3)
-    } else {
-        image
-    };
-    let mut out = std::io::Cursor::new(Vec::new());
-    resized.write_to(&mut out, image::ImageFormat::Png)?;
-    Ok(format!("data:image/png;base64,{}", b64(out.get_ref())))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -581,14 +426,6 @@ mod tests {
         assert!(search("pin").contains(&pin));
         let bot = DATA.emoji.iter().position(|e| e.0 == "🤖").expect("🤖");
         assert!(search("agent").contains(&bot));
-    }
-
-    #[test]
-    fn pasted_queries() {
-        assert!(is_emoji_query("🦀"));
-        assert!(!is_emoji_query("crab"));
-        assert!(is_url_query(true, "https://example.com/a.png"));
-        assert!(!is_url_query(false, "https://example.com/a.png"));
     }
 
     #[test]
