@@ -83,7 +83,7 @@ pub(crate) fn paste(paper: &Paper) {
         let mut files = Vec::new();
         uploads::read_uris(&clipboard_files().await, &mut files, paper.trouble);
         if files.is_empty() && text.is_empty() {
-            files.extend(clipboard_image().await.and_then(|p| uploads::from_data_url(&p.url)));
+            files.extend(crate::files::copied().await.map(|f| (f.name, f.mime, f.bytes)));
         }
         if !is_open(&paper.session) {
             return;

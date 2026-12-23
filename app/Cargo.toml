@@ -21,8 +21,10 @@ roostr-lint = { path = "../gpui/crates/roostr-lint" }
 roostr-map = { path = "../gpui/crates/roostr-map" }
 roostr-props = { path = "../gpui/crates/roostr-props" }
 roostr-files = { path = "../gpui/crates/roostr-files" }
+roostr-finder = { path = "../gpui/crates/roostr-finder" }
 roostr-phone = { path = "../gpui/crates/roostr-phone" }
 roostr-spell = { path = "../gpui/crates/roostr-spell" }
+roostr-sheets = { path = "../gpui/crates/roostr-sheets" }
 roostr-views = { path = "../gpui/crates/roostr-views" }
 roostr-rt = { path = "../gpui/crates/roostr-rt" }
 # NSH is pre-1.0: every crate pinned to one exact version.

@@ -169,7 +169,7 @@ pub(crate) fn picture(session: EditorSession, pos: Rc<dyn Fn() -> Option<usize>>
                     .border_2()
                     .border_color(|| theme().background)
                     .bg(|| theme().primary)
-                    .label("Resize")
+                    .label("Resize picture")
                     .opacity(move || if over.get() || dragged.with(Option::is_some) || crate::shell::is_phone() { 1.0_f32 } else { 0.0 })
                     .claim_touches(TouchClaim::on_start())
                     .keep_touches(true)

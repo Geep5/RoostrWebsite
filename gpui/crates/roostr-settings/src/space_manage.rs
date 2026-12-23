@@ -656,7 +656,6 @@ pub fn space_manage(
         .as_ref()
         .map(|sp| sp.members.clone())
         .unwrap_or_default();
-    let channel_count = store.channels.len();
     let owner_npub = owner_npub(store);
     let key_id = space
         .as_ref()
@@ -982,7 +981,7 @@ pub fn space_manage(
     }
 
     // ── Danger zone: an owner keeps at least one space; a member may always leave.
-    if !owner || channel_count > 1 {
+    if roostr_account::space::can_go(store, &id) {
         root = root.child(h3(t, "Danger zone")).child(
             Btn::manage(
                 t,

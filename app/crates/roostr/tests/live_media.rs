@@ -107,8 +107,8 @@ fn run(store: &Store, id: &str, on: &AtomicBool) {
     app.press("Retry").unwrap();
     let made = until(&mut app, store, id, "a file", |b| !custom(b, "file")["fileId"].as_str().unwrap_or("").is_empty());
     assert!(custom(&made, "file")["uploading"].is_null());
-    app.wait_for_within("label:Resize", SOON).unwrap();
-    app.drag("label:Resize", Point::new(px(-1.0), px(0.0)), DragOptions::default()).unwrap();
+    app.wait_for_within("label:Resize picture", SOON).unwrap();
+    app.drag("label:Resize picture", Point::new(px(-1.0), px(0.0)), DragOptions::default()).unwrap();
     until(&mut app, store, id, "its width", |b| !custom(b, "file")["width"].is_null());
 
     // Its menu: the picture on the clipboard, and the file where the person says.

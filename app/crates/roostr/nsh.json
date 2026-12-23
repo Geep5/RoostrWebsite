@@ -6,6 +6,44 @@
   "rust": ".",
   "root": "App",
   "theme": "theme.json",
+  "icon": {
+    "ios": "icons/ios.png",
+    "macos": "icons/mac.png"
+  },
+  "schemes": [
+    "roostr"
+  ],
+  "links": [
+    {
+      "host": "roostr.space",
+      "paths": [
+        "/app",
+        "/app/*",
+        "/j"
+      ]
+    }
+  ],
+  "ios": {
+    "infoPlist": {
+      "MinimumOSVersion": "17.0",
+      "NSCameraUsageDescription": "Roostr uses the camera when you choose Camera to add a photo or video.",
+      "NSMicrophoneUsageDescription": "Roostr listens while you hold the talk button, to send what you say to Finder."
+    },
+    "launchScreen": {
+      "background": "#141416"
+    },
+    "privacyManifest": {
+      "NSPrivacyTracking": false,
+      "NSPrivacyAccessedAPITypes": [
+        {
+          "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+          "NSPrivacyAccessedAPITypeReasons": [
+            "CA92.1"
+          ]
+        }
+      ]
+    }
+  },
   "window": {
     "title": "Roostr",
     "defaultSize": {
@@ -19,5 +57,14 @@
   "web": {
     "base": "/",
     "history": false
+  },
+  "macos": {
+    "infoPlist": {
+      "NSMicrophoneUsageDescription": "Roostr listens while you hold the talk button, to send what you say to Finder.",
+      "LSMinimumSystemVersion": "14.0"
+    },
+    "entitlements": {
+      "com.apple.security.device.audio-input": true
+    }
   }
 }

@@ -59,6 +59,12 @@ fn run(store: &Store, id: &str) {
     app.press_keys(&["down", "enter"]).unwrap();
     until(&mut app, store, id, "a heading", |b| styled(b, "First ", 2));
 
+    // It opens after a bracket too, and what is chosen goes into the words.
+    app.type_text(PAGE, "(/head").unwrap();
+    app.wait_for("Heading 2").unwrap();
+    app.press_keys(&["escape"]).unwrap();
+    app.press_keys(&["backspace", "backspace", "backspace", "backspace", "backspace", "backspace"]).unwrap();
+
     // A date is no menu: Return is a new line.
     app.type_text(PAGE, "/zzz").unwrap();
     app.press_keys(&["enter"]).unwrap();

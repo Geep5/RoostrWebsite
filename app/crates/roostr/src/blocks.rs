@@ -17,6 +17,7 @@ use nsh_base::{button, checkbox, theme};
 use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate, open_tab};
 use roostr_core::objects::object_icon;
+use roostr_core::page_find;
 use roostr_core::relations::{object_space_id, space_relations};
 use roostr_core::types::{Block, style};
 use roostr_doc::embed::Processor;
@@ -72,7 +73,7 @@ impl Toggles {
         self.open.lock().expect("no panic holds this").contains(block)
     }
 
-    fn flip(&self, block: &str) {
+    pub(crate) fn flip(&self, block: &str) {
         let kept: BTreeMap<String, bool> = {
             let mut open = self.open.lock().expect("no panic holds this");
             if !open.remove(block) {
@@ -245,7 +246,7 @@ impl NodeView for Line {
         let ticked = computed(move || node.with(|n| truth(n, "checked")));
         let hint = computed(move || marks.with(|m| hint_of(m).map(str::to_owned)));
         let (session, pos, toggles) = (cx.session.clone(), cx.get_pos(), self.toggles.clone());
-        let (inside, at) = (cx.session.clone(), cx.get_pos());
+        let (inside, at, inside_open) = (cx.session.clone(), cx.get_pos(), cx.session.clone());
         let mark = dynamic(move || {
             let (session, pos, toggles) = (session.clone(), pos.clone(), toggles.clone());
             let sign = |label: String| {
@@ -270,10 +271,7 @@ impl NodeView for Line {
                         .checked(move || ticked.get())
                         .on_change(move |on: &bool| {
                             let Some(at) = pos() else { return };
-                            let mut tr = session.state().tr();
-                            if tr.set_node_attribute(at, "checked", json!(on)).is_ok() {
-                                let _ = session.dispatch(tr);
-                            }
+                            change(&session, |tr| tr.set_node_attribute(at, "checked", json!(on)).is_ok());
                         })
                         .accessibility_label("Done")
                         .size(px(16.0))
@@ -291,14 +289,18 @@ impl NodeView for Line {
                 ),
                 style::TOGGLE => {
                     let id = pos().and_then(|p| block_of(&session, p)).map(|b| b.0).unwrap_or_default();
-                    let open = signal(toggles.is_open(&id));
+                    let (of, kept) = (id.clone(), toggles.clone());
+                    // Finding text opens toggles too.
+                    let open = computed(move || {
+                        read(|_| ());
+                        kept.is_open(&of)
+                    });
                     Some(
                         button()
                             .w(px(24.0))
                             .accessibility_label("Show or hide")
                             .on_press(move || {
                                 toggles.flip(&id);
-                                open.set(toggles.is_open(&id));
                                 redraw(&session);
                             })
                             .child(text(move || if open.get() { "▾" } else { "▸" }))
@@ -325,7 +327,7 @@ impl NodeView for Line {
                             .child(text("Type / for commands").text_color(|| theme().muted_foreground).opacity(0.6_f32))
                     }))
                     .child(cx.take_content())
-                    .child(when(move || hint.with(|h| h.as_deref() == Some("empty")), move || {
+                    .child(when(move || inside_open.is_editable() && hint.with(|h| h.as_deref() == Some("empty")), move || {
                         let (inside, at) = (inside.clone(), at.clone());
                         button()
                             .self_start()
@@ -432,12 +434,12 @@ enum Drawn {
     Player(Processor),
     Web,
     Property(String),
-    /// A block this version doesn't know: its kind, and the text in it.
-    Other(String, Vec<String>),
+    /// A block this version doesn't know: its kind, and the text in it, each with its block's id.
+    Other(String, Vec<(String, String)>),
 }
 
 fn drawn(held: &[Block]) -> Drawn {
-    let texts = || held.iter().filter_map(|b| b.content.text.as_ref()).map(|t| t.text.clone()).filter(|t| !t.is_empty());
+    let texts = || held.iter().filter_map(|b| Some((b.id.clone(), b.content.text.as_ref()?.text.clone()))).filter(|t| !t.1.is_empty());
     let Some(custom) = held.first().and_then(|b| b.content.custom.as_ref()) else {
         return Drawn::Other("A block this version can't edit".to_owned(), texts().collect());
     };
@@ -496,7 +498,10 @@ impl NodeView for Sealed {
                 Drawn::Property(key) => property(&page, key).into_element(),
                 Drawn::Other(kind, texts) => view()
                     .child(label(kind))
-                    .children(texts.into_iter().map(|t| text(t).pl(px(24.0))))
+                    .children(texts.into_iter().map(|(id, line)| {
+                        // What is looked for is marked here: the text is no part of the document.
+                        view().pl(px(24.0)).child(text(line).self_start().bg(crate::find::wash(page_find::block(&id))))
+                    }))
                     .into_element(),
             }
         });
@@ -520,7 +525,7 @@ impl NodeView for Sealed {
     }
 }
 
-fn held(node: &Node) -> Vec<Block> {
+pub(crate) fn held(node: &Node) -> Vec<Block> {
     node.attrs().get("blocks").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
 }
 

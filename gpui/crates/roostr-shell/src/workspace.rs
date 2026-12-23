@@ -126,11 +126,6 @@ fn on_store_changed(s: &mut State) -> bool {
     } else if !shell.seeding_personal && status.phase == SyncPhase::Live && status.bootstrapped {
         seed_personal(s);
     }
-    let shell = s.slot::<Shell>();
-    if !shell.space_order_moved && status.preparing.is_none() {
-        shell.space_order_moved = true;
-        move_space_order(s);
-    }
     changed
 }
 
@@ -151,49 +146,6 @@ fn seed_personal(s: &mut State) {
             Err(error) => {
                 log::warn!("could not create the Personal space: {error:#}");
                 s.slot::<Shell>().seeding_personal = false;
-            }
-        });
-    })
-    .detach();
-}
-
-/// `moveSpaceOrder`: the legacy `order` field on owned spaces moves into
-/// the preferences' space order, once per load.
-fn move_space_order(s: &mut State) {
-    let fetches: Vec<_> = s
-        .store
-        .channels
-        .iter()
-        .filter(|c| c.owner.is_empty())
-        .map(|c| (c.id.clone(), s.store.fetch_object(&c.id)))
-        .collect();
-    s.rt.spawn(async move |cx| {
-        let mut found: Vec<(String, f64)> = Vec::new();
-        for (id, fetch) in fetches {
-            if let Ok(object) = fetch.await
-                && let Some(n) = object.field("order").and_then(|v| v.as_number())
-            {
-                found.push((id, n));
-            }
-        }
-        if found.is_empty() {
-            return;
-        }
-        cx.update(|s| {
-            let missing: Vec<(String, f64)> = found
-                .iter()
-                .filter(|(id, _)| !s.store.space_order.contains_key(id))
-                .cloned()
-                .collect();
-            if !missing.is_empty() {
-                for (id, n) in missing {
-                    s.store.space_order.insert(id, n);
-                }
-                let order = s.store.space_order.clone();
-                roostr_core::api::user_prefs::set_space_order(&order, s).detach_and_log_err(&s.rt);
-            }
-            for (id, _) in &found {
-                roostr_core::api::note::delete_field(id, "order", s).detach_and_log_err(&s.rt);
             }
         });
     })

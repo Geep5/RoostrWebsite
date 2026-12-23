@@ -31,7 +31,7 @@ use roostr_rt::Task;
 use crate::blocks::{Toggles, views};
 use crate::handle::{Side, bar, handle, target};
 use crate::live::{act, peek, read};
-use crate::page::{TITLE, head};
+use crate::head::{TALL, head};
 use crate::shell::is_phone;
 use crate::uploads::{self, dropped};
 use crate::{blockmenu, lines, links, notes, slash};
@@ -61,7 +61,11 @@ impl Paper {
     }
 }
 
+/// Changes a page by hand: not one that is only read.
 pub(crate) fn change(session: &EditorSession, f: impl FnOnce(&mut Transaction) -> bool) -> bool {
+    if !session.is_editable() {
+        return false;
+    }
     let mut tr = session.state().tr();
     let done = f(&mut tr);
     if done {
@@ -107,6 +111,8 @@ pub(crate) fn editor(id: &str, read_only: bool) -> impl IntoElement + use<> {
     let grips = signal(None);
     let scroller = component_ref::<RichEditor>();
     let next = session.clone();
+    // The room the text leaves for the head, which is as tall as its name and its notes make it.
+    let room = signal(TALL + crate::cover::room(id).get_untracked());
     let editing = |made: AnyElement| (!read_only).then_some(made);
     let above = view()
         .absolute()
@@ -119,11 +125,13 @@ pub(crate) fn editor(id: &str, read_only: bool) -> impl IntoElement + use<> {
                 .top(px(0.0))
                 .left(px(0.0))
                 .right(px(0.0))
-                .child(head(id.to_owned(), move || start_writing(&next))),
+                .child(
+                    head(id.to_owned(), move || start_writing(&next))
+                        .on_layout(move |b: &Bounds<Points>| room.set(b.size.height.0)),
+                ),
         )
         .child(editing(handle(paper.clone(), side, scroller).into_element()))
         .child(editing(crate::grid::edges(paper.clone()).into_element()));
-    let covered = crate::cover::room(id);
     let (files, focus, blur) = (paper.clone(), paper.toggles.clone(), paper.toggles.clone());
     let (refocus, unfocus) = (session.clone(), session.clone());
     let written = rich_editor()
@@ -141,7 +149,7 @@ pub(crate) fn editor(id: &str, read_only: bool) -> impl IntoElement + use<> {
         .on_table_menu(move |e: &RichEditorTableMenu| grips.set(Some(*e)))
         .auto_correct(true)
         .auto_capitalize(AutoCapitalize::Sentences)
-        .classes(move || look(TITLE + covered.get(), is_phone()))
+        .classes(move || look(room.get(), is_phone()))
         // Over the room the text leaves at its top, so it scrolls with the page.
         .content_layer(above)
         .flex_1();
@@ -271,11 +279,14 @@ impl Body {
         plugins.push(history(Default::default()));
         plugins.push(toggles.plugin());
         plugins.extend(notes::plugins());
+        let marks = crate::find::Marks::default();
+        plugins.push(marks.plugin());
         let config = EditorStateConfig::new(schema().clone())
             .doc(to_doc(blocks))
             .plugins(plugins);
         let state = EditorState::create(config).expect("a page's document is valid");
         let session = EditorSession::new(state, views(id, toggles.clone()));
+        crate::find::body(id, &session, toggles, marks);
         OPEN.with_borrow_mut(|open| open.push(session.clone()));
         let body = Rc::new(Body {
             id: id.to_owned(),

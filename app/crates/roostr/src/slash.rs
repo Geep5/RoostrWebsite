@@ -11,7 +11,6 @@ use nsh_base::rich_editor::extensions::suggestion::{
 use nsh_base::rich_editor::state::Plugin;
 use nsh_base::rich_editor::view::{EditorSession, SessionEventKind};
 use nsh_base::{button, theme};
-use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
 use roostr_core::objects::{object_icon, relation_emoji};
 use roostr_core::relations::{empty_value_for, object_space_id, space_relations};
@@ -23,6 +22,7 @@ use roostr_props::rows::row_label;
 
 use crate::chat::panel;
 use crate::editor::{Paper, change};
+use crate::files::{Want, choose as choose_files};
 use crate::live::{act, read};
 use crate::props::{Pick, menu_row, picks, plain};
 use crate::uploads;
@@ -229,12 +229,9 @@ fn put_here(session: &EditorSession, held: &[Block]) {
 /// Asks for files, and puts them where the `/` was.
 fn add_files(paper: Paper, typed: Range<usize>) {
     paper.change(|tr| tr.delete(typed.start, typed.end).is_ok());
-    let mut request = FilePickRequest::default();
-    request.limit = 20;
-    let picked = pick_files(request);
     // The menu is gone by the time they are chosen.
     let put = async move {
-        let files = picked.await.into_iter().map(|f| (f.name, f.mime, f.data.bytes().to_vec())).collect();
+        let files = choose_files(Want::Files).await.into_iter().map(|f| (f.name, f.mime, f.bytes)).collect();
         uploads::add_here(&paper, files);
     };
     Owner::detached().run(|| spawn(put));

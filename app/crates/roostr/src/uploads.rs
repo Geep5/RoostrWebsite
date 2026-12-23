@@ -199,12 +199,3 @@ pub(crate) fn forget(session: &nsh_base::rich_editor::view::EditorSession, key: 
         all.0.remove(key);
     });
 }
-
-/// The picture of a `data:` address, as a file.
-pub(crate) fn from_data_url(url: &str) -> Option<File> {
-    use base64::prelude::*;
-    let (mime, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
-    let kind = mime.strip_prefix("image/")?;
-    let bytes = BASE64_STANDARD.decode(data).ok()?;
-    Some((roostr_core::create::pasted_name(kind), mime.to_owned(), bytes))
-}

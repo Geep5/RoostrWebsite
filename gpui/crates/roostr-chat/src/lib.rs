@@ -5,6 +5,7 @@
 pub mod chat;
 pub mod compose;
 pub mod drafts;
+pub mod exchange;
 pub mod live;
 pub mod presence;
 pub mod reactions;

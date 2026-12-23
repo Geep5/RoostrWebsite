@@ -4,22 +4,27 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use futures::StreamExt as _;
-use nsh_base::{button, dialog, input, theme};
-use nsh_core::picker::FilePickRequest;
+use nsh_base::{ColorPickerEvent, button, color_area, color_picker, color_slider, dialog, input, theme};
 use nsh_core::prelude::*;
+use roostr_account::compare::compare;
 use roostr_account::export::{ExportFormat, export_all};
 use roostr_account::local::{self, AgentAuth, PlanStatus, with_status};
 use roostr_account::openai::{self, Check};
 use roostr_account::profile::image_to_avatar;
 use roostr_core::serving::{MachineRow, fetch_machines, machine_name};
 use roostr_core::devices::{self, DeviceRecord};
+use roostr_core::daemon_api::DaemonApi;
+use roostr_core::lite::VaultEstimate;
 use roostr_core::mode::{self, Mode};
 use roostr_core::sync_status::{progress_text, sync_progress};
 use roostr_core::types::SyncPhase;
-use roostr_core::{State, api, io, lite_ui, profile};
+use roostr_core::{Backend as _, State, api, io, lite_ui, profile};
+use roostr_replica::remote::{FIND_TIMEOUT, Remote};
 use serde_json::{Value as Json, json};
 
-use crate::live::{act, peek, read};
+use crate::files::{self, Want};
+use crate::fonts::{self, FONTS};
+use crate::live::{Typed, act, peek, read};
 use crate::props::{Pick, picks, popped};
 use crate::shell::is_phone;
 
@@ -60,8 +65,21 @@ pub(crate) fn settings() -> impl IntoElement {
     when(|| global::<Open>().get().0, || dynamic(|| Some(panel(is_phone()))))
 }
 
-const SECTIONS: [&str; 9] =
-    ["Profile", "Appearance", "Account", "This device", "Relays", "Claude plan", "OpenAI", "Kimi", "Export"];
+const SECTIONS: [&str; 10] = [
+    "Profile",
+    "Appearance",
+    "Account",
+    "This device",
+    "Relays",
+    "Claude plan",
+    "OpenAI",
+    "Kimi",
+    "Dictionary",
+    "Export",
+];
+
+/// The words the person added to the spelling, on this device.
+const WORDS: &str = "spell-ignore";
 
 fn panel(phone: bool) -> impl IntoElement {
     let shown = signal(0usize);
@@ -75,6 +93,7 @@ fn panel(phone: bool) -> impl IntoElement {
                 .rounded(px(7.0))
                 .bg(move || if shown.get() == i { theme().accent } else { theme().background })
                 .hover(|s| s.bg(|| theme().accent))
+                .accessibility_state(move || AccessibilityState { selected: shown.get() == i, ..Default::default() })
                 .on_press(move || shown.set(i))
                 .child(text(*name).text_size(px(13.0)))
                 .into_element()
@@ -91,10 +110,19 @@ fn panel(phone: bool) -> impl IntoElement {
             5 => plan().into_element(),
             6 => openai_key().into_element(),
             7 => kimi().into_element(),
+            8 => dictionary().into_element(),
             _ => export().into_element(),
         }))
     });
-    let page = scroll().flex_1().child(view().gap(px(12.0)).px(px(20.0)).pb(px(28.0)).child(body));
+    let built = text(format!("Built {}", crate::BUILT)).selectable(true).text_size(px(11.0)).mt(px(18.0));
+    let page = scroll().flex_1().child(
+        view()
+            .gap(px(12.0))
+            .px(px(20.0))
+            .pb(px(28.0))
+            .child(body)
+            .child(built.text_color(|| theme().muted_foreground)),
+    );
     let inside = match phone {
         true => view()
             .flex_1()
@@ -201,10 +229,15 @@ pub(crate) fn sure(name: &'static str, ask: &'static str, press: impl Fn() + 'st
 }
 
 pub(crate) fn field(value: Signal<String>, label: &'static str, enter: impl Fn(String) + 'static) -> nsh_base::Input {
-    input()
+    boxed(label)
         .value(move || value.get())
         .on_change(move |t: &str| value.set(t.to_owned()))
         .on_submit(move |t: &str| enter(t.trim().to_owned()))
+}
+
+/// A field as settings draw it.
+fn boxed(label: &'static str) -> nsh_base::Input {
+    input()
         .label(label)
         .placeholder(label)
         .auto_correct(false)
@@ -235,56 +268,74 @@ pub(crate) fn copied(name: &'static str, value: impl Fn() -> String + 'static) -
 }
 
 fn profile_section() -> impl IntoElement {
-    let name = signal(String::new());
-    let picture = signal(String::new());
     let state = signal(String::new());
-    let show = move |got: anyhow::Result<profile::Profile>, said: &str| match got {
-        Ok(p) => {
-            name.set(p.name.unwrap_or_default());
-            picture.set(p.picture.unwrap_or_default());
-            state.set(said.to_owned());
-        }
-        Err(why) => state.set(why.to_string()),
-    };
+    let stored = computed(|| read(|s| s.profile.name().to_owned()));
+    let picture = computed(|| read(|s| s.profile.picture().to_owned()));
     let asked = act(profile::fetch);
-    spawn(async move { show(asked.await, "") });
+    spawn(async move {
+        if let Err(why) = asked.await {
+            state.set(why.to_string());
+        }
+    });
     let save = move |patch: Json| {
         state.set("Saving…".to_owned());
         let saved = act(|s| profile::save(patch, s));
-        spawn(async move { show(saved.await, "Saved") });
+        spawn(async move {
+            state.set(match saved.await {
+                Ok(_) => "Saved".to_owned(),
+                Err(why) => why.to_string(),
+            });
+        });
     };
     let choose = move || {
-        let mut request = FilePickRequest::default();
-        request.limit = 1;
-        let picked = pick_files(request);
         spawn(async move {
-            let Some(file) = picked.await.into_iter().next() else { return };
-            match image_to_avatar(file.data.bytes()) {
+            let Some(file) = files::choose(Want::Picture).await.into_iter().next() else { return };
+            match image_to_avatar(&file.bytes) {
                 Ok(data) => save(profile::patch("picture", &data)),
                 Err(why) => state.set(why.to_string()),
             }
         });
     };
+    // Saved when the field is left, whatever way.
+    let typed = Typed::new(stored, |name| {
+        let name = name.trim().to_owned();
+        let changed = peek(|s| s.profile.name() != name);
+        if changed {
+            act(|s| profile::save(profile::patch("name", &name), s).detach_and_log_err(&s.rt));
+        }
+        changed
+    });
+    let (now, left, done) = (typed.clone(), typed.clone(), typed.clone());
+    let has_picture = move || picture.with(|p| !p.is_empty());
     view()
         .gap(px(12.0))
         .child(hint("Shown to the people and agents in your spaces."))
         .child(
             line()
                 .gap(px(14.0))
-                .child(dynamic(move || {
-                    let at = picture.get();
-                    Some(match at.is_empty() {
-                        true => view().size(px(64.0)).rounded(px(32.0)).bg(|| theme().muted).into_element(),
-                        false => image(at).object_fit(ResizeMode::Cover).size(px(64.0)).rounded(px(32.0)).into_element(),
-                    })
-                }))
-                .child(quiet("Choose a picture", choose)),
+                .child(dynamic(move || Some(face(picture.get(), 64.0))))
+                .child(quiet("Choose a picture", choose))
+                .child(when(has_picture, move || sure("Remove", "Remove your picture?", move || save(profile::patch("picture", "")))))
+                .child(says(state, false)),
         )
-        .child(field(name, "Your name", move |t| save(profile::patch("name", &t))))
-        .child(line().child(quiet("Save name", move || save(profile::patch("name", name.get_untracked().trim())))).child(says(state, false)))
+        .child(
+            boxed("Your name")
+                .value(move || now.get().unwrap_or_else(|| stored.get()))
+                .on_change(move |t: &str| typed.set(t.to_owned()))
+                .on_blur(move || left.done())
+                .on_submit(move |_: &str| done.done()),
+        )
 }
 
-fn hex(color: &str) -> Option<AdaptiveColor> {
+/// A person's picture, or a blank one.
+pub(crate) fn face(picture: String, size: f32) -> AnyElement {
+    match picture.is_empty() {
+        true => view().size(px(size)).rounded(px(size / 2.0)).bg(|| theme().muted).into_element(),
+        false => image(picture).object_fit(ResizeMode::Cover).size(px(size)).rounded(px(size / 2.0)).into_element(),
+    }
+}
+
+pub(crate) fn hex(color: &str) -> Option<AdaptiveColor> {
     let hex = roostr_core::color::normalize_hex(color)?;
     Some(rgb(u32::from_str_radix(&hex[1..], 16).ok()?).into())
 }
@@ -303,34 +354,115 @@ fn appearance() -> impl IntoElement {
             if on { theme().primary } else { theme().muted }
         })
     };
-    let color = signal(peek(|s| s.store.chat_color.clone()));
+    let font = signal(fonts::kept().name);
+    let choosing = signal(false);
+    let shown = move || FONTS.iter().find(|f| f.name == font.get()).map(|f| f.label).unwrap_or_default();
+    let sign = view()
+        .px(px(12.0))
+        .py(px(6.0))
+        .rounded(px(7.0))
+        .bg(|| theme().muted)
+        .child(text(move || SharedString::from(format!("{} ▾", shown()))).text_size(px(13.0)));
+    let all = move |q: &str| {
+        let one = |f: &fonts::Font| Pick {
+            id: f.name.to_owned(),
+            icon: String::new(),
+            name: f.label.to_owned(),
+            color: None,
+            chosen: font.get() == f.name,
+        };
+        FONTS.iter().filter(|f| f.label.to_lowercase().contains(q)).map(one).collect()
+    };
+    let choose = move |p: Pick| {
+        choosing.set(false);
+        fonts::pick(&p.id);
+        font.set(fonts::kept().name);
+    };
+    view()
+        .gap(px(12.0))
+        .child(heading("Theme"))
+        .child(line().child(pick("dark", "Dark")).child(pick("light", "Light")).child(pick("system", "Same as the device")))
+        .child(heading("Font"))
+        .child(popped(choosing, sign, move || picks(all, choose, None)))
+        .child(heading("Your chat color"))
+        .child(hint("Your bubbles in every chat, and the mark on what is open, on every device."))
+        .child(chat_color())
+}
+
+/// The chat color: picked, or typed as a hex color.
+fn chat_color() -> impl IntoElement {
+    let stored = computed(|| read(|s| s.store.chat_color.clone()));
+    // What is being picked, before it is kept.
+    let picking = signal(None::<Hsla>);
+    let open = signal(false);
     let state = signal(String::new());
     let save = move |raw: String| {
         let saved = act(|s| api::user_prefs::set_chat_color(&raw, s));
         spawn(async move {
             match saved.await {
                 Ok(hex) => {
-                    act(|s| s.store.chat_color = hex.clone());
-                    color.set(hex);
-                    state.set("Saved".to_owned());
+                    act(|s| s.store.chat_color = hex);
+                    state.set(String::new());
                 }
                 Err(why) => state.set(why.to_string()),
             }
+            picking.set(None);
         });
     };
-    view()
-        .gap(px(12.0))
-        .child(heading("Theme"))
-        .child(line().child(pick("dark", "Dark")).child(pick("light", "Light")).child(pick("system", "Same as the device")))
-        .child(heading("Your chat color"))
-        .child(hint("Your bubbles in every chat, on every device. A hex color like #EDCF7F."))
-        .child(
-            line()
-                .child(view().size(px(30.0)).rounded(px(15.0)).bg(move || color.with(|c| hex(c)).unwrap_or(theme().primary)))
-                .child(field(color, "Color", save).w(px(130.0)))
-                .child(quiet("Save", move || save(color.get_untracked())))
-                .child(says(state, false)),
+    let draft = signal(stored.get_untracked());
+    effect(move || {
+        let now = stored.get();
+        spawn(async move { draft.set(now) });
+    });
+    let color = move || match picking.get() {
+        Some(color) => color.into(),
+        None => stored.with(|c| hex(c)).unwrap_or(theme().primary),
+    };
+    let sign = view().size(px(30.0)).rounded(px(15.0)).bg(color).label("Pick a color");
+    let picker = move || {
+        let first = untracked(|| nsh_core::prelude::color(color()));
+        view().p(px(10.0)).child(
+            color_picker()
+                .default_value(first)
+                .on_change(move |e: &ColorPickerEvent| {
+                    if let ColorPickerEvent::Change(color, _) = e {
+                        picking.set(Some(*color));
+                    }
+                })
+                .on_change_end(move |e: &ColorPickerEvent| {
+                    if let ColorPickerEvent::ChangeEnd(_, written) = e {
+                        save(written.to_string());
+                    }
+                })
+                .gap(px(10.0))
+                .child(
+                    color_area()
+                        .accessibility_label("Shade")
+                        .w(px(220.0))
+                        .h(px(130.0))
+                        .rounded(px(8.0))
+                        .thumb_style(|s| s.size(px(14.0)).rounded(px(7.0)).border_2().border_color(white())),
+                )
+                .child(
+                    color_slider()
+                        .color_space(nsh_base::ColorSpace::Hsb)
+                        .channel(nsh_base::ColorChannel::Hue)
+                        .accessibility_label("Color")
+                        .w(px(220.0))
+                        .h(px(16.0))
+                        .justify_center()
+                        .track_style(|s| s.h(px(10.0)).rounded(px(5.0)))
+                        .thumb_style(|s| s.size(px(14.0)).rounded(px(7.0)).border_2().border_color(white())),
+                ),
         )
+    };
+    let usual = move || stored.with(|c| roostr_core::color::normalize_hex(c).as_deref() == Some(roostr_core::color::DEFAULT_CHAT_COLOR));
+    line()
+        .child(popped(open, sign, picker))
+        .child(field(draft, "Color", save).w(px(130.0)))
+        .child(quiet("Save", move || save(draft.get_untracked())))
+        .child(when(move || !usual(), move || quiet("Reset", move || save(roostr_core::color::DEFAULT_CHAT_COLOR.to_owned()))))
+        .child(says(state, true))
 }
 
 fn account() -> impl IntoElement {
@@ -491,6 +623,7 @@ fn device() -> impl IntoElement {
         .gap(px(12.0))
         .child(text(move || SharedString::from(read(standing))).text_size(px(13.5)))
         .child(holding())
+        .child(against())
         .child(heading("Your devices"))
         .child(list)
         .child(says(why, true))
@@ -519,13 +652,48 @@ fn standing(s: &State) -> String {
     }
 }
 
-/// A device that can hold part or all of the account chooses which.
+/// A device that can hold part or all of the account chooses which, told how much it holds and
+/// what all of it would take.
 fn holding() -> impl IntoElement {
     let why = signal(String::new());
     let small = computed(|| read(|s| roostr_core::lite::lite(s).map(|_| roostr_core::lite::status(s).is_some())));
+    let size = signal(None::<VaultEstimate>);
+    if let Some(copy) = peek(roostr_core::lite::lite) {
+        let asked = act(|s| s.rt.background(async move { copy.estimate().await }));
+        spawn(async move {
+            match asked.await {
+                Ok(estimate) => size.set(Some(estimate)),
+                Err(error) => log::warn!("how much this device holds: {error:#}"),
+            }
+        });
+    }
+    let asking = signal(false);
     dynamic(move || {
         Some(match small.get()? {
-            true => sure("Keep everything on this device", "Download the whole account?", || act(lite_ui::sync_fully)).into_element(),
+            true => view()
+                .gap(px(8.0))
+                .child(hint(move || SharedString::from(size.with(|e| lite_ui::percent_text(e.as_ref())))))
+                .child(when(move || asking.get(), move || {
+                    let lines = move || size.with(|e| e.as_ref().map(lite_ui::estimate_lines)).unwrap_or_else(|| vec!["Finding out what it takes…".to_owned()]);
+                    view()
+                        .gap(px(4.0))
+                        .p(px(12.0))
+                        .rounded(px(9.0))
+                        .border_1()
+                        .border_color(|| theme().border)
+                        .child(each(lines, Clone::clone, |line, _| hint(move || SharedString::from(line.get()))))
+                        .child(
+                            line()
+                                .mt(px(6.0))
+                                .child(quiet("Download everything", move || {
+                                    asking.set(false);
+                                    act(lite_ui::sync_fully);
+                                }))
+                                .child(quiet("Not now", move || asking.set(false))),
+                        )
+                })
+                .otherwise(move || quiet("Keep everything on this device", move || asking.set(true))))
+                .into_element(),
             false if cfg!(any(target_family = "wasm", target_os = "ios")) => view()
                 .gap(px(8.0))
                 .child(sure("Keep only what I open", "Drop the copy here and start light?", move || {
@@ -541,6 +709,42 @@ fn holding() -> impl IntoElement {
                 .into_element(),
             false => view().into_element(),
         })
+    })
+}
+
+/// A device with a whole copy of its own can be held against a computer's: asked over the relay.
+fn against() -> impl IntoElement {
+    let own = computed(|| read(|s| roostr_core::account::account(s).is_some() && roostr_core::lite::status(s).is_none()));
+    let said = signal(String::new());
+    let busy = signal(false);
+    let ask = move || {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        said.set("Asking your computer…".to_owned());
+        let (account, backend, relays) = peek(|s| {
+            let relays = s.store.settings.as_ref().map(|s| s.relays.clone()).unwrap_or_default();
+            (roostr_core::account::account(s), s.store.backend(), relays)
+        });
+        spawn(async move {
+            let compared = async {
+                let (nsec, _) = account.ok_or_else(|| anyhow::anyhow!("This device has no key."))?.export_key()?;
+                let remote = Remote::connect(roostr_nostr::Keys::parse(&nsec).map_err(|e| anyhow::anyhow!("{e}"))?, &relays)?;
+                let Some(host) = remote.find_host(None, FIND_TIMEOUT).await else {
+                    return Ok("No computer answered. Is Roostr running on one?".to_owned());
+                };
+                let there = DaemonApi::over(remote);
+                let there = act(|s| s.rt.background(async move { there.objects().await })).await?;
+                let here = act(|s| s.rt.background(async move { backend.objects().await })).await?;
+                anyhow::Ok(compare(&here, &there).said(&host.host))
+            };
+            said.set(compared.await.unwrap_or_else(|error| error.to_string()));
+            busy.set(false);
+        });
+    };
+    when(move || own.get(), move || {
+        view().gap(px(8.0)).child(quiet("Compare with my computer", ask)).child(says(said, false))
     })
 }
 
@@ -602,13 +806,16 @@ fn where_it_lives() -> impl IntoElement {
         .gap(px(8.0))
         .child(heading("Where it lives"))
         .child(hint(about))
-        .child(sure(name, "Switch and start again?", move || {
-            // True when it started again in the other mode: this one ends.
-            if mode::switch(to) {
-                std::process::exit(0);
-            }
-        }))
+        .child(sure(name, "Switch and start again?", move || live_in(to)))
         .into_element()
+}
+
+/// Starts the app again over the computer's Roostr or its own copy, and keeps to it.
+pub(crate) fn live_in(to: Mode) {
+    // True when it started again in the other mode: this one ends.
+    if mode::switch(to) {
+        std::process::exit(0);
+    }
 }
 
 fn relays() -> impl IntoElement {
@@ -949,6 +1156,46 @@ fn kimi() -> impl IntoElement {
         }))
         .child(says(why, true))
         .into_element()
+}
+
+/// The words added to the spelling: seen, and taken out again.
+fn dictionary() -> impl IntoElement {
+    let words = computed(|| {
+        let mut words: Vec<String> = read(|s| s.ui.get(WORDS)).unwrap_or_default();
+        words.sort();
+        words.dedup();
+        words
+    });
+    let remove = move |word: &str| {
+        let kept: Vec<String> = words.get_untracked().into_iter().filter(|w| w != word).collect();
+        act(|s| s.ui.set(WORDS, &kept));
+    };
+    view()
+        .gap(px(12.0))
+        .child(hint("Words you added to the spelling on this device. One taken out is marked as wrong again."))
+        .child(when(move || words.with(Vec::is_empty), || hint("No words added yet.")))
+        .child(line().child(each(words, Clone::clone, move |word, _| {
+            let (shown, gone) = (word.get_untracked(), word.get_untracked());
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .pl(px(11.0))
+                .pr(px(3.0))
+                .h(px(30.0))
+                .rounded(px(15.0))
+                .bg(|| theme().muted)
+                .child(text(shown).text_size(px(13.0)))
+                .child(
+                    button()
+                        .size(px(22.0))
+                        .items_center()
+                        .justify_center()
+                        .accessibility_label(format!("Remove {gone}"))
+                        .on_press(move || remove(&gone))
+                        .child(text("×").text_color(|| theme().muted_foreground)),
+                )
+        })))
 }
 
 fn export() -> impl IntoElement {

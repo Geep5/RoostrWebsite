@@ -85,10 +85,6 @@ fn open_on(os: Os, viewport: Size<Points>, path: &str, id: &str) -> Headless {
         std::env::set_var("HOME", &home);
         std::env::set_var("ROOSTR_API", given("ROOSTR_TEST_STORE"));
         std::env::set_var("ROOSTR_API_TOKEN", given("ROOSTR_TEST_TOKEN"));
-        // No agents, unless a test brings a harness of its own.
-        if std::env::var_os("ROOSTR_HARNESS").is_none() {
-            std::env::set_var("ROOSTR_HARNESS", "http://127.0.0.1:1");
-        }
         std::env::set_var("ROOSTR_OPEN", path);
         std::env::set_var("ROOSTR_ALONE", "1");
         std::env::set_var("ROOSTR_UI_STATE", home.join("ui-state.json"));

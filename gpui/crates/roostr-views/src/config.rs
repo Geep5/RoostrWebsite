@@ -94,10 +94,6 @@ pub fn view_sorts(fields: &Fields) -> Vec<SortRule> {
     parse_sorts(fields)
         .into_iter()
         .filter(|s| !s.key.is_empty())
-        .map(|s| SortRule {
-            empty_start: false,
-            ..s
-        })
         .collect()
 }
 
@@ -228,9 +224,24 @@ pub fn columns_value(cols: &[Col], name_width: Option<f32>) -> Value {
     Value::values(items)
 }
 
-/// `setOf` source type keys.
+/// `setOf` source type keys: what a query shows. None: every kind of object.
 pub fn sources(fields: &Fields) -> Vec<String> {
-    str_items(fields.get("setOf"))
+    let mut keys = str_items(fields.get("setOf"));
+    keys.retain(|k| !k.is_empty());
+    keys
+}
+
+/// `keys` as a query's `setOf`.
+pub fn sources_value(keys: &[String]) -> Value {
+    Value::values(keys.iter().map(Value::string).collect())
+}
+
+impl FilterRule {
+    /// The rule asked of another property: its first condition there, with nothing chosen yet.
+    pub fn of(relations: &[RelationDef], key: String) -> Self {
+        let first = &conditions_for(relations, &key)[0];
+        Self { condition: first.id.into(), quick_option: first.quick.into(), key, value: Vec::new() }
+    }
 }
 
 /// `collectionIds` members.
@@ -556,6 +567,16 @@ mod tests {
         let mut fields = Fields::new();
         fields.insert("viewFilters".into(), filters_value(&rules));
         assert_eq!(parse_filters(&fields), rules);
+    }
+
+    #[test]
+    fn a_query_without_types_shows_everything() {
+        let mut fields = Fields::new();
+        assert!(sources(&fields).is_empty());
+        fields.insert("setOf".into(), Value::values(vec![Value::string("task"), Value::string("")]));
+        assert_eq!(sources(&fields), ["task"]);
+        fields.insert("setOf".into(), sources_value(&["a".into(), "b".into()]));
+        assert_eq!(sources(&fields), ["a", "b"]);
     }
 
     /// Dates offer the relative rules beside the comparisons; plain numbers don't.

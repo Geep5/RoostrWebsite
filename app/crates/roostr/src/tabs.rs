@@ -8,7 +8,8 @@ use roostr_core::nav::Route;
 
 use crate::live::{act, read};
 use crate::more::item;
-use crate::shell::{icon, listed, token, tool};
+use crate::shell::{here_fill, icon, listed, token, tool};
+use crate::tips::tip;
 
 /// The tab a drag carries.
 struct Carried(u64);
@@ -100,7 +101,9 @@ fn one(tab: ReadSignal<Tab>) -> impl IntoElement {
         .popup_class("min-w-40 rounded-lg border border-border bg-popover p-1 shadow-lg")
         .trigger(
             shape()
-                .bg(move || if tab.with(|t| t.shown) { theme().accent } else { token("gutter") })
+                .bg(move || if tab.with(|t| t.shown) { here_fill() } else { token("gutter") })
+                .role(AccessibilityRole::Tab)
+                .accessibility_state(move || AccessibilityState { selected: tab.with(|t| t.shown), ..Default::default() })
                 .hover(|s| s.bg(|| theme().accent))
                 .on_press(move || at(uid, |s, at| s.nav.activate(at, &mut s.ui)))
                 .on_mouse_up(move |e: &MouseEvent| {
@@ -141,6 +144,7 @@ fn one(tab: ReadSignal<Tab>) -> impl IntoElement {
                 .child(
                     button()
                         .accessibility_label("Close tab")
+                        .tooltip(tip("Close tab"))
                         .on_press(move || close(uid))
                         .child(text("×").text_color(|| theme().muted_foreground)),
                 )

@@ -10,6 +10,9 @@ use roostr_core::types::{Object, QueryRow, RelationDef};
 use roostr_core::{State, collection, cover};
 use serde_json::{Value as Json, json};
 
+use crate::config;
+use crate::query::view_sorts_json;
+
 /// Rows a list widget fetches: all of them, short of a query matching thousands.
 const LIST_FETCH: usize = 500;
 
@@ -94,32 +97,7 @@ pub fn query_body(s: &State, o: &Object) -> Option<Json> {
         } else {
             json!({ "setId": o.id, "filters": filters })
         };
-        let sorts: Vec<Json> = o
-            .field("viewSorts")
-            .map(|v| {
-                v.items()
-                    .iter()
-                    .filter_map(|i| {
-                        let e = i.entries()?;
-                        let key = e.get("key").and_then(|v| v.as_str()).unwrap_or("");
-                        if key.is_empty() {
-                            return None;
-                        }
-                        let kind = if e.get("type").and_then(|v| v.as_str()) == Some("asc") {
-                            "asc"
-                        } else {
-                            "desc"
-                        };
-                        Some(json!({ "key": key, "type": kind, "emptyPlacement": "end" }))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let sorts = if sorts.is_empty() {
-            vec![json!({ "key": "updatedAt", "type": "desc", "emptyPlacement": "end" })]
-        } else {
-            sorts
-        };
+        let sorts = view_sorts_json(&config::view_sorts(&o.fields));
         let mut shown: Vec<&str> = [
             "name",
             "iconEmoji",
@@ -134,7 +112,7 @@ pub fn query_body(s: &State, o: &Object) -> Option<Json> {
             shown.extend([cover::COVER, cover::COVER_Y]);
         }
         let map = body.as_object_mut().expect("object body");
-        map.insert("sorts".into(), json!(sorts));
+        map.insert("sorts".into(), sorts);
         // Every row shows (no "+N more"); a cap only against a query matching thousands.
         map.insert("limit".into(), json!(LIST_FETCH));
         map.insert("fields".into(), json!(shown));

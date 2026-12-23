@@ -15,6 +15,8 @@ use crate::store::Store;
 
 const PAGE: &str = "label:Page";
 const FIND: &str = "label:Find an action";
+/// The kind of the mark that names an object.
+const MENTION: u32 = 8;
 
 struct Page<'a> {
     app: Headless,
@@ -168,7 +170,8 @@ fn the_blocks_of_a_page_are_worked_on() {
         objects(&mut page);
         moving(&mut page);
         toggles(&mut page);
-        presses(&mut page);
+        dictionary(&mut page);
+        presses(&mut page, &friend);
     }));
 }
 
@@ -334,7 +337,7 @@ fn toggles(page: &mut Page) {
 }
 
 /// A link or a mention in the text opens; a box dragged from beside the text picks blocks.
-fn presses(page: &mut Page) {
+fn presses(page: &mut Page, friend: &str) {
     let inside = Point::new(px(12.0), px(10.0));
     page.store.mutate(json!({ "action": "block_add", "object_id": page.id, "target_id": "", "position": 0, "block": { "id": "web",
         "content": { "text": { "text": "Website", "style": 0, "marks": [{ "from": 0, "to": 7, "type": 5, "param": "roostr.space/guide" }] } } } }));
@@ -348,4 +351,30 @@ fn presses(page: &mut Page) {
     page.app.press_keys(&["mod+c"]).unwrap();
     let copied = page.app.screen().clipboard().unwrap().to_owned();
     assert!(copied.starts_with("First\n") && copied.ends_with("Website"), "{copied}");
+
+    // A mention opens its object, here instead of this page.
+    page.store.mutate(json!({ "action": "block_add", "object_id": page.id, "target_id": "", "position": 0, "block": { "id": "who",
+        "content": { "text": { "text": "Somebody", "style": 0, "marks": [{ "from": 0, "to": 8, "type": MENTION, "param": friend }] } } } }));
+    page.app.wait_for_within("Somebody", Duration::from_secs(20)).unwrap();
+    page.app.wait(Duration::from_millis(300)).unwrap();
+    page.app.press_at("Somebody", inside).unwrap();
+    page.app.wait_for_gone("Somebody", Duration::from_secs(20)).unwrap();
+    assert_eq!(page.app.screen().input_text("label:Name").unwrap(), Some("Editor friend (throwaway)"));
+}
+
+/// A word that is learned is no longer wrong.
+fn dictionary(page: &mut Page) {
+    page.store.mutate(json!({ "action": "block_add", "object_id": page.id, "target_id": "", "position": 0,
+        "block": { "id": "odd", "content": { "text": { "text": "Zorblatt", "style": 0 } } } }));
+    page.app.wait_for_within("Zorblatt", Duration::from_secs(20)).unwrap();
+    page.while_working();
+    page.app.right_click("Zorblatt").unwrap();
+    page.app.wait_for("Add “Zorblatt” to dictionary").unwrap();
+    page.app.press("Add “Zorblatt” to dictionary").unwrap();
+    page.while_working();
+    page.app.right_click("Zorblatt").unwrap();
+    page.app.wait_for(FIND).unwrap();
+    assert!(!page.app.shows("Add “Zorblatt” to dictionary"));
+    page.app.press_keys(&["escape"]).unwrap();
+    page.app.wait_for_gone(FIND, Duration::from_secs(5)).unwrap();
 }

@@ -1,6 +1,7 @@
 //! Roostr on NSH. `roostr-core`'s state is the app's; [`live`] runs it on NSH's engine thread
 //! and tells the views when it changed.
 
+mod band;
 mod blockmenu;
 mod blocks;
 pub mod boot;
@@ -10,16 +11,26 @@ mod composer;
 mod controls;
 mod cover;
 mod editor;
+mod emoji;
+mod file;
 mod files;
+mod find;
+mod finder;
+mod fonts;
 mod gate;
 mod graph;
 mod grid;
 mod handle;
+mod head;
+mod install;
 mod into;
+mod join;
 mod lines;
 mod links;
 pub mod live;
+mod menu;
 mod more;
+mod moves;
 mod notes;
 mod page;
 mod palette;
@@ -34,10 +45,17 @@ mod sidebar;
 mod slash;
 mod space;
 mod status;
+mod sync_dot;
 mod table;
 mod tabs;
+mod templates;
+mod tips;
 mod uploads;
 
+/// When this app was built.
+pub(crate) const BUILT: &str = env!("ROOSTR_BUILT");
+
+use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::{element::desktop::window as app_window, prelude::*};
 
 #[native_module("roostr/native")]
@@ -49,5 +67,13 @@ fn native(registry: &mut Registry) {
 pub fn App() -> impl IntoElement {
     live::start(boot::state());
     settings::apply_theme();
-    app_window().id("main").content(shell::shell)
+    fonts::apply();
+    menu::menu();
+    // The app's own strip stands in for the title bar (`shell`).
+    let mut bar = TitleBarOptions::default();
+    bar.style = TitleBarStyle::Hidden;
+    bar.height = Some(px(34.0));
+    let mut attributes = WindowAttributes::default();
+    attributes.title_bar = Some(bar);
+    app_window().id("main").attributes(move || attributes.clone()).content(shell::shell)
 }

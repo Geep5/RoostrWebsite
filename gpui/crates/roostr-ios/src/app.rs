@@ -4,14 +4,13 @@
 //!
 //! The replica is the Swift app's: the change store is `Application Support/Roostr/roostr.sqlite`
 //! (the Rust store migrates the Swift schema in place), the identity and space keys stay in the
-//! Keychain and the relay list in `UserDefaults` ([`crate::local`]). Around it the app does what
+//! Keychain and the relay list in `UserDefaults` ([`roostr_phone::local`]). Around it the app does what
 //! the Swift shell did: reconnect sync when it returns to the foreground and when the network
-//! path changes, mirror recurring objects into local notifications ([`crate::reminders`]), and
+//! path changes, mirror recurring objects into local notifications ([`roostr_phone::reminders`]), and
 //! open the object a notification or a `roostr://` link names.
 
 use std::cell::RefCell;
 use std::ffi::c_int;
-use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -37,19 +36,19 @@ use objc2_ui_kit::{
     UISceneWillConnectNotification, UIWindow, UIWindowScene, UIWindowSceneDelegate,
 };
 use roostr_core::State;
-use roostr_core::create::{PickFile, PickSource};
+
 use roostr_core::layout::SyncNow;
 use roostr_core::nav::Route;
-use roostr_replica::{ReplicaBackend, ReplicaParts};
+use roostr_phone::{links::link_path, network};
+use roostr_replica::ReplicaBackend;
 use roostr_ui::ty::Weights as _;
 use roostr_ui::{ThemePref, ty};
 use rune::{AppSpec, Cx, El, KeyEvent, Tx, col, text};
 
 use crate::host::{Shell, shell};
-use crate::links::link_path;
 use crate::text_view::TextInputView;
 use crate::views::{MetalView, ViewController};
-use crate::{local, network, picker, reduce_motion, reminders};
+use crate::{reduce_motion, reminders};
 
 /// The window's size before UIKit lays it out (an iPhone's, in points).
 const SIZE: (f32, f32) = (390., 844.);
@@ -75,44 +74,10 @@ pub fn keep_observer(token: Retained<ProtocolObject<dyn NSObjectProtocol>>) {
     OBSERVERS.with_borrow_mut(|observers| observers.push(token));
 }
 
-/// The vault directory: `$ROOSTR_DB`'s directory when set (development),
-/// else `Application Support/Roostr`, where the Swift app kept it.
-fn database_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("ROOSTR_DB") {
-        return path.into();
-    }
-    let home = std::env::var_os("HOME").map_or_else(std::env::temp_dir, PathBuf::from);
-    home.join("Library/Application Support/Roostr/roostr.sqlite")
-}
-
-fn open_replica() -> anyhow::Result<ReplicaBackend> {
-    let database = database_path();
-    let dir = database
-        .parent()
-        .map_or_else(std::env::temp_dir, PathBuf::from);
-    std::fs::create_dir_all(&dir)?;
-    let store = futures::executor::block_on(roostr_replica_store::SqliteChangeStore::open(
-        database.clone(),
-    ))
-    .map_err(|error| anyhow::anyhow!("{error}"))?;
-    let kv = local::IosLocalKv::open(&dir.join("local.json"))?;
-    // A fresh install starts lite; the Swift app's vault, when there is one, stays full.
-    // Record sync unless `local.json` sets `roostr-records` to "0".
-    let store = Arc::new(store);
-    let backend = ReplicaBackend::new(ReplicaParts {
-        engine: roostr_engine::Engine::native().map_err(|error| anyhow::anyhow!("{error}"))?,
-        store: store.clone(),
-        kv: Arc::new(kv),
-        label: "this device's replica".into(),
-    })
-    .lite_by_default();
-    futures::executor::block_on(backend.records_if_flagged(store))
-}
-
 /// The app's state over this device's replica, every feature registered and the device's
 /// signals followed; or the reason the replica can't open.
 fn start(signals: Option<Signals>) -> (State, Option<ReplicaBackend>) {
-    let backend = match open_replica() {
+    let backend = match roostr_phone::open() {
         Ok(backend) => backend,
         Err(error) => {
             log::error!("could not open the replica: {error:#}");
@@ -126,12 +91,9 @@ fn start(signals: Option<Signals>) -> (State, Option<ReplicaBackend>) {
         let backend = backend.clone();
         move |_| backend.resume()
     })));
-    s.pick_file = Some(PickFile {
-        pick: Rc::new(picker::pick),
-        sources: &[PickSource::Photos, PickSource::Camera, PickSource::Files],
-    });
+    s.pick_file = Some(roostr_sheets::pickers());
     roostr_app::register(&mut s);
-    reminders::follow(backend.clone(), &mut s);
+    roostr_phone::reminders::follow(backend.clone(), &mut s);
     if let Some(Signals {
         mut taps,
         mut network,

@@ -337,18 +337,12 @@ pub(crate) fn load(s: &mut State, id: &str, keep_count: bool) {
     let dir = if desc { "desc" } else { "asc" };
     let serving_sort = key == "serving";
     let repeat_sort = key == "repeat";
-    let sorts: Vec<Json> = if serving_sort || repeat_sort {
-        vec![json!({"key": "updatedAt", "type": "desc", "emptyPlacement": "end"})]
+    let sorts = if serving_sort || repeat_sort {
+        common::view_sorts_json(&[])
     } else if t.override_sort.is_some() {
-        vec![json!({"key": key, "type": dir, "emptyPlacement": "end"})]
-    } else if !t.input.sorts.is_empty() {
-        t.input
-            .sorts
-            .iter()
-            .map(|s| json!({"key": s.key, "type": s.type_str(), "emptyPlacement": "end"}))
-            .collect()
+        json!([{"key": key, "type": dir, "emptyPlacement": "end"}])
     } else {
-        vec![json!({"key": "updatedAt", "type": "desc", "emptyPlacement": "end"})]
+        common::view_sorts_json(&t.input.sorts)
     };
     // A collection in its own order: the engine can't sort by it, so every row.
     let members = t

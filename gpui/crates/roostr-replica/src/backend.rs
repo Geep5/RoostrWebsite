@@ -620,7 +620,10 @@ impl ReplicaBackend {
     /// Reconnect every relay and reconcile (foregrounding, network changes).
     pub fn resume(&self) {
         if let Some(session) = self.inner.session() {
-            session.sync.resume();
+            match &session.records {
+                Some(records) => records.resume(),
+                None => session.sync.resume(),
+            }
         }
     }
 
