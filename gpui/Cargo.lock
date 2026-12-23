@@ -5196,6 +5196,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "roostr-phone"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "block2 0.6.2",
+ "futures",
+ "hex",
+ "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications 0.3.2",
+ "parking_lot",
+ "roostr-core",
+ "roostr-engine",
+ "roostr-replica",
+ "roostr-replica-store",
+ "security-framework",
+ "serde_json",
+]
+
+[[package]]
 name = "roostr-properties"
 version = "0.1.0"
 dependencies = [
@@ -5357,6 +5378,7 @@ dependencies = [
  "roostr-core",
  "roostr-host",
  "roostr-properties",
+ "roostr-props",
  "roostr-rt",
  "roostr-ui",
  "roostr-views",

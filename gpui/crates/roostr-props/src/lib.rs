@@ -3,6 +3,11 @@
 
 pub mod capability;
 pub mod credentials;
+pub mod folder;
+pub mod health;
+pub mod judged;
+pub mod meta;
+pub mod property;
 pub mod repeat;
 pub mod role;
 pub mod rows;

@@ -8,12 +8,12 @@ use roostr_core::nav::{Route, navigate, open_tab};
 use roostr_core::objects::{object_icon, type_glyph};
 use roostr_core::types::{RelationDef, Value};
 use roostr_core::{State, api};
+use roostr_props::property;
 use roostr_ui::{
     CountBadge, Glyph, Input, PopupMenu, PopupMenuItem, Theme, danger_button, disabled, glyph,
     icon_button, outline_button, radius, ty, ty::Weights as _,
 };
 use rune::{Cursor, Cx, El, Tx, col, el, row, text};
-use serde_json::json;
 
 use crate::shell::{Shell, current_space, open_object_id, shell, space_id};
 
@@ -661,17 +661,9 @@ fn open_delete_property(s: &mut State, rel: RelationDef) {
         usage: None,
         deleting: false,
     });
-    let query = api::query(
-        json!({ "filters": [{ "key": rel.key, "condition": "exists" }], "limit": 1000 }),
-        s,
-    );
+    let counted = property::uses(&rel, s);
     s.rt.spawn(async move |cx| {
-        let Ok(res) = query.await else { return };
-        let usage = res
-            .records
-            .iter()
-            .filter(|r| r.id != rel.id && r.type_key != "relation" && r.type_key != "type")
-            .count();
+        let Ok(usage) = counted.await else { return };
         cx.update(|s| {
             if let Some(d) = &mut s.slot::<Shell>().delete_prop
                 && d.rel.id == rel.id
@@ -701,35 +693,9 @@ fn delete_property(s: &mut State) {
     }
     d.deleting = true;
     let rel = d.rel.clone();
+    let deleted = property::delete(rel, s);
     s.rt.spawn(async move |cx| {
-        let result: anyhow::Result<()> = async {
-            loop {
-                let query = cx.update(|s| {
-                    api::query(
-                        json!({ "filters": [{ "key": rel.key, "condition": "exists" }], "limit": 1000 }),
-                        s,
-                    )
-                });
-                let res = query.await?;
-                let victims: Vec<String> = res
-                    .records
-                    .into_iter()
-                    .filter(|r| r.id != rel.id && r.type_key != "relation" && r.type_key != "type")
-                    .map(|r| r.id)
-                    .collect();
-                if victims.is_empty() {
-                    break;
-                }
-                for victim in victims {
-                    cx.update(|s| api::note::delete_field(&victim, &rel.key, s))
-                        .await?;
-                }
-            }
-            cx.update(|s| api::note::vanish(std::slice::from_ref(&rel.id), s))
-                .await?;
-            Ok(())
-        }
-        .await;
+        let result = deleted.await;
         cx.update(|s| {
             let shell = s.slot::<Shell>();
             if let Some(d) = &mut shell.delete_prop {
@@ -759,10 +725,6 @@ pub(crate) fn delete_overlay(s: &State, t: &Theme, layer: &mut Vec<El>) {
     } else {
         d.rel.name.clone()
     };
-    let usage = match d.usage {
-        None => "…".to_string(),
-        Some(n) => format!("{n} object{}", if n == 1 { "" } else { "s" }),
-    };
     let body = col()
         .key("prop-del-modal")
         .child(
@@ -772,9 +734,7 @@ pub(crate) fn delete_overlay(s: &State, t: &Theme, layer: &mut Vec<El>) {
                 .mb(8.),
         )
         .child(
-            text(format!(
-                "This deletes the property and removes its value from {usage} — on every device, forever. This cannot be undone."
-            ))
+            text(property::delete_warning(d.usage))
             .font(ty::ui(13.).lh(13. * 1.5))
             .color(t.muted)
             .wrap()
