@@ -18,7 +18,7 @@ use roostr_replica::remote::{self, Remote};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::closure::Closure;
 
-use super::{Lapsed, Stage, register, router};
+use super::{Bridged, Framed, Lapsed, Stage, register, router};
 
 /// Kept for the page that starts next: this one lost its pairing.
 const LAPSED: &str = "roostr-pairing-lapsed";
@@ -33,12 +33,14 @@ pub fn state() -> State {
     if let Some(source) = browser {
         s.put(source);
     }
-    if embedded {
-        s.put(roostr_core::launch::Embedded);
-        s.nav.set_alone();
-    }
     let base = base();
     let asked = router::current_path(&base);
+    if embedded {
+        if let Route::Chat(id) = Route::parse(&asked) {
+            s.put(Framed(id));
+        }
+        s.nav.set_alone();
+    }
     // A link to join shows at once; anything else once a space is open.
     let joins = matches!(Route::parse(&asked), Route::Site(SitePage::Join(_)));
     register(&mut s, joins.then(|| asked.clone()));
@@ -78,6 +80,7 @@ pub(crate) fn chosen() -> Mode {
 #[allow(clippy::arc_with_non_send_sync)]
 fn open(s: &mut State, base: &str) {
     if transport::bridge_mode() {
+        s.put(Bridged);
         s.open(Arc::new(DaemonApi::over(transport::open_bridge())), None);
         return;
     }
@@ -107,6 +110,7 @@ fn open(s: &mut State, base: &str) {
 #[allow(clippy::arc_with_non_send_sync)]
 fn open_remote(s: &mut State, keys: roostr_nostr::Keys, base: String) {
     let relays = roostr_replica::stored_relays(&BrowserLocalKv);
+    let uploads = roostr_files::UploadKey(keys.clone());
     let remote = match Remote::connect(keys, &relays) {
         Ok(remote) => remote,
         Err(error) => {
@@ -122,6 +126,7 @@ fn open_remote(s: &mut State, keys: roostr_nostr::Keys, base: String) {
             Some(host) => {
                 BrowserLocalKv.set(remote::LAST_HOST, Some(&host.machine));
                 s.put(mode::Remote { host: host.host });
+                s.put(uploads);
                 s.open(Arc::new(DaemonApi::over(remote)), None);
             }
             None => open_replica(s, &base),

@@ -45,7 +45,7 @@ pub(crate) fn shell() -> impl IntoElement {
             when(|| read(gate::no_account), gate::sign_in).otherwise(move || {
                 when(ready, || {
                     // Roostr Ext's side panel has its own header over the chat it frames.
-                    when(|| read(roostr_core::launch::chat_alone), chat_alone)
+                    when(|| read(framed), chat_alone)
                         .otherwise(|| view().flex_1().child(when(is_phone, crate::phone::phone).otherwise(workspace)).child(finder::finder()))
                 })
                 .otherwise(|| when(unpaired, gate::pair).otherwise(|| when(no_space, looking).otherwise(opening)))
@@ -53,6 +53,12 @@ pub(crate) fn shell() -> impl IntoElement {
         }))
         .child(palette::palette())
         .child(settings::settings())
+}
+
+/// Whether the chat Roostr Ext's side panel frames is what shows. Another object's chat, opened
+/// from it, is not under the panel's header: it has the app's, with its name and the way back.
+pub(crate) fn framed(s: &State) -> bool {
+    s.get::<crate::boot::Framed>().is_some_and(|chat| matches!(s.nav.route(), Route::Chat(id) if *id == chat.0))
 }
 
 /// A phone, or a window as narrow as one (Roostr Ext's side panel).

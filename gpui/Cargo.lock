@@ -5070,6 +5070,7 @@ dependencies = [
  "log",
  "percent-encoding",
  "roostr-core",
+ "roostr-nostr",
  "roostr-rt",
  "serde",
  "serde_json",

@@ -77,6 +77,15 @@ pub enum Stage {
 #[cfg(target_family = "wasm")]
 pub(crate) struct Lapsed;
 
+/// Present in Roostr Ext's side panel where the extension carries what the app asks to the
+/// person's computer: this browser then has neither key nor pairing, and no way for files.
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+pub(crate) struct Bridged;
+
+/// The object whose chat Roostr Ext's side panel frames alone, under its own header.
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+pub(crate) struct Framed(pub String);
+
 /// The route asked for, at launch or by a link, opened once a space is picked.
 #[derive(Default)]
 struct Asked(Option<Route>);
