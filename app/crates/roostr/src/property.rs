@@ -203,7 +203,7 @@ pub(crate) fn type_settings(id: String) -> impl IntoElement {
                 .into_element()
         })
         .collect();
-    view().px(px(48.0)).pb(px(12.0)).gap(px(6.0)).child(hint("Layout")).child(line().child(cards)).child(says(trouble, true))
+    view().px(px(48.0)).pt(px(8.0)).pb(px(12.0)).gap(px(6.0)).child(hint("Layout")).child(line().child(cards)).child(says(trouble, true))
 }
 
 /// Asks before a property goes with every value it has: how many objects lose one.

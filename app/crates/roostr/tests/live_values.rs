@@ -6,7 +6,8 @@ mod store;
 use std::io::{Read as _, Write as _};
 use std::time::Duration;
 
-use nsh_testing::Headless;
+use nsh_core::geometry::{Point, px};
+use nsh_testing::{DragOptions, Headless};
 use serde_json::{Value, json};
 
 use crate::store::Store;
@@ -150,6 +151,8 @@ fn values_say_what_is_wrong_and_open() {
         app.press("text:Default grey").unwrap();
         app.press("label:#3B82F6").unwrap();
         until(&mut app, "colored", || field(&agent, "chat_color") == text("#3B82F6"));
+        app.drag("label:Shade", Point::new(px(-60.0), px(20.0)), DragOptions::default()).unwrap();
+        until(&mut app, "colored by a drag", || field(&agent, "chat_color") != text("#3B82F6"));
         app.clear("label:Color").unwrap();
         app.type_text("label:Color", "blue").unwrap();
         app.press_keys(&["enter"]).unwrap();

@@ -57,7 +57,7 @@ fn small(line: impl IntoReactive<SharedString>) -> Text {
 
 /// `says` in full what `name` is short for; a press opens `to`.
 fn badge(icon: String, name: String, says: String, to: Option<String>) -> impl IntoElement {
-    let shown = look().label(format!("{says}: {name}")).tooltip(small(says)).child(small(icon)).child(small(name));
+    let shown = look().label(format!("{says}: {name}")).tooltip(small(says)).child((!icon.is_empty()).then(|| small(icon))).child(small(name));
     match to {
         Some(id) => shown.hover(|s| s.bg(|| theme().accent)).on_press(move || open(id.clone())),
         None => shown,
