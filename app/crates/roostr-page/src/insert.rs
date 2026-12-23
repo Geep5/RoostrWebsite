@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use nsh_base::rich_editor::model::{Attrs, Fragment, Node, Slice};
-use nsh_base::rich_editor::state::{TextSelection, Transaction};
+use nsh_base::rich_editor::state::{Selection, TextSelection, Transaction};
 use roostr_core::types::{
     Block, BlockContent, CustomContent, Empty, LayoutContent, TableRowContent, TextContent, layout,
     style,
@@ -67,13 +67,14 @@ pub fn change(tr: &mut Transaction, at: &[usize], what: Change) -> bool {
     let block = |tr: &Transaction, at: usize| tr.doc().node_at(at).filter(|n| n.ty().name() == "block");
     // All of them struck: the strike goes. Some of them: the rest is struck too.
     let struck = all_struck(at.iter().filter_map(|at| block(tr, *at)));
+    let whole = at.len() > 1 || Picked::of(&tr.selection()).is_some();
     let mut any = false;
     // From the last, so the places above stay true.
     for pos in at.iter().rev() {
         let Some(block) = block(tr, *pos) else { continue };
         any |= change_one(tr, *pos, &block, what, struck);
     }
-    if any && at.len() > 1 && matches!(what, Change::Line(_)) {
+    if any && whole && matches!(what, Change::Line(_)) {
         // Their sizes are as they were.
         if let Some(picked) = Picked::new(tr.doc(), at) {
             tr.set_selection(picked);
@@ -320,6 +321,21 @@ pub fn place(tr: &mut Transaction, typed: Range<usize>, held: &[Block]) -> bool 
         nodes.push(blank());
     }
     put(tr, from, to, nodes, at)
+}
+
+/// The block that what is put in goes under, when the selection has no line of its own for it: it
+/// is in a table's cell, or whole blocks are picked.
+pub fn under(selection: &Selection, doc: &Node) -> Option<usize> {
+    if let Some(picked) = Picked::of(selection) {
+        return picked.starts().last().copied();
+    }
+    let at = doc.resolve(selection.to()).ok()?;
+    let block = (1..=at.depth).rev().find(|d| at.node(*d).ty().name() == "block");
+    match block {
+        Some(depth) if depth + 1 == at.depth && at.parent().is_textblock() => None,
+        Some(depth) => Some(at.before(depth)),
+        None => doc.content().children().last().map(|last| doc.content().size() - last.node_size()),
+    }
 }
 
 /// Puts the blocks of `held`, each by itself, at the `side` of the block starting at `to`.
