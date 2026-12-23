@@ -6,7 +6,7 @@ FROM rust:1-bookworm AS build
 RUN rustup target add wasm32-unknown-unknown
 # clang for the C in the crates, the sound headers because nsh builds the crate for this machine
 # first, brotli for the compressed copies Caddy serves.
-RUN apt-get update && apt-get install -y --no-install-recommends clang lld brotli pkg-config libasound2-dev && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends clang lld llvm brotli pkg-config libasound2-dev && rm -rf /var/lib/apt/lists/*
 RUN cargo install --locked nsh-cli --version 0.10.1
 WORKDIR /src
 # The app embeds nothing from static/; its pages, fonts and engine are copied beside it.

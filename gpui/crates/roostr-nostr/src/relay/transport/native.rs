@@ -201,6 +201,7 @@ async fn connect(url: &str) -> Result<WebSocketStream<Box<dyn Io>>, RelayError> 
 }
 
 /// One TLS client configuration per process: ring, the Mozilla roots.
+#[allow(deprecated)]
 static TLS_CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
     let roots = RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
