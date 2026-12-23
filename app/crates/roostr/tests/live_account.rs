@@ -12,6 +12,12 @@ use serde_json::{Value, json};
 
 const SOON: Duration = Duration::from_secs(30);
 
+fn start() -> Headless {
+    let mut config = EngineConfig { viewport: size(px(1400.0), px(900.0)), ..EngineConfig::new(Root::of::<roostr::App>()) };
+    config.environment.os = Os::MacOs;
+    Headless::start(config).unwrap()
+}
+
 fn sign_up(app: &mut Headless) {
     app.wait_for_within("Create a new account", SOON).unwrap();
     app.press("Create a new account").unwrap();
@@ -47,14 +53,24 @@ fn an_account_is_made_used_and_left() {
     // SAFETY: this binary runs one test, before any other thread reads the environment.
     unsafe {
         std::env::set_var("HOME", &home);
-        std::env::set_var("ROOSTR_BACKEND", "replica");
+        std::env::remove_var("ROOSTR_API");
+        std::env::remove_var("ROOSTR_API_TOKEN");
+        std::env::set_var("GLON_DATA", home.join("nothing"));
+        std::env::set_var("ROOSTR_BACKEND", "daemon");
         std::env::set_var("ROOSTR_REPLICA_DIR", home.join("replica"));
         std::env::set_var("ROOSTR_UI_STATE", &kept);
     }
-    let mut config = EngineConfig { viewport: size(px(1400.0), px(900.0)), ..EngineConfig::new(Root::of::<roostr::App>()) };
-    config.environment.os = Os::MacOs;
-    let mut app = Headless::start(config).unwrap();
+    // The store asked for isn't there: why, and the ways on.
+    let mut app = start();
+    app.wait_for_within("text:/^Roostr can't open here/", SOON).unwrap();
+    app.wait_for("Try again").unwrap();
+    app.wait_for("Keep a copy in this app instead").unwrap();
+    drop(app);
 
+    // Nothing chosen and no store: a copy of its own.
+    // SAFETY: the app before is gone, and nothing else runs.
+    unsafe { std::env::remove_var("ROOSTR_BACKEND") };
+    let mut app = start();
     sign_up(&mut app);
     make_space(&mut app, "Barn");
     if relay.is_none() {

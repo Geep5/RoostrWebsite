@@ -400,6 +400,15 @@ fn rail() -> impl IntoElement {
     let sign = move |inside: AnyElement| {
         view().w(px(40.0)).items_center().justify_center().child(inside)
     };
+    let go = move |mark: &'static str, name: &'static str, press: fn()| {
+        tile()
+            .h(px(32.0))
+            .label(name)
+            .tooltip(tip(name))
+            .on_press(press)
+            .child(sign(text(mark).text_size(px(18.0)).text_color(|| theme().muted_foreground).into_element()))
+            .child(called(computed(move || name.to_owned())))
+    };
     let person = computed(|| read(|s| (s.profile.picture().to_owned(), s.profile.name().to_owned())));
     let account = computed(move || {
         person.with(|p| if p.1.is_empty() { "Settings".to_owned() } else { format!("@{}", p.1.trim_start_matches('@')) })
@@ -457,8 +466,8 @@ fn rail() -> impl IntoElement {
                 .items_center()
                 .py(px(8.0))
                 .child(view().tooltip(tips::says(|| read(|s| sync_tip(&s.store.status)))).child(sync_dot::sync_dot()))
-                .child(tool("🧭", "Finder", finder::toggle))
-                .child(tool("⌬", "Graph", || act(|s| navigate(Route::Graph { focus: None }, s))))
+                .child(go("🧭", "Finder", finder::toggle))
+                .child(go("⌬", "Graph", || act(|s| navigate(Route::Graph { focus: None }, s))))
                 .child(
                     tile()
                         .label("Settings")

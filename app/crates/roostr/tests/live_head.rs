@@ -53,8 +53,11 @@ fn names_icons_ticks_notes_and_late_arrivals() {
 
         let mut app = store::app(&task);
         app.wait_for_within("label:Mark as done", SOON).unwrap();
+        // Its tab has the tick too.
+        app.wait_for("☐").unwrap();
         app.press("label:Mark as done").unwrap();
         until(&mut app, &store, &task, "never done", |o| o["fields"]["done"]["boolValue"] == true);
+        app.wait_for_within("☑", SOON).unwrap();
         app.wait_for_within("label:Mark as not done", SOON).unwrap();
         drop(app);
 
