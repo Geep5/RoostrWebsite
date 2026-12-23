@@ -18,7 +18,13 @@ pub(crate) fn label(route: &Route, s: &State) -> (String, String) {
     match route.object_id() {
         Some(id) => match s.store.space(id) {
             Some(space) => (space.icon.clone(), space.name.clone()),
-            None => listed(id, s),
+            None => {
+                let (sign, name) = listed(id, s);
+                // A task's tick, in the place of its icon.
+                let task = s.store.summary(id).filter(|o| s.store.layout_of(&o.type_key) == "task");
+                let tick = task.map(|o| if o.done == Some(true) { "☑" } else { "☐" });
+                (tick.map_or(sign, str::to_owned), name)
+            }
         },
         None if matches!(route, Route::Graph { .. }) => ("⌬".to_owned(), "Graph".to_owned()),
         None => (String::new(), route.title(None)),

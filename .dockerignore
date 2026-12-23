@@ -1,5 +1,7 @@
 .git
 .DS_Store
 *.log
-gpui/target
-gpui/web-dist
+**/target
+**/web-dist
+**/.nsh
+gpui/vendor

@@ -241,6 +241,21 @@ impl App {
 }
 
 #[test]
+fn another_account_starts_with_nothing_of_the_one_before() {
+    let mut app = App::new();
+    app.s.nav.use_space("theirs", &mut app.s.ui);
+    app.s.nav.navigate(Route::Object("secret".into()), &mut app.s.ui);
+    app.s.start_over();
+    assert!(!app.s.store.loaded);
+    assert_eq!((app.s.nav.space(), app.s.nav.route()), ("", &Route::Home));
+    assert!(!app.s.nav.can_go_back());
+    assert_eq!(roostr_core::Navigator::remembered_space(&app.s.ui), None);
+    app.until("the new account", |s, _| s.store.loaded);
+    app.s.nav.use_space("theirs", &mut app.s.ui);
+    assert_eq!(app.s.nav.route(), &Route::Home, "no tab of it is kept");
+}
+
+#[test]
 fn a_commit_mid_fetch_fetches_once_more_after_it() {
     let mut app = App::new();
     app.s.store.ensure_object("a");

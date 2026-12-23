@@ -140,6 +140,13 @@ impl State {
         }
     }
 
+    /// The account behind the open vault is another one now, or none: opens it again with
+    /// nothing kept of the one before, neither what it held nor its tabs and its profile.
+    pub fn start_over(&mut self) {
+        self.nav.start_over(&mut self.ui);
+        self.open(self.store.backend(), self.harness.clone());
+    }
+
     /// A feature crate's own state, created on first use.
     pub fn slot<T: Default + 'static>(&mut self) -> &mut T {
         self.slots

@@ -613,6 +613,18 @@ fn a_start_that_failed_offline_connects_on_resume_and_sends_what_waited() {
         // A space with its types and properties: more than a relay takes in a second.
         b.mutate("channel_create", params(json!({ "name": "Made offline" }))).await.unwrap();
         assert!(store.journal().await.unwrap().len() > 30);
+        // What is not sent is said: the dot must not call it synced.
+        let mut events = b.events();
+        let unsent = async |events: &mut roostr_rt::BoxStream<anyhow::Result<roostr_core::BackendEvent>>, some: bool| {
+            while let Some(event) = events.next().await {
+                if let Ok(roostr_core::BackendEvent::Status(s)) = event
+                    && (s.pending.unwrap_or(0) > 0) == some
+                {
+                    return;
+                }
+            }
+        };
+        unsent(&mut events, true).await;
         // Two while there is still no network: they fail and keep the edit.
         b.resume();
         b.resume();
@@ -625,6 +637,7 @@ fn a_start_that_failed_offline_connects_on_resume_and_sends_what_waited() {
         relay.up();
         b.resume();
         assert!(journal_drains(&store).await, "sent once resumed with a network");
+        unsent(&mut events, false).await;
 
         let other = bare_sync(&keys, &relay.url).await;
         other.start().await.unwrap();

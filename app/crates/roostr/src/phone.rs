@@ -15,7 +15,7 @@ use roostr_core::objects::object_icon;
 use roostr_core::sync_status::first_load;
 use roostr_core::types::SyncPhase;
 
-use crate::live::{act, read};
+use crate::live::{act, peek, read};
 use crate::palette::{self, Palette};
 use crate::shell::{icon, listed, token};
 use crate::sidebar::{self, Carried, dropping, ghost};
@@ -126,7 +126,18 @@ fn followed(open: &[Screen], to: &Place) -> Vec<Screen> {
     next
 }
 
+/// The pages under one opened from the chat Roostr Ext's side panel frames: going back from it
+/// leads to that chat.
+fn over_framed(s: &State) -> Option<Vec<Screen>> {
+    let chat = &s.get::<crate::boot::Framed>()?.0;
+    let space = s.store.summary(chat)?.channel_id.clone();
+    Some(vec![Screen::Home(space), Screen::Chat(chat.clone())])
+}
+
 pub(crate) fn phone() -> impl IntoElement {
+    if let Some(under) = peek(over_framed) {
+        stack().set(Stack(under));
+    }
     crate::shell::shortcuts();
     act(|s| s.nav.set_phone(true, &mut s.ui));
     cleanup(|| act(|s| s.nav.set_phone(false, &mut s.ui)));
@@ -625,6 +636,29 @@ mod tests {
 
     fn to(route: Route) -> Place {
         Place { route, space: "s".to_owned(), own_chat: false }
+    }
+
+    #[test]
+    fn what_opens_from_the_framed_chat_leads_back_to_it() {
+        let mut s = State::unopened();
+        let named = |id: &str| {
+            serde_json::from_value(serde_json::json!({ "id": id, "typeKey": "website", "channelId": "s" })).unwrap()
+        };
+        s.store.summaries = vec![named("site")];
+        assert_eq!(over_framed(&s), None);
+        s.put(crate::boot::Framed("site".to_owned()));
+
+        s.nav.navigate(Route::Chat("site".to_owned()), &mut s.ui);
+        assert!(crate::shell::framed(&s));
+        let under = over_framed(&s).unwrap();
+        let page = [&under[..], &[Screen::Object("agent".to_owned())]].concat();
+        assert_eq!(followed(&under, &to(Route::Object("agent".to_owned()))), page);
+        assert_eq!(under.last(), Some(&Screen::Chat("site".to_owned())));
+
+        // The agent's own chat isn't the framed one: it has a header and a way back.
+        s.nav.navigate(Route::Chat("agent".to_owned()), &mut s.ui);
+        assert!(!crate::shell::framed(&s));
+        assert_eq!(followed(&page, &to(Route::Chat("agent".to_owned()))).len(), page.len() + 1);
     }
 
     #[test]

@@ -7,3 +7,7 @@ Thumbs.db
 .env.*
 !.env.example
 !.env.test
+
+# Builds
+target/
+web-dist/

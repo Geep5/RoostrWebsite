@@ -634,6 +634,22 @@ impl Navigator {
             .collect()
     }
 
+    /// Another account: neither the tabs of the one before nor the space it was in stay, here or
+    /// on this device.
+    pub(crate) fn start_over(&mut self, ui: &mut UiState) {
+        ui.remove(TABS_KEY);
+        ui.remove(ACTIVE_SPACE_KEY);
+        let uid = self.uid();
+        *self = Self {
+            next_uid: uid,
+            phone: self.phone,
+            alone: self.alone,
+            ..Self::new(ui)
+        };
+        self.tabs[0].uid = uid;
+        self.events = vec![NavEvent::SpaceChanged, NavEvent::Navigated];
+    }
+
     /// A new vault opened: its preferences are unread.
     pub(crate) fn vault_opened(&mut self) {
         self.stored = None;

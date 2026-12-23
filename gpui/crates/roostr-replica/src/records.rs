@@ -787,6 +787,8 @@ struct SyncInner {
     /// One catch-up or pack load per stream at a time.
     stream_lock: AsyncMutex<()>,
     publish_lock: AsyncMutex<()>,
+    /// What the host was told last.
+    told: Mutex<crate::sync::SyncStatus>,
 }
 
 impl RecordSync {
@@ -807,6 +809,7 @@ impl RecordSync {
                 resuming: Mutex::new(Resuming::No),
                 stream_lock: AsyncMutex::new(()),
                 publish_lock: AsyncMutex::new(()),
+                told: Mutex::default(),
             }),
         })
     }
@@ -842,6 +845,7 @@ impl RecordSync {
             for stream in &fresh {
                 self.inner.sync_stream(stream).await?;
             }
+            self.inner.up_to_date();
             self.inner.clone().subscribe();
         }
         Ok(())
@@ -902,22 +906,13 @@ impl RecordSync {
             let step = if total > 1 { format!(" ({} of {total})", i + 1) } else { String::new() };
             self.inner.status(format!("checking {}{step}", stream.label()));
             if let Err(error) = self.inner.sync_stream(stream).await {
-                self.inner.host.on_status(crate::sync::SyncStatus {
-                    phase: crate::sync::Phase::Error,
-                    detail: Some(format!("{}: {error:#}", stream.label())),
-                    bootstrapped: self.inner.loaded.load(Ordering::Relaxed),
-                    ..Default::default()
-                });
+                self.inner.failed(stream, &error);
                 return Err(error);
             }
         }
         self.inner.publish_journal().await?;
         self.inner.loaded.store(true, Ordering::Relaxed);
-        self.inner.host.on_status(crate::sync::SyncStatus {
-            phase: crate::sync::Phase::Live,
-            bootstrapped: true,
-            ..Default::default()
-        });
+        self.inner.up_to_date();
         self.inner.clone().subscribe();
         Ok(())
     }
@@ -1019,12 +1014,40 @@ impl SyncInner {
 
     /// Loading in progress: `detail` on the "Loading your vault…" line.
     fn status(&self, detail: String) {
-        self.host.on_status(crate::sync::SyncStatus {
-            phase: crate::sync::Phase::Backfill,
-            detail: Some(detail),
-            bootstrapped: self.loaded.load(Ordering::Relaxed),
-            ..Default::default()
-        });
+        self.tell(crate::sync::Phase::Backfill, Some(detail));
+    }
+
+    /// Every stream is caught up with.
+    fn up_to_date(&self) {
+        self.tell(crate::sync::Phase::Live, None);
+    }
+
+    fn failed(&self, stream: &StreamKey, error: &anyhow::Error) {
+        self.tell(crate::sync::Phase::Error, Some(format!("{}: {error:#}", stream.label())));
+    }
+
+    fn tell(&self, phase: crate::sync::Phase, detail: Option<String>) {
+        let status = {
+            let mut told = self.told.lock();
+            told.phase = phase;
+            told.detail = detail;
+            told.bootstrapped = self.loaded.load(Ordering::Relaxed);
+            told.clone()
+        };
+        self.host.on_status(status);
+    }
+
+    /// How many patches wait for a relay.
+    fn waiting(&self, n: usize) {
+        let status = {
+            let mut told = self.told.lock();
+            if told.pending.unwrap_or(0) == n as u64 {
+                return;
+            }
+            told.pending = Some(n as u64);
+            told.clone()
+        };
+        self.host.on_status(status);
     }
 
     fn streams(&self) -> Vec<StreamKey> {
@@ -1197,15 +1220,19 @@ impl SyncInner {
 
     async fn publish_journal(&self) -> Result<usize> {
         let _one = self.publish_lock.lock().await;
+        let journal = self.records.store().journal().await?;
+        let mut left = journal.len();
+        self.waiting(left);
         if self.relays.is_empty() {
             return Ok(0);
         }
-        let journal = self.records.store().journal().await?;
         let mut sent = 0;
         for item in journal {
             let Some(patch) = patch_decode(&item.patch) else {
                 log::warn!("[records] journal item {} does not decode; dropped", item.key);
                 self.records.store().remove_journal(vec![item.key]).await?;
+                left -= 1;
+                self.waiting(left);
                 continue;
             };
             let stream = self.stream_of(&item.object_id);
@@ -1219,6 +1246,8 @@ impl SyncInner {
                 }
             }
             self.records.store().remove_journal(vec![item.key]).await?;
+            left -= 1;
+            self.waiting(left);
             sent += 1;
         }
         Ok(sent)
@@ -1242,6 +1271,7 @@ impl SyncInner {
                     for stream in self.streams() {
                         if let Err(error) = self.sync_stream(&stream).await {
                             log::info!("[records] catch-up after a reconnect failed: {error:#}");
+                            self.failed(&stream, &error);
                             caught_up = false;
                             break;
                         }
@@ -1249,6 +1279,7 @@ impl SyncInner {
                     if !caught_up {
                         continue;
                     }
+                    self.up_to_date();
                     if let Err(error) = self.publish_journal().await {
                         log::info!("[records] journal not sent yet: {error:#}");
                     }
@@ -1291,6 +1322,7 @@ impl SyncInner {
                     } else {
                         // A gap: everything after the cursor, in order.
                         self.sync_stream(stream).await?;
+                        self.up_to_date();
                     }
                     let now = self.records.cursor(stream).await?.unwrap_or(seq);
                     cursors.insert(stream.stream.clone(), now);

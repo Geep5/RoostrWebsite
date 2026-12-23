@@ -421,7 +421,7 @@ fn account() -> impl IntoElement {
             match asked.await {
                 Ok(_) => {
                     close();
-                    act(|s| s.store.reconnect());
+                    crate::boot::start_over();
                 }
                 Err(error) => why.set(error.to_string()),
             }
@@ -429,6 +429,7 @@ fn account() -> impl IntoElement {
     });
     let typed = enter.clone();
     let shown = npub.clone();
+    let bridged = peek(|s| s.get::<crate::boot::Bridged>().is_some());
     let away = remote.is_some();
     view()
         .gap(px(12.0))
@@ -439,10 +440,11 @@ fn account() -> impl IntoElement {
         .child(heading("Private key"))
         .child(match remote {
             Some(host) => hint(format!("Roostr runs on {host}, over your relay: this browser keeps only your key.")).into_element(),
+            None if bridged => hint("Roostr Ext keeps your key in this Chrome. To take it out, choose Forget key in the ⋯ menu above.").into_element(),
             None if replica => reveal().into_element(),
             None => hint("To back it up, run ./glon-odin key-export in Roostr's folder on this computer. The app can't show it.").into_element(),
         })
-        .child(if away {
+        .child(if away || bridged {
             view().into_element()
         } else {
             view()
@@ -457,8 +459,7 @@ fn account() -> impl IntoElement {
                 .into_element()
         })
         .child(says(why, true))
-        .child(heading("Leave"))
-        .child(leave(replica, away, why))
+        .child((!bridged).then(|| view().gap(px(12.0)).child(heading("Leave")).child(leave(replica, away, why))))
 }
 
 /// The private key of a device that holds the account itself.
@@ -496,7 +497,7 @@ fn leave(replica: bool, away: bool, why: Signal<String>) -> impl IntoElement {
                 match gone.await {
                     Ok(()) => {
                         close();
-                        act(|s| s.store.reconnect());
+                        crate::boot::start_over();
                     }
                     Err(error) => why.set(error.to_string()),
                 }
@@ -736,7 +737,8 @@ fn one_device(record: DeviceRecord, me: &str, now: i64, why: Signal<String>) -> 
 
 /// Whether this app shows the Roostr on this computer or keeps its own copy.
 fn where_it_lives() -> impl IntoElement {
-    if cfg!(target_os = "ios") || peek(|s| mode::remote(s).is_some() || s.get::<roostr_core::launch::Embedded>().is_some()) {
+    // In Roostr Ext's side panel the extension's own menu chooses.
+    if cfg!(target_os = "ios") || peek(|s| mode::remote(s).is_some() || s.get::<roostr_core::launch::BrowserSource>().is_some()) {
         return view().into_element();
     }
     let (to, name, about) = match peek(mode::current) {
