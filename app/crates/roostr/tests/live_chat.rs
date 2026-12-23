@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::store::Store;
 
-const SOON: Duration = Duration::from_secs(60);
+const SOON: Duration = Duration::from_secs(20);
 
 #[test]
 #[ignore = "needs a running store"]
