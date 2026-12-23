@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use nsh_base::rich_editor::model::Node;
 use nsh_base::rich_editor::state::{
-    Decoration, DecorationSet, EditorState, Plugin, PluginSpec,
+    Decoration, DecorationSet, EditorState, Plugin, PluginSpec, Transaction,
 };
 use nsh_base::rich_editor::view::{EditorSession, NodeView, NodeViewCx, NodeViews};
 use nsh_base::{button, checkbox, theme};
@@ -98,6 +98,15 @@ fn redraw(session: &EditorSession) {
 struct Nested(Toggles);
 
 impl PluginSpec for Nested {
+    /// What is written in shows: Tab and Backspace can take a line under a shut toggle.
+    fn append_transaction(&self, trs: &[Transaction], _: &EditorState, new: &EditorState) -> Option<Transaction> {
+        let caret = new.selection().cursor().filter(|_| trs.iter().any(|tr| tr.doc_changed() && tr.add_to_history()))?;
+        for shut in crate::find::shut_around(new.doc(), caret.pos, &self.0) {
+            self.0.show(&shut);
+        }
+        None
+    }
+
     fn decorations(&self, state: &EditorState) -> Option<DecorationSet> {
         let mut nested = Vec::new();
         let class = |class: String| BTreeMap::from([("class".to_owned(), json!(class))]);
@@ -122,7 +131,9 @@ impl PluginSpec for Nested {
             let end = pos + 1 + body.node_size();
             let look = look_of(node, body);
             if !look.is_empty() {
-                nested.push(Decoration::node(pos + 1, end, class(look)));
+                // What is no text has no side of its own to stand at: its view is told.
+                let side = BTreeMap::from([("side".to_owned(), json!(number(node, "align")))]);
+                nested.push(Decoration::node(pos + 1, end, class(look)).with_spec(side));
             }
             if number(body, "style") == style::CHECKBOX && truth(body, "checked") {
                 nested.push(Decoration::inline(pos + 2, end - 1, class("line-through opacity-60".into())));
@@ -468,7 +479,8 @@ pub(crate) fn meta_of(node: &Node) -> Meta {
 
 impl NodeView for Sealed {
     fn create(&self, cx: &NodeViewCx, _node: &Node) -> AnyElement {
-        let node = cx.node();
+        let (node, marks) = (cx.node(), cx.decorations());
+        let side = computed(move || marks.with(|m| m.iter().find_map(|d| d.spec.get("side")?.as_u64()).unwrap_or(0)));
         let drawn = computed(move || node.with(|n| drawn(&held(n))));
         let meta = computed(move || node.with(meta_of));
         let (session, pos, page) = (cx.session.clone(), cx.get_pos(), self.page.clone());
@@ -485,7 +497,17 @@ impl NodeView for Sealed {
                 Drawn::Player(processor) => untracked(|| player(processor, get("url"))).into_element(),
                 Drawn::Web => web_card(get("url"), get("title")).into_element(),
                 Drawn::Object(id) if id.is_empty() => label(format!("📎 {}", get("name"))),
-                Drawn::Object(id) => untracked(|| object_link(id, meta)).into_element(),
+                Drawn::Object(id) => {
+                    let link = untracked(|| object_link(id, meta));
+                    let row = view().flex_row();
+                    match side.get() {
+                        1 => row.justify_center(),
+                        2 => row.justify_end(),
+                        _ => row,
+                    }
+                    .child(link)
+                    .into_element()
+                }
                 Drawn::Picture => untracked(|| picture(session, pos.clone(), meta)).into_element(),
                 Drawn::Arriving(key) => {
                     let (of, pos) = (key.clone(), pos.clone());

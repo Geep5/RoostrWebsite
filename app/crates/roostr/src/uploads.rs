@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use nsh_base::rich_editor::model::Node;
+use nsh_base::rich_editor::state::TextSelection;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 use roostr_core::api;
@@ -42,10 +43,20 @@ fn coming(key: &str) -> Option<Coming> {
 
 /// Puts `files` where the caret is: the first in place of an empty line, the rest under it.
 pub(crate) fn add_here(paper: &Paper, files: Vec<File>) {
+    let state = paper.session.state();
+    if let Some(at) = insert::under(state.selection(), state.doc()) {
+        return add_at(paper, files, at, Side::Below);
+    }
+    if !paper.session.is_editable() {
+        return;
+    }
     for file in files {
         let (key, held) = start(paper, file);
         paper.change(|tr| {
+            // After the words that are selected: they stay.
             let at = tr.selection().to();
+            let caret = TextSelection::create(tr.doc(), at, None);
+            tr.set_selection(caret);
             insert::place(tr, at..at, &held)
         });
         send(&key);
@@ -54,6 +65,9 @@ pub(crate) fn add_here(paper: &Paper, files: Vec<File>) {
 
 /// Puts `files` at a side of the block starting at `at`, one under the other.
 fn add_at(paper: &Paper, files: Vec<File>, at: usize, side: Side) {
+    if !paper.session.is_editable() {
+        return;
+    }
     let made: Vec<(String, Vec<Block>)> = files.into_iter().map(|f| start(paper, f)).collect();
     let held: Vec<Block> = made.iter().flat_map(|(_, held)| held.clone()).collect();
     paper.change(|tr| insert::place_beside(tr, at, side, &held));
