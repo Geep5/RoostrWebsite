@@ -10,6 +10,7 @@ use roostr_rt::Task;
 use roostr_views::query::DataViewKind;
 use roostr_views::templates::{self as rules, Line, Template};
 
+use crate::controls::room;
 use crate::live::{act, peek, read};
 use crate::props::{menu_row, plain, popped};
 use crate::rows::finished;
@@ -67,7 +68,7 @@ pub(crate) fn choice(view_id: Rc<str>, kind: DataViewKind, make: impl Fn(Option<
     let make = Rc::new(make);
     when(move || all.with(|a| !a.is_empty()), move || {
         let make = make.clone();
-        let sign = view().label("New from a template").px(px(8.0)).child(text("▾").text_size(px(12.5)).text_color(|| theme().primary));
+        let sign = view().label("New from a template").px(px(6.0)).child(text("▾").text_size(px(20.0)).text_color(|| theme().primary));
         popped(opened, sign, move || {
             let row = |id: Option<String>, name: String| {
                 let make = make.clone();
@@ -112,11 +113,10 @@ pub(crate) fn gallery(type_id: Rc<str>) -> impl IntoElement {
             }
         };
         view()
-            .w(px(500.0))
-            .max_w(relative(1.0))
+            .w(move || room(500.0))
             .p(px(8.0))
             .gap(px(10.0))
-            .child(hint("New objects start as the one with the star. The ▾ beside New picks another."))
+            .child(hint("New objects start as the one with the star. The arrow beside New picks another."))
             .child(
                 view()
                     .flex_row()

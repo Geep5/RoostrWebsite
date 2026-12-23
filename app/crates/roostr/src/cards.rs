@@ -352,7 +352,8 @@ pub(crate) fn gallery(id: String, holds: bool, with: Cards) -> impl IntoElement 
                                 .child(title(row, 2))
                                 .child(facts(row, &h.0, &keys))
                                 .into_element(),
-                            None => view().flex_1().into_element(),
+                            // As wide as a card with nothing in it.
+                            None => view().flex_1().min_w(px(0.0)).p(px(11.0)).into_element(),
                         };
                         let line: Vec<AnyElement> = (first..first + n).map(row).collect();
                         Some(view().flex_row().items_stretch().gap(px(10.0)).px(px(48.0)).pb(px(10.0)).child(line))

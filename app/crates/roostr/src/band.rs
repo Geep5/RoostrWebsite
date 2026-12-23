@@ -147,7 +147,7 @@ impl Band {
             let first = ((above / ROW).floor().max(0.0) as usize).min(end);
             rows[first..end].iter().map(|r| r.id.clone()).collect()
         });
-        self.picked.only(ids);
+        self.picked.boxed(ids);
         let left = start.at.x.0.min(to.x.0) - start.table.x.0;
         let origin = point(px(left), px(top + above - start.table.y.0));
         let size = Size { width: px((to.x.0 - start.at.x.0).abs()), height: px(under - above) };

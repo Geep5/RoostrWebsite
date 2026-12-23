@@ -27,6 +27,11 @@ use crate::templates;
 const LAYOUTS: [(&str, &str, &str); 4] =
     [("table", "▤", "Table"), ("kanban", "▥", "Board"), ("calendar", "🗓️", "Calendar"), ("gallery", "▦", "Gallery")];
 
+/// As wide as a menu wants to be, or as the window leaves it.
+pub(crate) fn room(width: f32) -> Length {
+    px(width.min(window().width.0 - 24.0)).into()
+}
+
 /// The view whose controls these are.
 #[derive(Clone)]
 struct Of {
@@ -379,7 +384,7 @@ fn filter_rules(of: Of) -> impl IntoElement {
     let adding = signal(false);
     let (rows, add, choices) = (of.clone(), of.clone(), of);
     view()
-        .w(px(430.0))
+        .w(move || room(430.0))
         .gap(px(4.0))
         .child(each(move || (0..count.get()).collect::<Vec<_>>(), |i| *i, move |i, _| filter_row(rows.clone(), i.get_untracked())))
         .child(popped(adding, text("+ Add filter").text_size(px(12.5)).p(px(6.0)).text_color(|| theme().muted_foreground), move || {
@@ -414,6 +419,7 @@ fn filter_row(of: Of, at: usize) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(px(6.0))
+        .flex_wrap()
         .min_h(px(32.0))
         .px(px(6.0))
         .child(popped(naming, plain(name).number_of_lines(1), move || {
@@ -450,7 +456,7 @@ fn filter_row(of: Of, at: usize) -> impl IntoElement {
                 .collect();
             view().child(rows)
         }))
-        .child(view().flex_1().min_w(px(0.0)).child(dynamic({
+        .child(view().flex_1().min_w(px(90.0)).child(dynamic({
             let of = of.clone();
             move || {
                 editing.with(Option::is_some).then(|| {
@@ -602,7 +608,7 @@ fn sort_rules(of: Of) -> impl IntoElement {
     let adding = signal(false);
     let (rows, add, choices) = (of.clone(), of.clone(), of);
     view()
-        .w(px(400.0))
+        .w(move || room(400.0))
         .gap(px(2.0))
         .child(each(move || (0..count.get()).collect::<Vec<_>>(), |i| *i, move |i, _| sort_row(rows.clone(), i.get_untracked())))
         .child(popped(adding, text("+ Add sort").text_size(px(12.5)).p(px(6.0)).text_color(|| theme().muted_foreground), move || {

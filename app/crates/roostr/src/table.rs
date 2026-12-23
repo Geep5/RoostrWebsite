@@ -8,7 +8,7 @@ use std::time::Duration;
 use nsh_base::data_table::ColumnFixed;
 use nsh_base::{
     DataTable, DataTableApi, DataTableCell, DataTableClasses, DataTableColumn, DataTableColumnMove,
-    DataTableContextMenu, DataTableEvent, DataTablePress, DataTableRows, DataTableSort, DataTableSortDirection,
+    DataTableContextMenu, DataTableEvent, DataTableHeaderCell, DataTablePress, DataTableRows, DataTableSort, DataTableSortDirection,
     data_table, input, theme, tooltip,
 };
 use nsh_core::element::palette::{self, Hue};
@@ -176,6 +176,9 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
             });
         }
     });
+    // How many rows were asked for. One question can take the place of another still unanswered:
+    // it asks for what that one would have brought too.
+    let reach = Cell::new(PAGE);
     // `more`: the page after the rows held; else those rows again.
     let load = Rc::new(move |more: bool, keep: bool| {
         turn.set(turn.get() + 1);
@@ -188,9 +191,16 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
         let (from, limit) = match (more, keep) {
             // A board, a month and a gallery show every record.
             _ if !table_shown => (0, EVERY),
-            (true, _) => (held, PAGE),
-            (false, true) => (0, held.max(PAGE)),
-            (false, false) => (0, PAGE),
+            (true, _) => {
+                reach.set(held + PAGE);
+                (held, PAGE)
+            }
+            (false, keep) => {
+                if !keep {
+                    reach.set(PAGE);
+                }
+                (0, reach.get())
+            }
         };
         loading.set(true);
         let rows = act(|s| ask.load(from, limit, s));
@@ -415,10 +425,10 @@ fn grid(id: String, kind: DataViewKind, with: Look, loading: Signal<bool>, more:
     let places = Places::default();
     let busy = computed(move || editing.with(|e| e.as_ref().map(|e| e.0.clone())));
     let band = Band::new(places.clone(), picked, shown, busy);
-    let columns = move || {
+    let columns = computed(move || {
         let relations = shown.with(|r| r.0.clone());
         spec.with(|s| s.as_ref().map(|s| columns(s, &relations.relations)).unwrap_or_default())
-    };
+    });
     // What a cell says also hangs on what it links, which only a commit changes.
     let commits = commits();
     let rows = move || {
@@ -448,7 +458,12 @@ fn grid(id: String, kind: DataViewKind, with: Look, loading: Signal<bool>, more:
     let table = data_table()
         .component_ref(&entry.table)
         .flex_1()
-        .columns(columns)
+        .columns(move || columns.get())
+        // The table's own titles stay as they were first drawn, whatever the columns become.
+        .render_header_cell(move |at: &DataTableHeaderCell| {
+            let at = at.column as usize;
+            text(move || columns.with(|c| c.get(at).and_then(|c| c.title.clone())).unwrap_or_default()).number_of_lines(1)
+        })
         .data(rows)
         .row_classes(marked)
         .sort(sort)
@@ -462,9 +477,9 @@ fn grid(id: String, kind: DataViewKind, with: Look, loading: Signal<bool>, more:
         .row_header(Some(false))
         .column_selectable(false)
         .select_on_modifier_press(false)
-        .loading(move || loading.get())
-        // More rows would push the line being typed in away.
-        .has_more(move || !entry.on.get() && shown.with(|r| r.0.loaded.rows.len() < r.0.loaded.total))
+        // More rows would push the line being typed in away. (The table's own `loading` would
+        // cover the rows, and take every press on them.)
+        .has_more(move || !loading.get() && !entry.on.get() && shown.with(|r| r.0.loaded.rows.len() < r.0.loaded.total))
         .on_load_more(more)
         .on_column_resize(move |event: &DataTableEvent| {
             if let DataTableEvent::ColumnResize(key, width) = event {
@@ -780,7 +795,7 @@ fn cell(held: &Held, row: &QueryRow, at: &DataTableCell, with: Look, places: &Pl
     }
     let locked = is_locked_tool(&row.fields);
     if key == "serving" {
-        return served(held, row, locked);
+        return served(held, row, locked, with);
     }
     let editable = !locked && is_editable(&held.relations, key);
     let format = format_of(&held.relations, key);
@@ -841,7 +856,7 @@ fn name_cell(row: &QueryRow, at: &DataTableCell, with: Look) -> AnyElement {
 }
 
 /// Which computer serves a row: a press chooses another, and says why the one it has can't.
-fn served(held: &Held, row: &QueryRow, locked: bool) -> AnyElement {
+fn served(held: &Held, row: &QueryRow, locked: bool, with: Look) -> AnyElement {
     let Some(info) = held.loaded.serving.get(&row.id) else { return boxed().into_element() };
     let bad = info.warning;
     let sign = view()
@@ -867,6 +882,12 @@ fn served(held: &Held, row: &QueryRow, locked: bool) -> AnyElement {
     let open = signal(false);
     let (id, machines) = (row.id.clone(), Rc::new(held.loaded.machines.clone()));
     let now = field_str(&row.fields, "served_by").to_owned();
+    let of = id.clone();
+    let cell = cell.on_press(move |e: &PressEvent| {
+        if !with.picked.held(&of, e.modifiers, with.shown) {
+            open.set(true);
+        }
+    });
     cell.child(popped(open, sign, move || {
         let (id, now, machines) = (id.clone(), now.clone(), machines.clone());
         let mine = now.clone();

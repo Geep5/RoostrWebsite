@@ -51,8 +51,14 @@ impl Picked {
         }
     }
 
+    /// Picks those a box was dragged over: a press with Shift reaches from the first.
+    pub(crate) fn boxed(self, ids: Vec<String>) {
+        self.from.set(ids.first().cloned().unwrap_or_default());
+        self.only(ids);
+    }
+
     /// Picks these and no others.
-    pub(crate) fn only(self, ids: Vec<String>) {
+    fn only(self, ids: Vec<String>) {
         if self.ids.with_untracked(|p| *p != ids) {
             self.ids.set(ids);
         }

@@ -33,6 +33,8 @@ struct Vault {
     changes: Mutex<Vec<(String, JsonMap)>>,
     queries: Mutex<Vec<Json>>,
     serving: JsonMap,
+    /// Questions are never answered.
+    stuck: std::sync::atomic::AtomicBool,
     /// It holds part of the account: the spaces and objects asked to be got.
     lite: Option<Mutex<Vec<String>>>,
     tell: Mutex<Option<UnboundedSender<Result<BackendEvent>>>>,
@@ -149,6 +151,9 @@ impl Backend for Shared {
     }
     fn query(&self, body: &Json) -> BoxFuture<Result<QueryResult>> {
         self.0.queries.lock().unwrap().push(body.clone());
+        if self.0.stuck.load(std::sync::atomic::Ordering::Relaxed) {
+            return Box::pin(std::future::pending());
+        }
         let rows = self.0.ask(body);
         let (from, limit) = (body["offset"].as_u64().unwrap_or(0), body["limit"].as_u64().unwrap_or(u64::MAX));
         let total = rows.len() as u64;
@@ -322,6 +327,25 @@ fn rows_are_picked_with_keys_and_a_dragged_box() {
 
     app.drag("text:about 2", Point::new(px(30.0), px(70.0)), DragOptions::default()).unwrap();
     app.wait_for("3 picked").unwrap();
+    app.hold_keys("shift", true).unwrap();
+    app.press("text:Task 5").unwrap();
+    app.wait_for("4 picked").unwrap();
+}
+
+/// A store takes its time: the rows on screen can be used while they are asked for again.
+#[test]
+fn rows_take_presses_while_they_load() {
+    let mut objects = tasks(2);
+    objects.push(collection(&["t0", "t1"], &[]));
+    let vault = Arc::new(Vault::holding(objects));
+    let mut app = app(&vault, "view");
+    app.wait_for("Task 1").unwrap();
+    vault.stuck.store(true, std::sync::atomic::Ordering::Relaxed);
+    vault.tell.lock().unwrap().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("t0".into()))).unwrap();
+    let asked = vault.queries.lock().unwrap().len();
+    until(&mut app, "asked again", |_| vault.queries.lock().unwrap().len() > asked);
+    app.press("label:Pick Task 1").unwrap();
+    app.wait_for("1 picked").unwrap();
 }
 
 #[test]
@@ -481,7 +505,7 @@ fn who_serves_a_row_is_explained_and_changed() {
     app.wait_for("Mini").unwrap();
     app.hover("text:Mini").unwrap();
     app.wait_for("pinned to Mini, which lacks browser").unwrap();
-    app.press("text:Mini").unwrap();
+    app.press("label:Served by of Task 0").unwrap();
     app.wait_for("Search…").unwrap();
     app.wait_for("pinned to Mini, which lacks browser").unwrap();
     app.press("text:Tower").unwrap();
@@ -588,4 +612,42 @@ fn many_rows_stay_as_they_are_drawn() {
     vault.objects.lock().unwrap()[3].fields.insert("name".into(), words("Renamed"));
     vault.tell.lock().unwrap().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("t3".into()))).unwrap();
     app.wait_for("Renamed").unwrap();
+}
+
+#[test]
+fn the_titles_follow_the_columns() {
+    let mut objects = tasks(1);
+    objects.push(collection(&["t0"], &[("viewRelations", list(&["due", "description", "done"]))]));
+    let vault = Arc::new(Vault::holding(objects));
+    let mut app = app(&vault, "view");
+    app.wait_for("Due").unwrap();
+    vault.objects.lock().unwrap()[1].fields.insert("viewRelations".into(), list(&["description", "done"]));
+    vault.objects.lock().unwrap()[1].updated_at += 1;
+    vault.tell.lock().unwrap().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("view".into()))).unwrap();
+    until(&mut app, "titles", |app| !app.shows("Due") && app.shows("Description") && app.shows("Done"));
+}
+
+#[test]
+fn a_view_s_tools_fit_a_phone() {
+    let mut objects = tasks(1);
+    objects.push(object("view", "query", "Things", &[("setOf", list(&["task"]))]));
+    let vault = Arc::new(Vault::holding(objects));
+    let mut app = app(&vault, "view");
+    app.wait_for("New").unwrap();
+    app.set_viewport(size(px(390.0), px(800.0))).unwrap();
+    app.wait(Duration::from_millis(300)).unwrap();
+    let fits = |what: &str| {
+        let b = app.screen().layout(what).unwrap().unwrap().bounds;
+        assert!(b.origin.x.0 >= 0.0 && b.origin.x.0 + b.size.width.0 <= 390.0, "{what}: {b:?}");
+    };
+    fits("text:New");
+    fits("text:Properties");
+    fits("label:Add column");
+    for (open, inside) in [("text:Sort", "text:+ Add sort"), ("text:Filter", "text:+ Add filter")] {
+        app.press(open).unwrap();
+        app.wait_for(inside).unwrap();
+        let b = app.screen().layout(inside).unwrap().unwrap().bounds;
+        assert!(b.origin.x.0 >= 0.0 && b.origin.x.0 + b.size.width.0 <= 390.0, "{inside}: {b:?}");
+        app.press_key("escape").unwrap();
+    }
 }
