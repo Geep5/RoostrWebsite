@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1e1e20" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/logo.png" />
+    <meta name="description" content="The Roostr Office: an isometric floor per role. Floor 1, the mailroom: bring your email in, sort it, bin the junk and draft replies." />
+    <title>Office — Roostr</title>
+    <link rel="stylesheet" href="/site/site.css" />
+  </head>
+  <body class="office">
+    <header>
+      <a class="wordmark" href="/">roostr<span>.</span></a>
+      <h1>The Roostr Office</h1>
+      <p>
+        Floor 1 · Mailroom — Roostr brings your email in, sorts it, bins the junk and drafts replies for
+        you to send.
+      </p>
+    </header>
+
+    <main>
+      <!-- Painted back to front. One floor tile unit is 20 wide: a step along the right-hand wall goes
+           20 right and 10 down, along the left-hand wall 20 left and 10 down, and upwards 20 up.
+           site.css moves the parts with a class when their step is ticked. -->
+      <svg class="room" viewBox="0 0 440 340" role="img" aria-label="The mailroom">
+        <!-- The floor and its tiles. -->
+        <g stroke="#9a8f76">
+          <polygon points="20,233 220,333 220,324 20,224" fill="#f7e6bf" />
+          <polygon points="420,233 220,333 220,324 420,224" fill="#dacaa8" />
+          <polygon points="220,124 420,224 220,324 20,224" fill="#faebcc" />
+          <polyline points="260,144 60,244" stroke="#ead9b4" />
+          <polyline points="180,144 380,244" stroke="#ead9b4" />
+          <polyline points="300,164 100,264" stroke="#ead9b4" />
+          <polyline points="140,164 340,264" stroke="#ead9b4" />
+          <polyline points="340,184 140,284" stroke="#ead9b4" />
+          <polyline points="100,184 300,284" stroke="#ead9b4" />
+          <polyline points="380,204 180,304" stroke="#ead9b4" />
+          <polyline points="60,204 260,304" stroke="#ead9b4" />
+        </g>
+        <!-- The lights: a warm pool on the floor. -->
+        <g class="lights-floor">
+          <polygon points="220,136 400,226 220,316 40,226" fill="#fff6e3" fill-opacity="0.6" />
+          <ellipse cx="220" cy="236" rx="68" ry="34" fill="#fff6e3" fill-opacity="0.85" />
+        </g>
+        <!-- The two walls and their caps. -->
+        <g stroke="#885d3c">
+          <polygon points="213,127.5 413,227.5 413,143.5 213,43.5" fill="#db955f" />
+          <polygon points="420,224 413,227.5 413,143.5 420,140" fill="#c18354" />
+          <polygon points="220,40 420,140 413,143.5 213,43.5" fill="#e8be9e" />
+        </g>
+        <g stroke="#885d3c">
+          <polygon points="20,224 27,227.5 27,143.5 20,140" fill="#db955f" />
+          <polygon points="220,131 27,227.5 27,143.5 220,47" fill="#c18354" />
+          <polygon points="213,43.5 220,47 27,143.5 20,140" fill="#e8be9e" />
+        </g>
+        <!-- The pigeonholes. -->
+        <g stroke="#867548">
+          <polygon points="265,173.5 337,209.5 337,137.5 265,101.5" fill="#d7bc73" />
+          <polygon points="357,199.5 337,209.5 337,137.5 357,127.5" fill="#bea566" />
+          <polygon points="285,91.5 357,127.5 337,137.5 265,101.5" fill="#e6d3a6" />
+          <polygon points="267.4,123.7 286.6,133.3 286.6,116.3 267.4,106.7" fill="#78746b" stroke="none" />
+          <polygon points="291.4,135.7 310.6,145.3 310.6,128.3 291.4,118.7" fill="#78746b" stroke="none" />
+          <polygon points="315.4,147.7 334.6,157.3 334.6,140.3 315.4,130.7" fill="#78746b" stroke="none" />
+          <polygon points="267.4,145.7 286.6,155.3 286.6,138.3 267.4,128.7" fill="#78746b" stroke="none" />
+          <polygon points="291.4,157.7 310.6,167.3 310.6,150.3 291.4,140.7" fill="#78746b" stroke="none" />
+          <polygon points="315.4,169.7 334.6,179.3 334.6,162.3 315.4,152.7" fill="#78746b" stroke="none" />
+          <polygon points="267.4,167.7 286.6,177.3 286.6,160.3 267.4,150.7" fill="#78746b" stroke="none" />
+          <polygon points="291.4,179.7 310.6,189.3 310.6,172.3 291.4,162.7" fill="#78746b" stroke="none" />
+          <polygon points="315.4,191.7 334.6,201.3 334.6,184.3 315.4,174.7" fill="#78746b" stroke="none" />
+        </g>
+        <!-- The counter. -->
+        <g stroke="#867548">
+          <polygon points="75,203.5 130,231 130,187 75,159.5" fill="#d7bc73" />
+          <polygon points="222,185 130,231 130,187 222,141" fill="#bea566" />
+          <polygon points="167,113.5 222,141 130,187 75,159.5" fill="#e6d3a6" />
+          <polyline points="218,182 134,224 134,190 218,148" stroke="#ac965c" />
+        </g>
+        <!-- The Inbox tray. -->
+        <g stroke="#948f84">
+          <polygon points="144,130 170,143 170,137 144,124" fill="#efe6d5" />
+          <polygon points="192,132 170,143 170,137 192,126" fill="#d3cbbb" />
+          <polygon points="166,113 192,126 170,137 144,124" fill="#f5ecda" />
+        </g>
+        <!-- Step 1: letters drop down the chute into the Inbox tray. -->
+        <g class="mail" stroke="#1b1b1b">
+          <polygon points="168,119 179.6,124.8 168.4,130.4 156.8,124.6" fill="#fff6e3" />
+          <polyline points="168,119 168.2,124.7 179.6,124.8" />
+        </g>
+        <g class="mail" stroke="#1b1b1b" style="--delay: 0.25s">
+          <polygon points="170,117.6 181.6,123.4 170.4,129 158.8,123.2" fill="#fff6e3" />
+          <polyline points="170,117.6 170.2,123.3 181.6,123.4" />
+        </g>
+        <g class="mail" stroke="#1b1b1b" style="--delay: 0.5s">
+          <polygon points="166.4,116.2 178,122 166.8,127.6 155.2,121.8" fill="#fff6e3" />
+          <polyline points="166.4,116.2 166.6,121.9 178,122" />
+          <circle cx="166.8" cy="125.2" r="1.4" fill="#ca3433" stroke="none" />
+        </g>
+        <!-- The mail chute, down from the ceiling. -->
+        <g stroke="#7d2525">
+          <polygon points="149.2,109 168,118.4 168,114 149.2,104.6" fill="#ca3433" />
+          <polygon points="186.8,109 168,118.4 168,114 186.8,104.6" fill="#b22f2e" />
+          <polygon points="168,95.2 186.8,104.6 168,114 149.2,104.6" fill="#de9f93" />
+        </g>
+        <g stroke="#682222">
+          <polygon points="213,43.5 413,143.5 413,140.3 213,40.3" fill="#a72d2c" />
+          <polygon points="420,140 413,143.5 413,140.3 420,136.8" fill="#932929" />
+          <polygon points="220,36.8 420,136.8 413,140.3 213,40.3" fill="#cc9e92" />
+        </g>
+        <g stroke="#682222">
+          <polygon points="20,140 27,143.5 27,140.3 20,136.8" fill="#a72d2c" />
+          <polygon points="220,47 27,143.5 27,140.3 220,43.8" fill="#932929" />
+          <polygon points="213,40.3 220,43.8 27,140.3 20,136.8" fill="#cc9e92" />
+        </g>
+        <!-- The lights: a wash along the top of the walls, and bright caps. -->
+        <g class="lights-walls">
+          <polygon points="220,56 413,152.5 413,143.5 220,47" fill="#fff6e3" fill-opacity="0.55" />
+          <polygon points="220,56 27,152.5 27,143.5 220,47" fill="#fff6e3" fill-opacity="0.45" />
+          <g stroke="#9f998d">
+            <polygon points="213,43.5 413,143.5 413,140.3 213,40.3" fill="#fff6e3" />
+            <polygon points="420,140 413,143.5 413,140.3 420,136.8" fill="#e1d9c8" />
+            <polygon points="220,36.8 420,136.8 413,140.3 213,40.3" fill="#fff6e3" />
+          </g>
+          <g stroke="#9f998d">
+            <polygon points="20,140 27,143.5 27,140.3 20,136.8" fill="#fff6e3" />
+            <polygon points="220,47 27,143.5 27,140.3 220,43.8" fill="#e1d9c8" />
+            <polygon points="213,40.3 220,43.8 27,140.3 20,136.8" fill="#fff6e3" />
+          </g>
+        </g>
+        <!-- The Drafts tray. -->
+        <g stroke="#948f84">
+          <polygon points="90,157 116,170 116,164 90,151" fill="#efe6d5" />
+          <polygon points="138,159 116,170 116,164 138,153" fill="#d3cbbb" />
+          <polygon points="112,140 138,153 116,164 90,151" fill="#f5ecda" />
+        </g>
+        <!-- Step 4: an envelope lands in the Drafts tray and is stamped. -->
+        <g class="draft" stroke="#1b1b1b">
+          <polygon points="112,143.6 130,152.6 116,159.6 98,150.6" fill="#fff6e3" />
+          <polyline points="112,143.6 114,151.6 130,152.6" />
+        </g>
+        <g transform="translate(114 151.6) rotate(-12.6)">
+          <g class="stamp">
+            <rect x="-15.1" y="-5.3" width="30.2" height="10.6" rx="2.15" fill="#fff6e3" fill-opacity="0.85" stroke="#ca3433" />
+            <text>DRAFT</text>
+          </g>
+        </g>
+        <g stroke="#948f84">
+          <polygon points="152,104.6 168,112.6 168,30.6 152,22.6" fill="#efe6d5" />
+          <polygon points="184,104.6 168,112.6 168,30.6 184,22.6" fill="#d3cbbb" />
+          <polygon points="168,14.6 184,22.6 168,30.6 152,22.6" fill="#f5ecda" />
+        </g>
+        <!-- The bin: open at the top. -->
+        <g stroke="#4b4943">
+          <polygon points="118,247 134,255 134,254 118,246" fill="#78746b" />
+          <polygon points="150,247 134,255 134,254 150,246" fill="#6a665f" />
+          <polygon points="134,238 150,246 134,254 118,246" fill="#b7b0a3" />
+        </g>
+        <g stroke="#4b4943">
+          <polygon points="118,246 119.6,246.8 119.6,225.8 118,225" fill="#78746b" />
+          <polygon points="135.6,238.8 119.6,246.8 119.6,225.8 135.6,217.8" fill="#6a665f" />
+          <polygon points="134,217 135.6,217.8 119.6,225.8 118,225" fill="#b7b0a3" />
+        </g>
+        <g stroke="#4b4943">
+          <polygon points="134,239.6 148.4,246.8 148.4,225.8 134,218.6" fill="#78746b" />
+          <polygon points="150,246 148.4,246.8 148.4,225.8 150,225" fill="#6a665f" />
+          <polygon points="135.6,217.8 150,225 148.4,225.8 134,218.6" fill="#b7b0a3" />
+        </g>
+        <!-- Step 3: the junk letter slides off the counter into the bin. -->
+        <g class="junk" stroke="#ca3433">
+          <polygon points="165,146.4 181,154.4 172,158.9 156,150.9" fill="#e9bfb1" />
+          <polyline points="165,146.4 168.5,152.65 181,154.4" />
+        </g>
+        <g stroke="#1b1b1b">
+          <polygon points="142,22.6 168,35.6 168,33.2 142,20.2" fill="#1b1b1b" />
+          <polygon points="194,22.6 168,35.6 168,33.2 194,20.2" fill="#1b1b1b" />
+          <polygon points="168,7.2 194,20.2 168,33.2 142,20.2" fill="#a19b8f" />
+        </g>
+        <!-- The bin's front, over the junk letter. -->
+        <g stroke="#4b4943">
+          <polygon points="119.6,246.8 132.4,253.2 132.4,232.2 119.6,225.8" fill="#78746b" />
+          <polygon points="134,252.4 132.4,253.2 132.4,232.2 134,231.4" fill="#6a665f" />
+          <polygon points="121.2,225 134,231.4 132.4,232.2 119.6,225.8" fill="#b7b0a3" />
+        </g>
+        <g stroke="#4b4943">
+          <polygon points="132.4,253.2 134,254 134,233 132.4,232.2" fill="#78746b" />
+          <polygon points="148.4,246.8 134,254 134,233 148.4,225.8" fill="#6a665f" />
+          <polygon points="146.8,225 148.4,225.8 134,233 132.4,232.2" fill="#b7b0a3" />
+        </g>
+        <!-- The trays' names, on the counter's front. -->
+        <text class="label" x="205" y="166.5">INBOX</text>
+        <text class="label" x="151" y="193.5">DRAFTS</text>
+        <!-- Step 2: letters fly from the Inbox tray into the pigeonholes. -->
+        <g class="sorted" stroke="#1b1b1b" style="--from: -108.8px, -0.4px">
+          <polygon points="270.4,124.2 283.2,130.6 283.2,122.6 270.4,116.2" fill="#fff6e3" />
+          <polyline points="270.4,116.2 276.8,123.4 283.2,122.6" />
+        </g>
+        <g class="sorted" stroke="#1b1b1b" style="--from: -156.8px, -24.4px; --delay: 0.15s">
+          <polygon points="318.4,148.2 331.2,154.6 331.2,146.6 318.4,140.2" fill="#fff6e3" />
+          <polyline points="318.4,140.2 324.8,147.4 331.2,146.6" />
+        </g>
+        <g class="sorted" stroke="#1b1b1b" style="--from: -132.8px, -34.4px; --delay: 0.3s">
+          <polygon points="294.4,158.2 307.2,164.6 307.2,156.6 294.4,150.2" fill="#fff6e3" />
+          <polyline points="294.4,150.2 300.8,157.4 307.2,156.6" />
+        </g>
+        <g class="sorted" stroke="#1b1b1b" style="--from: -156.8px, -46.4px; --delay: 0.45s">
+          <polygon points="318.4,170.2 331.2,176.6 331.2,168.6 318.4,162.2" fill="#fff6e3" />
+          <polyline points="318.4,162.2 324.8,169.4 331.2,168.6" />
+        </g>
+        <g class="sorted" stroke="#1b1b1b" style="--from: -132.8px, -56.4px; --delay: 0.6s">
+          <polygon points="294.4,180.2 307.2,186.6 307.2,178.6 294.4,172.2" fill="#fff6e3" />
+          <polyline points="294.4,172.2 300.8,179.4 307.2,178.6" />
+        </g>
+      </svg>
+
+      <form class="checklist" autocomplete="off">
+        <p id="count" role="status">0 of 4 done</p>
+        <div class="bar" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <p class="floor-done">Mailroom done</p>
+        <label>
+          <input type="checkbox" id="inbox" />
+          <span><b>1. Bring your inbox in</b> <small>Do this: Connect Gmail and make an Inbox page that checks every 5 minutes.</small></span>
+        </label>
+        <label>
+          <input type="checkbox" id="sort" />
+          <span><b>2. Sort with an agent</b> <small>Do this: Add an email agent to sort what matters.</small></span>
+        </label>
+        <label>
+          <input type="checkbox" id="junk" />
+          <span><b>3. Junk to the bin</b> <small>Do this: Let it score spam and bin the junk.</small></span>
+        </label>
+        <label>
+          <input type="checkbox" id="draft" />
+          <span><b>4. Drafts, never sends</b> <small>Do this: @Mail Bot draft a reply.</small></span>
+        </label>
+      </form>
+    </main>
+    <script src="/site/office.js"></script>
+  </body>
+</html>

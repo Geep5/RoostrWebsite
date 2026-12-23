@@ -19,6 +19,7 @@ mod palette;
 mod phone;
 mod props;
 mod repeat;
+mod rows;
 mod settings;
 mod shell;
 mod sidebar;

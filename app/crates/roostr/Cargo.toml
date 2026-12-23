@@ -34,6 +34,11 @@ url.workspace = true
 nsh-platform-macos.workspace = true
 env_logger = "0.11"
 
+[target.'cfg(target_os = "ios")'.dependencies]
+nsh-platform-apple.workspace = true
+roostr-phone.workspace = true
+roostr-replica.workspace = true
+
 [target.'cfg(target_family = "wasm")'.dependencies]
 roostr-engine.workspace = true
 roostr-replica.workspace = true

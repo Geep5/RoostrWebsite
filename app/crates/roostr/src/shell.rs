@@ -5,6 +5,7 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, object_icon};
+use roostr_core::types::SyncPhase;
 use roostr_core::{Connection, State};
 
 use crate::boot::Stage;
@@ -25,7 +26,7 @@ pub(crate) fn shell() -> impl IntoElement {
                 when(|| read(roostr_core::launch::chat_alone), chat_alone)
                     .otherwise(|| when(is_phone, crate::phone::phone).otherwise(workspace))
             })
-            .otherwise(|| when(unpaired, gate::pair).otherwise(|| when(no_space, gate::first_space).otherwise(opening)))
+            .otherwise(|| when(unpaired, gate::pair).otherwise(|| when(no_space, looking).otherwise(opening)))
         }))
         .child(palette::palette())
         .child(settings::settings())
@@ -43,6 +44,21 @@ pub(crate) fn token(name: &str) -> AdaptiveColor {
 
 fn no_space() -> bool {
     read(|s| s.store.loaded && s.store.channels.is_empty() && matches!(s.store.connection, Connection::Ready))
+}
+
+/// Whether the account is known to have no space: a copy still syncing may just not have them yet.
+fn surely_empty() -> bool {
+    read(|s| s.harness.is_some() || (s.store.status.phase == SyncPhase::Live && s.store.status.bootstrapped))
+}
+
+/// No space here so far: said, with a way on for an account that is new.
+fn looking() -> impl IntoElement {
+    let new = signal(false);
+    when(move || new.get() || surely_empty(), gate::first_space).otherwise(move || {
+        view().flex_1().items_center().justify_center().gap(px(12.0)).p(px(24.0))
+            .child(text("Looking for your spaces…").text_color(|| theme().muted_foreground))
+            .child(settings::quiet("This account is new", move || new.set(true)).self_center())
+    })
 }
 
 fn unpaired() -> bool {

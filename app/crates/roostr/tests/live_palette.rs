@@ -24,9 +24,14 @@ fn an_object_is_found_and_binned() {
         app.wait_for_within("Create page “zanzibar led”", SOON).unwrap();
         app.wait_for_within("Zanzibar ledger (throwaway)", SOON).unwrap();
         app.press_keys(&["enter"]).unwrap();
-        app.wait_for_within("⋯", SOON).unwrap();
-
-        app.press("id:page >> text:⋯").unwrap();
+        // The page found, not the sidebar's own ⋯.
+        for _ in 0..80 {
+            app.wait(Duration::from_millis(100)).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            if app.press("id:page >> text:⋯").is_ok() {
+                break;
+            }
+        }
         app.press("text:Move to bin").unwrap();
         for _ in 0..60 {
             app.wait(Duration::from_millis(100)).unwrap();

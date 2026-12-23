@@ -27,7 +27,7 @@ use roostr_props::rows::{
 use roostr_views::query::{link_name, string_items};
 
 use crate::chat::panel;
-use crate::live::{act, later, peek, read};
+use crate::live::{Typed, act, later, peek, read};
 use crate::shell::{listed, token};
 use crate::table::{pill, tick_box};
 
@@ -37,15 +37,43 @@ pub(crate) struct Cell {
     pub object: Rc<str>,
     pub rel: Rc<RelationDef>,
     pub locked: bool,
+    /// Opened by the press that made it: its field or its menu is ready to use.
+    pub opened: bool,
+    /// Several objects at once, `object` the first of them.
+    pub bulk: Option<Bulk>,
+}
+
+/// The objects one change goes to, and the value they share.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Bulk {
+    pub ids: Rc<Vec<String>>,
+    pub shared: Signal<Option<Value>>,
+    pub trouble: Signal<String>,
 }
 
 impl Cell {
     /// Its value, followed.
     fn value(&self) -> Option<Value> {
+        if let Some(bulk) = &self.bulk {
+            return bulk.shared.get();
+        }
         read(|s| s.store.object(&self.object).and_then(|o| o.field(&self.rel.key).cloned()))
     }
 
     pub(crate) fn save(&self, value: Value) {
+        if let Some(bulk) = &self.bulk {
+            let (from, trouble) = (bulk.shared.get_untracked(), bulk.trouble);
+            bulk.shared.set(Some(value.clone()));
+            let set = peek(|s| roostr_views::bulk::set(bulk.ids.to_vec(), (*self.rel).clone(), from, value, s));
+            Owner::detached().run(|| {
+                spawn(async move {
+                    if let Err(why) = set.await {
+                        trouble.set(why.to_string());
+                    }
+                })
+            });
+            return;
+        }
         act(|s| api::note::set_field(&self.object, &self.rel.key, value, s).detach_and_log_err(&s.rt));
     }
 
@@ -125,6 +153,8 @@ pub(crate) fn properties(id: String) -> impl IntoElement {
                                 object: object.clone(),
                                 rel: Rc::new(rel.get_untracked()),
                                 locked: rows.with_untracked(|r| r.1),
+                                opened: false,
+                                bulk: None,
                             })
                         },
                     ))
@@ -188,7 +218,7 @@ fn row(cell: Cell) -> impl IntoElement {
 
 /// A property as a row of a page.
 pub(crate) fn inline(object: Rc<str>, rel: RelationDef) -> impl IntoElement {
-    view().max_w(px(520.0)).child(row(Cell { object, rel: Rc::new(rel), locked: false }))
+    view().max_w(px(520.0)).child(row(Cell { object, rel: Rc::new(rel), locked: false, opened: false, bulk: None }))
 }
 
 pub(crate) fn plain(line: impl IntoReactive<SharedString>) -> Text {
@@ -242,36 +272,38 @@ fn written(cell: Cell) -> impl IntoElement {
         Some(v) if number => v.int_value.map(|n| n as f64).or(v.float_value).map(number_text).unwrap_or_default(),
         v => plain_text(v.as_ref()),
     });
-    let typed = signal(None::<String>);
     let bad = cell.rel.key == "error";
     let secret = is_secret_field(&cell.rel.key);
+    let opened = cell.opened;
     let label = row_label(&cell.rel);
     let height = signal(px(20.0));
-    let save = Rc::new(move || {
-        let Some(raw) = typed.get_untracked().filter(|t| stored.with_untracked(|s| s != t)) else { return };
-        typed.set(None);
+    let typed = Typed::new(stored, move |raw| {
         let value = match format.as_str() {
             "number" => match parse_js_number(&raw) {
                 Some(n) if n.fract() == 0.0 && n.abs() < 9.007_199_254_740_992e15 => Value::int(n as i64),
                 Some(n) => Value::float(n),
-                None => return,
+                None => return false,
             },
             "url" | "email" | "phone" => Value::string(raw.trim()),
             _ => Value::string(raw),
         };
-        cell.save(value);
+        // Left as it was: nothing to write.
+        let changed = untracked(|| cell.value()).unwrap_or_else(|| Value::string("")) != value;
+        if changed {
+            cell.save(value);
+        }
+        changed
     });
-    let (left, done) = (save.clone(), save.clone());
-    // Closing the page with a value half typed keeps it.
-    cleanup(move || save());
+    let (now, left, done) = (typed.clone(), typed.clone(), typed.clone());
     input()
         .multiline(long)
         .masked(secret)
-        .value(move || typed.get().unwrap_or_else(|| stored.get()))
-        .on_change(move |t: &str| typed.set(Some(t.to_owned())))
-        .on_submit(move |_: &str| done())
-        .on_blur(move || left())
+        .value(move || now.get().unwrap_or_else(|| stored.get()))
+        .on_change(move |t: &str| typed.set(t.to_owned()))
+        .on_submit(move |_: &str| done.done())
+        .on_blur(move || left.done())
         .on_content_size_change(move |size: &Size<Points>| height.set(px(size.height.0.clamp(20.0, 220.0))))
+        .auto_focus(opened)
         .placeholder("Empty")
         .label(label)
         .text_size(px(13.0))
@@ -291,12 +323,12 @@ fn date(cell: Cell, fixed: bool) -> impl IntoElement {
     }
     let clear = cell.clone();
     let clear: Rc<dyn Fn()> = Rc::new(move || clear.save(Value::int(0)));
-    day_picker(at, move |ms| cell.save(Value::int(ms)), Some(clear)).into_element()
+    let open = signal(cell.opened);
+    day_picker(open, at, move |ms| cell.save(Value::int(ms)), Some(clear)).into_element()
 }
 
 /// A day, chosen from a calendar under it.
-pub(crate) fn day_picker(at: Memo<Option<i64>>, pick: impl Fn(i64) + 'static, clear: Option<Rc<dyn Fn()>>) -> impl IntoElement {
-    let open = signal(false);
+pub(crate) fn day_picker(open: Signal<bool>, at: Memo<Option<i64>>, pick: impl Fn(i64) + 'static, clear: Option<Rc<dyn Fn()>>) -> impl IntoElement {
     let pick = Rc::new(pick);
     let label = move || match at.get() {
         Some(ms) => plain(date_label(ms)).into_element(),
@@ -513,7 +545,7 @@ fn options(cell: Cell, fixed: bool) -> impl IntoElement {
     if fixed {
         return dynamic(shown).into_element();
     }
-    let open = signal(false);
+    let open = signal(cell.opened);
     popped(open, dynamic(shown), move || {
         let (save, add) = (cell.clone(), cell.clone());
         let choose = Rc::new(move |name: String| {
@@ -599,7 +631,7 @@ fn links(cell: Cell, fixed: bool) -> impl IntoElement {
             cell.save(Value::values(ids.into_iter().map(|id| Value::link(id, key.clone())).collect()));
         })
     };
-    let open = signal(false);
+    let open = signal(cell.opened);
     let shown = move || {
         let pills: Vec<AnyElement> = linked
             .get()
@@ -694,7 +726,7 @@ fn machine(cell: Cell, fixed: bool) -> impl IntoElement {
     if fixed {
         return dynamic(shown).into_element();
     }
-    let open = signal(false);
+    let open = signal(cell.opened);
     popped(open, dynamic(shown), move || {
         let save = cell.clone();
         let all = move |q: &str| {

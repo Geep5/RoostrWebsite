@@ -173,7 +173,7 @@ fn every(draft: Draft, after: Memo<bool>, freq: Memo<RepeatFreq>) -> impl IntoEl
 
 fn starts(draft: Draft) -> impl IntoElement {
     let at = computed(move || Some(draft.with(|d| d.anchor)));
-    view().pt(px(3.0)).child(day_picker(at, move |ms| draft.update(|d| rule::set_anchor(d, roostr_core::repeat::sod(ms))), None))
+    view().pt(px(3.0)).child(day_picker(signal(false), at, move |ms| draft.update(|d| rule::set_anchor(d, roostr_core::repeat::sod(ms))), None))
 }
 
 fn hours(draft: Draft) -> impl IntoElement {

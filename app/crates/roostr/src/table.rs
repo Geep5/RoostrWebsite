@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use nsh_base::data_table::ColumnFixed;
 use nsh_base::{
-    DataTableCell, DataTableClasses, DataTableColumn, DataTableColumnMove, DataTableEvent,
+    DataTableCell, DataTableClasses, DataTableContextMenu, DataTableColumn, DataTableColumnMove, DataTableEvent,
     DataTableRows, DataTableSort, DataTableSortDirection, button, data_table, input, theme,
 };
 use nsh_core::element::palette::{self, Hue};
@@ -15,7 +15,7 @@ use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, type_icon};
 use roostr_core::relations::object_space_id;
-use roostr_core::types::{RelationDef, Value};
+use roostr_core::types::{QueryRow, RelationDef, Value};
 use roostr_core::{State, StoreEvent, api, options};
 use roostr_views::config::{self, Col, FilterRule, MIN_WIDTH, NAME_MIN_WIDTH, SortRule};
 use roostr_views::input::ViewInput;
@@ -28,11 +28,15 @@ use roostr_views::rows::{cell_value, col_name, format_of, is_editable};
 use crate::cards::{board, gallery, month};
 use crate::controls::controls;
 use crate::live::{act, peek, read};
+use crate::rows::{self, Picked};
+use crate::props;
 use crate::shell::{listed, token};
 
 /// Rows asked for at a time.
 const PAGE: usize = 100;
 const EVERY: usize = 5000;
+/// The column of boxes that pick rows.
+const PICK: &str = "__pick";
 /// Commits come in bursts; the rows are asked for once per burst.
 const SETTLE: Duration = Duration::from_millis(400);
 
@@ -122,6 +126,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
     let of = id.clone();
     let spec = computed(move || search.with(|q| read(|s| spec(&of, kind, q, s))));
     let chosen = signal(None::<(String, bool)>);
+    let picked = Picked(signal(Vec::new()));
     let ask = computed(move || {
         let chosen = chosen.get();
         let chosen = chosen.as_ref().map(|(key, desc)| (key.as_str(), *desc));
@@ -236,7 +241,13 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
                         .flex_1(),
                 )
                 .child(text(total).text_size(px(12.0)).text_color(|| theme().muted_foreground))
-                .child(controls(id.clone(), kind, spec)),
+                .child({
+                    let (of, named) = (id.clone(), id.clone());
+                    when(move || !picked.0.with(Vec::is_empty), move || {
+                        rows::bar(named.as_str().into(), picked, kind == DataViewKind::Collection)
+                    })
+                    .otherwise(move || controls(of.clone(), kind, spec))
+                }),
         )
         .child(dynamic(move || {
             let (id, load) = (id.clone(), load.clone());
@@ -245,7 +256,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
                 "kanban" => board(spec, shown).into_element(),
                 "calendar" => month(spec, shown).into_element(),
                 "gallery" => gallery(spec, shown).into_element(),
-                _ => grid(id, spec, shown, chosen, loading, move || load(true, true)).into_element(),
+                _ => grid(id, Look { spec, shown, chosen, picked, holds: kind == DataViewKind::Collection }, loading, move || load(true, true)).into_element(),
             }))
         }))
 }
@@ -271,14 +282,23 @@ pub(crate) fn follow_commits(load: impl Fn() + 'static) {
     });
 }
 
-fn grid(
-    id: String,
+/// What a table draws from.
+#[derive(Clone, Copy)]
+struct Look {
     spec: Memo<Option<Spec>>,
     shown: Signal<Shown>,
     chosen: Signal<Option<(String, bool)>>,
-    loading: Signal<bool>,
-    more: impl Fn() + 'static,
-) -> impl IntoElement {
+    picked: Picked,
+    /// A collection: its rows can be taken out of it.
+    holds: bool,
+}
+
+fn grid(id: String, with: Look, loading: Signal<bool>, more: impl Fn() + 'static) -> impl IntoElement {
+    let Look { spec, shown, chosen, picked, holds } = with;
+    // The cell being changed: its row and its property.
+    let editing = signal(None::<(String, String)>);
+    let at = signal(None::<Point<Points>>);
+    let menu = rows::at_point(id.as_str().into(), picked, holds, at);
     let columns = move || {
         let relations = shown.with(|r| r.0.clone());
         spec.with(|s| s.as_ref().map(|s| columns(s, &relations.relations)).unwrap_or_default())
@@ -295,7 +315,7 @@ fn grid(
     };
     let layout = Rc::new(Layout { id, widths: RefCell::default(), order: RefCell::default(), turn: Cell::new(0) });
     let moved = layout.clone();
-    data_table()
+    let table = data_table()
         .flex_1()
         .columns(columns)
         .data(rows)
@@ -323,10 +343,18 @@ fn grid(
                 open(id);
             }
         })
-        .render_cell(move |at: &DataTableCell| {
-            shown.with_untracked(|r| cell(&r.0, at))
+        .on_context_menu(move |e: &DataTableContextMenu| {
+            let row = e.row.and_then(|row| shown.with_untracked(|r| r.0.loaded.rows.get(row as usize).map(|r| r.id.clone())));
+            if let Some(id) = row {
+                picked.aim(&id);
+                at.set(Some(point(e.x, e.y)));
+            }
         })
-        .classes(look())
+        .render_cell(move |at: &DataTableCell| {
+            shown.with_untracked(|r| cell(&r.0, at, picked, editing))
+        })
+        .classes(look());
+    view().flex_1().min_h(px(0.0)).child(table).child(menu)
 }
 
 fn look() -> DataTableClasses {
@@ -358,7 +386,15 @@ fn columns(s: &Spec, relations: &[RelationDef]) -> Vec<DataTableColumn> {
         col.sortable = true;
         col
     });
-    std::iter::once(name).chain(rest).collect()
+    let mut pick = DataTableColumn::default();
+    pick.key = PICK.into();
+    pick.title = Some("".into());
+    pick.width = Some(px(34.0));
+    pick.fixed = ColumnFixed::Left;
+    pick.movable = Some(false);
+    pick.resizable = Some(false);
+    pick.selectable = Some(false);
+    [pick, name].into_iter().chain(rest).collect()
 }
 
 /// The cells as text: what is copied, measured and read out.
@@ -439,12 +475,15 @@ pub(crate) fn mark(icon: &str) -> AnyElement {
     text(icon.to_owned()).text_size(px(13.0)).flex_shrink(0.0).into_element()
 }
 
-fn cell(held: &Held, at: &DataTableCell) -> AnyElement {
+fn cell(held: &Held, at: &DataTableCell, picked: Picked, editing: Signal<Option<(String, String)>>) -> AnyElement {
     let boxed = view().flex_1().h_full().flex_row().items_center().gap(px(5.0)).px(px(10.0)).overflow_hidden();
     let Some(row) = held.loaded.rows.get(at.row as usize) else {
         return boxed.into_element();
     };
     let key = at.key.as_ref();
+    if key == PICK {
+        return rows::pick_box(row.id.clone(), row_name(row), picked);
+    }
     if key == "name" {
         let id = row.id.clone();
         return button()
@@ -463,6 +502,45 @@ fn cell(held: &Held, at: &DataTableCell) -> AnyElement {
     if let Some(offer) = crate::status::signed_out(row, key) {
         return boxed.child(offer).into_element();
     }
+    let format = format_of(&held.relations, key);
+    let rel = find_rel(&held.relations, key).filter(|_| format != "checkbox" && is_editable(&held.relations, key));
+    let shown = value_of(held, row, at, boxed);
+    let Some(rel) = rel.cloned() else { return shown };
+    let (rel, id) = (Rc::new(rel), row.id.clone());
+    let me = (id.clone(), key.to_owned());
+    let mine = {
+        let me = me.clone();
+        computed(move || editing.with(|e| e.as_ref() == Some(&me)))
+    };
+    let edited = when(move || mine.get(), move || {
+        let of = id.clone();
+        crate::live::later(move |s| s.store.ensure_object(&of));
+        let cell = props::Cell { object: id.as_str().into(), rel: rel.clone(), locked: false, opened: true, bulk: None };
+        view()
+            .absolute()
+            .inset_0()
+            .justify_center()
+            .px(px(10.0))
+            .bg(|| theme().background)
+            .border_1()
+            .border_color(|| theme().primary)
+            .overflow_hidden()
+            .child(props::editor(cell))
+    });
+    let label = col_name(key, &held.relations);
+    button()
+        .flex_1()
+        .h_full()
+        .accessibility_label(format!("{label} of {}", row_name(row)))
+        .on_press(move || editing.set(Some(me.clone())))
+        .child(shown)
+        .child(edited)
+        .into_element()
+}
+
+/// A property's value as a cell shows it.
+fn value_of(held: &Held, row: &QueryRow, at: &DataTableCell, boxed: View) -> AnyElement {
+    let key = at.key.as_ref();
     let value = row.fields.get(key);
     match format_of(&held.relations, key) {
         "tag" | "status" => {

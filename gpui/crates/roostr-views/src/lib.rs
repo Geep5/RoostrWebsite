@@ -2,6 +2,7 @@
 //! columns), the query that asks for its records, and what each cell says. Nothing here draws.
 
 pub mod board;
+pub mod bulk;
 pub mod config;
 pub mod create;
 pub mod input;

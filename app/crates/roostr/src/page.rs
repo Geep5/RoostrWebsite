@@ -28,7 +28,7 @@ use roostr_page::{Page, baseline, diff, read as read_doc, schema, to_doc};
 use roostr_rt::Task;
 
 use crate::blocks::{Toggles, views};
-use crate::live::{act, later, read};
+use crate::live::{Typed, act, later, read};
 use crate::shell::icon;
 use crate::more::more;
 use crate::handle::{Side, bar, handle};
@@ -96,6 +96,17 @@ fn title(id: String) -> impl IntoElement {
         })
     });
     let named = id.clone();
+    let stored = computed(move || head.with(|h| h.as_ref().map(|h| h.1.clone()).unwrap_or_default()));
+    let typed = Typed::new(stored, move |name| {
+        act(|s| {
+            let changed = s.store.object(&named).is_some_and(|o| o.name() != name);
+            if changed {
+                api::note::set_field(&named, "name", Value::string(name), s).detach_and_log_err(&s.rt);
+            }
+            changed
+        })
+    });
+    let (now, left, done) = (typed.clone(), typed.clone(), typed.clone());
     view()
         .flex_row()
         .items_center()
@@ -106,17 +117,16 @@ fn title(id: String) -> impl IntoElement {
         .child(icon(move || head.get().unwrap_or_default(), 34.0))
         .child(
             input()
-                .value(move || head.get().map(|h| h.1).unwrap_or_default())
+                .value(move || now.get().unwrap_or_else(|| stored.get()))
+                .on_change(move |t: &str| typed.set(t.replace('\n', " ")))
+                .on_blur(move || left.done())
                 .placeholder("Untitled")
                 .label("Name")
                 .text_size(px(30.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(|| theme().foreground)
                 .flex_1()
-                .on_submit(move |name: &str| {
-                    let name = Value::string(name.to_owned());
-                    act(|s| api::note::set_field(&named, "name", name, s).detach_and_log_err(&s.rt));
-                }),
+                .on_submit(move |_: &str| done.done()),
         )
         .child(more(id))
 }

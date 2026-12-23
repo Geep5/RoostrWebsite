@@ -352,7 +352,7 @@ fn filter_value(of: Of, at: usize, rule: Memo<FilterRule>) -> AnyElement {
     let dated = (format == "date" || matches!(f.key.as_str(), "createdAt" | "updatedAt")) && f.quick_option.is_empty();
     if dated {
         let day = computed(move || rule.get().value.first().and_then(|v| v.parse::<i64>().ok()).filter(|ms| *ms != 0));
-        return day_picker(day, move |ms| of.refilter(at, |f| Some(FilterRule { value: vec![ms.to_string()], ..f })), None).into_element();
+        return day_picker(signal(false), day, move |ms| of.refilter(at, |f| Some(FilterRule { value: vec![ms.to_string()], ..f })), None).into_element();
     }
     let many = multi_value(&f.condition);
     let relative = !f.quick_option.is_empty();

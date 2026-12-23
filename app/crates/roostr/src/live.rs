@@ -5,6 +5,7 @@
 //! change redraws what shows it. [`act`] changes it.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -89,4 +90,57 @@ pub fn act<R>(f: impl FnOnce(&mut State) -> R) -> R {
 /// [`act`], once what is running now is done: for a view being made or an effect.
 pub fn later(f: impl FnOnce(&mut State) + 'static) {
     spawn(async move { act(f) });
+}
+
+/// What is typed in a field and not saved yet. It is saved when the field is left or its page
+/// closes; the field's own signals are gone by then, so it is held here.
+#[derive(Clone)]
+pub struct Typed {
+    shown: Signal<Option<String>>,
+    held: Rc<RefCell<Option<String>>>,
+    save: Rc<dyn Fn(String) -> bool>,
+}
+
+impl Typed {
+    /// `save` runs once for what was typed, also after the field is gone: it must not use
+    /// signals made with the field. It says whether it wrote anything. What was typed shows
+    /// until `stored` changes: a write takes a moment to come back.
+    pub fn new(stored: Memo<String>, save: impl Fn(String) -> bool + 'static) -> Self {
+        let typed = Self { shown: signal(None), held: Rc::default(), save: Rc::new(save) };
+        let (shown, waiting) = (typed.shown, typed.held.clone());
+        effect(move || {
+            stored.with(|_| ());
+            let waiting = waiting.clone();
+            spawn(async move {
+                if waiting.borrow().is_none() {
+                    shown.set(None);
+                }
+            });
+        });
+        let (held, save) = (typed.held.clone(), typed.save.clone());
+        cleanup(move || {
+            if let Some(text) = held.take() {
+                save(text);
+            }
+        });
+        typed
+    }
+
+    pub fn get(&self) -> Option<String> {
+        self.shown.get()
+    }
+
+    pub fn set(&self, text: String) {
+        *self.held.borrow_mut() = Some(text.clone());
+        self.shown.set(Some(text));
+    }
+
+    /// Saves now: the field was left, or Return pressed.
+    pub fn done(&self) {
+        if let Some(text) = self.held.take() {
+            if !(self.save)(text) {
+                self.shown.set(None);
+            }
+        }
+    }
 }
