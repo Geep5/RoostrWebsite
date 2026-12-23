@@ -4035,8 +4035,11 @@ name = "roostr-props"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "iana-time-zone",
+ "image",
+ "regex",
  "roostr-core",
  "roostr-rt",
  "serde",

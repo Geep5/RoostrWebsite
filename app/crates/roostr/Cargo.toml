@@ -18,7 +18,7 @@ roostr-views.workspace = true
 roostr-page.workspace = true
 roostr-rt.workspace = true
 nsh-core.workspace = true
-nsh-base = { workspace = true, features = ["rich-editor"] }
+nsh-base = { workspace = true, features = ["emoji-picker", "rich-editor"] }
 anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true

@@ -8,6 +8,7 @@ mod chat;
 mod composer;
 mod controls;
 mod cover;
+mod emoji;
 mod files;
 mod gate;
 mod graph;
