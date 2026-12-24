@@ -16,7 +16,7 @@ use roostr_views::query::{DataViewKind, addable, type_name};
 use roostr_views::templates::Template;
 use roostr_views::view::Layout;
 
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::props::{Pick, menu_row, picks, plain, popped, popped_at};
 use crate::rows::{self, Picked, finished};
 use crate::settings::{hint, says};

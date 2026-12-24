@@ -9,7 +9,7 @@ use roostr_core::types::{Fields, guest_agents, repeat_of};
 use roostr_core::{Object, RepeatFreq, State, Value, api};
 use roostr_props::repeat::{self as rule, AFTER_FREQS, FREQS, date_of, fmt_long, freq_word, hhmm, minutes_of, preview, same_rule, seed};
 
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::props::{day_picker, faint, plain, popped, run};
 use crate::settings::{hint, line, quiet, sure};
 use crate::shell::words;

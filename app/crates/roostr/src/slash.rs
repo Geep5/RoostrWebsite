@@ -24,7 +24,7 @@ use roostr_props::rows::row_label;
 use crate::chat::panel;
 use crate::editor::{Paper, change};
 use crate::files::{Want, choose as choose_files};
-use crate::live::{act, read};
+use crate::live::{act, computed, read};
 use crate::props::{Pick, formats, menu_row, picks, plain};
 use crate::table::getting;
 use crate::uploads;

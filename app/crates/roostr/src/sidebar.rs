@@ -23,7 +23,7 @@ use roostr_views::pinned::{
 };
 use roostr_views::query::{find_rel, row_icon, row_name};
 
-use crate::live::{act, later, peek, read};
+use crate::live::{act, computed, later, peek, read};
 use crate::palette::{self, Palette};
 use crate::props::{menu_row, popped};
 use crate::shell::{card, icon, listed, tool};

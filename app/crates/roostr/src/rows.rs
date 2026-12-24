@@ -19,7 +19,7 @@ use roostr_views::bulk;
 use roostr_views::query::{remove_members, row_name};
 
 use crate::chat::panel;
-use crate::live::{act, peek};
+use crate::live::{act, computed, peek};
 use crate::props::{Bulk, Cell, Pick, editor, faint, menu_row, picks, plain, popped, types_of};
 use crate::settings::says;
 use crate::shell::{is_phone, touch};

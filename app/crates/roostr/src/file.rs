@@ -15,7 +15,7 @@ use roostr_files::{human_size, view_failure_text};
 
 use crate::files::{self, data_url};
 use crate::head::head;
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::settings::{hint, line, quiet, says};
 use crate::shell::icon;
 

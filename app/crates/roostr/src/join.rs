@@ -6,7 +6,7 @@ use roostr_core::State;
 use roostr_core::invite::{SpaceJoinLink, ask as send, blob_in, can_ask, decode_join_link};
 
 use crate::gate::{card, framed, note, wide, wrong};
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::settings::quiet;
 use crate::tips;
 

@@ -16,7 +16,7 @@ use roostr_views::view::{CardSize, Change, Cover, Layout, ListSize, View as Show
 
 use crate::controls::{prop, types_named};
 use crate::filters::{self, wide};
-use crate::live::{Typed, act, peek, read};
+use crate::live::{Typed, act, computed, peek, read};
 use crate::props::{Pick, formats, make_property, menu_row, pick_line, picks, plain};
 use crate::settings::says;
 use crate::shell::{is_phone, touch, words};

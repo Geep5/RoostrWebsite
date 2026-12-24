@@ -17,7 +17,7 @@ use roostr_props::health::{self, Note};
 use roostr_props::rows::{allowed_type_keys, create_type, object_ids, plain_text, row_label};
 use roostr_views::query::link_name;
 
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::props::{Cell, Pick, faint, named_object, picks, plain, popped, written};
 use crate::settings::{hint, line, quiet, says};
 use crate::shell::{listed, token, touch, words};

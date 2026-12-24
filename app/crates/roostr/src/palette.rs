@@ -17,7 +17,7 @@ use roostr_core::search::{Chip, asks, chips, grouped, matching_types, narrowed, 
 use roostr_core::types::{QueryRow, field_str};
 use roostr_core::{State, api, lite_ui};
 
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::settings::quiet;
 use crate::shell::{icon, is_phone};
 use crate::{join, shell};

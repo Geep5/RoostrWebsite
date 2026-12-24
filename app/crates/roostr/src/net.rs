@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::cards::Cards;
 use crate::graph::{Page, disc, short, surface};
-use crate::live::peek;
+use crate::live::{computed, peek};
 use crate::shell::touch;
 use crate::table::open;
 

@@ -10,7 +10,7 @@ use roostr_rt::Task;
 use roostr_views::templates::{self as rules, Line, Template};
 
 use crate::controls::room;
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::props::{plain, popped};
 use crate::rows::finished;
 use crate::settings::{hint, says, sure};

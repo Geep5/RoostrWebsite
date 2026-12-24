@@ -19,7 +19,7 @@ use roostr_views::query::link_name;
 use roostr_views::view::{Change, View as Shown};
 
 use crate::controls::{prop, types_named};
-use crate::live::{Typed, act, read};
+use crate::live::{Typed, act, computed, read};
 use crate::more::item;
 use crate::props::{Pick, faint, menu_row, month, option_picks, picks, plain, popped, popped_at};
 use crate::settings::{hint, says};

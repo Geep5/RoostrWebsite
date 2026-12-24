@@ -10,6 +10,7 @@ use roostr_views::view::Change;
 
 use crate::controls::prop;
 use crate::filters::{Of, choice, divider, does, finger, ink, line_button, tag, tinted, wide};
+use crate::live::computed;
 use crate::props::{menu_row, pick_line, picks, plain, popped, popped_at};
 use crate::settings::hint;
 use crate::shell::touch;

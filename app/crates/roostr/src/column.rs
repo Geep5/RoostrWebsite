@@ -16,7 +16,7 @@ use roostr_views::view::{Change, View as Shape};
 
 use crate::controls::prop;
 use crate::filters::{self, choice, does, wide};
-use crate::live::later;
+use crate::live::{computed, later};
 use crate::props::{self, Pick, formats, picks, popped, written};
 use crate::shell::{is_phone, margin, touch, words};
 use crate::sidebar::{ghost, landing};

@@ -15,7 +15,7 @@ use roostr_core::types::SyncPhase;
 use roostr_core::{Connection, State};
 
 use crate::boot::Stage;
-use crate::live::{act, later, peek, read};
+use crate::live::{act, computed, later, peek, read};
 use crate::palette::{self, Palette};
 use crate::sidebar::{Carried, dropping, ghost};
 use crate::tips::{self, tip};

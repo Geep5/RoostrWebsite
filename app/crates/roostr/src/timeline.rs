@@ -14,7 +14,7 @@ use roostr_views::query::{DataViewKind, row_name};
 use crate::board::write;
 use crate::calendar::{local, noon, on_day, settable, today};
 use crate::cards::{Cards, lead, record};
-use crate::live::{act, read};
+use crate::live::{act, computed, read};
 use crate::props::{self, menu_row, plain, popped, popped_at};
 use crate::shell::{is_phone, margin, touch, words};
 use crate::signs::{Sign, sign};

@@ -12,7 +12,7 @@ use roostr_views::view::{CardSize, Cover, View as Shape};
 
 use crate::cells::{Editing, On, fact};
 use crate::files::{no_picture, picture};
-use crate::live::peek;
+use crate::live::{computed, peek};
 use crate::rows::Menu;
 use crate::shell::{is_phone, margin, touch, words};
 use crate::signs::{Sign, sign};

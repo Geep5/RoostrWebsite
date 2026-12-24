@@ -30,7 +30,7 @@ use roostr_rt::Task;
 
 use crate::blocks::{Toggles, views};
 use crate::handle::{Side, bar, handle, target};
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::head::{TALL, head};
 use crate::shell::is_phone;
 use crate::sync_dot::sync_now;

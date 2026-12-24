@@ -8,7 +8,7 @@ use roostr_views::query::DataViewKind;
 
 use crate::editor::editor;
 use crate::head::head;
-use crate::live::{act, later, read};
+use crate::live::{act, computed, later, read};
 use crate::property::{property_page, type_settings};
 use crate::settings::{hint, quiet};
 use crate::table;

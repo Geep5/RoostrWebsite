@@ -25,7 +25,7 @@ use roostr_page::insert;
 use serde_json::{Value, json};
 
 use crate::editor::change;
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::notes::problems;
 use crate::pictures::{picture, player};
 use crate::shell::icon;

@@ -11,7 +11,7 @@ use roostr_core::types::{QueryRow, Value, field_str};
 use roostr_core::{State, api};
 use roostr_rt::Task;
 
-use crate::live::{Typed, act, peek, read};
+use crate::live::{Typed, act, computed, peek, read};
 use crate::props::{Pick, picks, popped};
 use crate::settings::{copied, face, field, heading, hint, line, quiet, says, sure};
 use crate::shell::icon;

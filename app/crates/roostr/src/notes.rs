@@ -20,7 +20,7 @@ use roostr_lint::{LintProblem, Severity, lint_tool_code};
 use roostr_spell::Misspelling;
 use serde_json::{Value, json};
 
-use crate::live::{act, later, peek, read};
+use crate::live::{act, computed, later, peek, read};
 
 /// How long typing pauses before the text is looked at.
 const PAUSE: Duration = Duration::from_millis(350);

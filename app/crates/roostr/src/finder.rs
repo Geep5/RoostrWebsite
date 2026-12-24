@@ -8,7 +8,7 @@ use roostr_core::objects::object_icon;
 use roostr_finder::{Choice, Kind, Shown, Stage, choose, is_open, new_chat, set_open, shown, voice};
 
 use crate::chat::chat_over;
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::settings::{hint, quiet};
 use crate::shell::{icon, is_phone, tool};
 

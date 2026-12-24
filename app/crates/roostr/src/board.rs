@@ -14,7 +14,7 @@ use roostr_views::view::{Change, View as Shape};
 
 use crate::cards::{Cards, card, face, quiet, record, title};
 use crate::controls::make_with;
-use crate::live::{act, read};
+use crate::live::{act, computed, read};
 use crate::props::{menu_row, plain, popped};
 use crate::rows::{finished, spot};
 use crate::shell::{is_phone, listed, margin, touch, words};

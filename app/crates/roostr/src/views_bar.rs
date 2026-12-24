@@ -17,7 +17,7 @@ use roostr_views::view::{self as model, Change, Layout, View as Shown, Writes};
 
 use crate::chat::panel;
 use crate::filters::wide;
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::props::{menu_row, pick_line, plain, popped};
 use crate::shell::{is_phone, touch, words};
 use crate::sidebar::{ghost, landing};

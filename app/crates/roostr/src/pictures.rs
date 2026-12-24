@@ -15,7 +15,7 @@ use roostr_page::insert;
 use crate::blocks::Meta;
 use crate::editor::change;
 use crate::files::{data_url, save};
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::settings::quiet;
 
 /// A picture is at least this much of the page's width, in percent.

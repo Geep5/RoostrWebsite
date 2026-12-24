@@ -15,7 +15,7 @@ use roostr_core::objects::object_icon;
 use roostr_core::sync_status::first_load;
 use roostr_core::types::SyncPhase;
 
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::palette::{self, Palette};
 use crate::shell::{icon, listed, token};
 use crate::sidebar::{self, Carried, dropping, ghost};

@@ -13,6 +13,7 @@ use roostr_views::query::{DataViewKind, find_rel};
 
 use crate::board::{Carried, make_at, write};
 use crate::cards::{Cards, lead, quiet, record};
+use crate::live::computed;
 use crate::props::{menu_row, plain, popped};
 use crate::shell::{is_phone, margin, touch, words};
 use crate::signs::{Sign, sign};

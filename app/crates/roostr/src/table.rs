@@ -1,7 +1,7 @@
 //! A query's, a collection's or a type's records: what is asked for, the layout that shows them,
 //! and the table.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -31,7 +31,7 @@ use crate::cards::{Cards, cover_keys, lead, record};
 use crate::cells::{self, On, changeable, changes_at, line_of, value};
 use crate::column::{Columns, head_line, name_property, padded, sided};
 use crate::controls::{controls, make};
-use crate::live::{act, later, peek, read};
+use crate::live::{act, computed, later, peek, read};
 use crate::props::{Pick, picks, popped};
 use crate::rows::{Menu, Picked, pick_box, spot};
 use crate::settings::{hint, quiet, says};
@@ -226,7 +226,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
         let none = shown.with(|r| r.0.asked && r.0.loaded.rows.is_empty()) && !loading.get();
         none.then(|| spec.with(|s| s.as_ref().map(|s| nothing(s, holds, search.with(String::is_empty)))).unwrap_or_default())
     });
-    let columns = Columns::new(id.clone(), while_laid_out(view_open, Layout::Table), entry.room);
+    let columns = Columns::new(id.clone(), view_open, entry.room);
     crate::find::source(&id, 1, move || spots(&shown.get().0, view_open), move |hit| {
         let Some((row, key)) = cell_of(&hit.spot) else { return };
         let at = shown.with_untracked(|r| r.0.loaded.rows.iter().position(|r| r.id == row));
@@ -248,7 +248,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
         .child(dynamic(move || {
             let (id, more, layout) = (made.clone(), more.clone(), layout.get());
             Some(untracked(|| {
-                let with = Cards { view: while_laid_out(view_open, layout), shown, menu: Menu::new(picked), editing, entry, trouble: entry.trouble, search };
+                let with = Cards { view: view_open, shown, menu: Menu::new(picked), editing, entry, trouble: entry.trouble, search };
                 match layout {
                     Layout::Table => grid(id, kind, with, columns, counted(ask, view_open, relations), more).into_element(),
                     Layout::List => crate::list::list_view(id, kind, with, more).into_element(),
@@ -261,21 +261,6 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
             }))
         }))
         .child(cells::editor(editing))
-}
-
-/// The open view for as long as it is laid out as `layout`, then the last such: what draws one
-/// layout must not start again for another as it goes. In a browser, which can't unwind, a row
-/// that reads what its own reading took away ends the app.
-fn while_laid_out(view: Memo<Shape>, layout: Layout) -> Memo<Shape> {
-    let last = Rc::new(RefCell::new(view.get_untracked()));
-    computed(move || {
-        view.with(|v| {
-            if v.layout == layout {
-                last.borrow_mut().clone_from(v);
-            }
-        });
-        last.borrow().clone()
-    })
 }
 
 /// What the columns that count come to, over every record of the view and not only those loaded;

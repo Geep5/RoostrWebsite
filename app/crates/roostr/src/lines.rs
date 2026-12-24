@@ -17,6 +17,7 @@ use roostr_page::{clip, picks, to_doc};
 use crate::editor::{Paper, is_open};
 use crate::handle::{Menu, Side, revisions};
 use crate::links::block_at;
+use crate::live::computed;
 use crate::shell::touch;
 use crate::uploads;
 

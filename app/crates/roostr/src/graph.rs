@@ -19,7 +19,7 @@ use roostr_map::model::{GraphType, build_schema_graph};
 use roostr_map::says::{format_value, label_or_key, pct, prop_label};
 use roostr_map::select::{Built, DOT_R, Derived, Layers, Sel, View as Camera, prop_radius};
 
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::settings::quiet;
 use crate::shell::is_phone;
 

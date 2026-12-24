@@ -13,7 +13,7 @@ use roostr_views::view::{ListSize, View as Shape};
 use crate::band::{Band, Places};
 use crate::cards::{Cards, lead, quiet, record};
 use crate::cells::{On, fact, line_of};
-use crate::live::peek;
+use crate::live::{computed, peek};
 use crate::rows::pick_box;
 use crate::shell::{is_phone, margin};
 use crate::table::{Held, steps};

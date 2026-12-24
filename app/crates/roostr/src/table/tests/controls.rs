@@ -10,7 +10,8 @@ fn with_views(id: &str, n: usize, fields: &[(&str, Value)], more: &[(&str, &str,
     let ids: Vec<String> = (0..n).map(|i| format!("t{i}")).collect();
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     let entry = |(id, name, layout): &(&str, &str, &str)| {
-        Value::map([("id", *id), ("name", *name), ("viewType", *layout)].map(|(k, v)| (k.to_owned(), words(v))).into())
+        let by = [("viewGroupKey", "done"), ("viewDateKey", "due"), ("viewEndKey", "due")];
+        Value::map([("id", *id), ("name", *name), ("viewType", *layout)].into_iter().chain(by).map(|(k, v)| (k.to_owned(), words(v))).collect())
     };
     let first = ("main", "First", "table");
     let views = std::iter::once(&first).chain(more).map(entry).collect();
@@ -251,6 +252,30 @@ fn a_view_is_searched_and_the_search_goes_with_escape() {
     until(&mut app, "asked", |_| asked(&vault));
     app.press_key("escape").unwrap();
     until(&mut app, "asked for all", |_| !asked(&vault));
+}
+
+/// A browser can't unwind: there a memo that stops half way ends the app, where the Mac goes on.
+#[test]
+fn nothing_stops_half_way_while_views_come_and_go() {
+    let more = [("k", "Board", "kanban"), ("g", "Shelf", "gallery"), ("l", "Lines", "list"), ("c", "Month", "calendar"), ("t", "Time", "timeline"), ("w", "Web", "graph")];
+    let vault = with_views("going", 9, &[("viewRelations", list(&["description", "due"]))], &more);
+    let mut app = app(&vault, "going");
+    app.wait_for("Task 8").unwrap();
+    app.set_viewport(size(px(1900.0), px(900.0))).unwrap();
+    let names = ["First", "Board", "Shelf", "Lines", "Month", "Time", "Web"];
+    for step in 1..names.len() {
+        for at in 0..names.len() {
+            let name = names[at * step % names.len()];
+            app.right_click(&format!("role:tab[{name}]")).unwrap();
+            app.press_key("escape").unwrap();
+            app.press(&format!("role:tab[{}]", names[(at + 1) * step % names.len()])).unwrap();
+            // Another device changes a record as the view goes.
+            let id = format!("t{at}");
+            vault.objects.lock().iter_mut().find(|o| o.id == id).unwrap().updated_at += 1;
+            vault.tell.lock().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed(id))).unwrap();
+        }
+    }
+    assert_eq!(crate::live::tests::stopped(), 0, "memos unwound");
 }
 
 #[test]

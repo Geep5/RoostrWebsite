@@ -14,7 +14,7 @@ use roostr_props::rows::{is_secret_field, object_ids, plain_list, row_label};
 use roostr_views::query::{row_icon, row_name, type_name};
 
 use crate::linked::chip;
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::props::{Cell, flipped, plain, popped, run, type_ticks, written};
 use crate::repeat::part;
 use crate::settings::{hint, line, quiet, says};

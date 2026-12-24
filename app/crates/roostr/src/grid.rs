@@ -9,6 +9,7 @@ use roostr_page::table::{Grid, around, grid, is_header, size};
 use crate::chat::panel;
 use crate::editor::Paper;
 use crate::handle::revisions;
+use crate::live::computed;
 use crate::props::{menu_row, plain};
 use crate::shell::margin;
 

@@ -17,7 +17,7 @@ use roostr_views::query::{find_rel, link_ids, row_name, string_items};
 use roostr_views::rows::{cell_value, format_of, is_editable};
 
 use crate::cards::Cards;
-use crate::live::{later, peek, read};
+use crate::live::{computed, later, peek, read};
 use crate::props::{self, plain, popped};
 use crate::shell::{is_phone, listed, words};
 use crate::table::{Held, commits, mark_of, one_line, opens, tag, tick};

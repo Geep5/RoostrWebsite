@@ -12,7 +12,7 @@ use roostr_rt::Task;
 use roostr_views::bulk;
 use roostr_views::query::{row_icon, row_name};
 
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::property::delete_property;
 use crate::props::{Pick, picks, popped, types_of};
 use crate::settings::{hint, says};

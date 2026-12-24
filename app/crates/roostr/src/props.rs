@@ -35,7 +35,7 @@ use roostr_views::query::string_items;
 
 use crate::chat::panel;
 use crate::linked::{label, links, machine, project_folder};
-use crate::live::{Typed, act, later, peek, read};
+use crate::live::{Typed, act, computed, later, peek, read};
 use crate::settings::{hint, line, quiet, says, sure};
 use crate::shell::{is_phone, menu_line, touch, words};
 use crate::table::{hue, pill, tick_box};
