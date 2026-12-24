@@ -31,7 +31,7 @@ impl Known {
         let columns = types.iter().flat_map(|t| views(t)).flat_map(|v| v.columns);
         let mut out = Self { declared: columns.map(|c| c.key).collect(), held: HashMap::new() };
         if tasks {
-            out.declared.extend(["done", "due_date"].map(str::to_owned));
+            out.declared.extend(["done", "dueDate"].map(str::to_owned));
         }
         for (key, _) in rows.iter().flat_map(|r| &r.fields).filter(|(_, value)| config::has_value(value)) {
             *out.held.entry(key.clone()).or_default() += 1;
@@ -127,7 +127,7 @@ mod tests {
             rel("done", "checkbox"),
             rel("agent", "object"),
             rel("expires", "date"),
-            rel("due_date", "date"),
+            rel("dueDate", "date"),
         ]
     }
 
@@ -163,14 +163,16 @@ mod tests {
 
     #[test]
     fn dates_are_those_of_the_records_or_when_they_were_made() {
-        let dated = Known::of(&[], false, &[row(&[("due_date", Value::int(5)), ("expires", Value::int(0))])]);
+        let dated = Known::of(&[], false, &[row(&[("dueDate", Value::int(5)), ("expires", Value::int(0))])]);
         let changes = |known: &Known, layout| table(&[]).as_layout(layout, &relations(), known);
-        let due = || "due_date".to_owned();
+        let due = || "dueDate".to_owned();
         assert_eq!(changes(&dated, Layout::Calendar), [Change::Layout(Layout::Calendar), Change::Date(due())]);
         assert_eq!(changes(&dated, Layout::Timeline), [Change::Layout(Layout::Timeline), Change::Date(due()), Change::End(due())]);
         let none = Known::default();
         assert_eq!(changes(&none, Layout::Calendar), [Change::Layout(Layout::Calendar)]);
         assert_eq!(changes(&none, Layout::Timeline), [Change::Layout(Layout::Timeline)]);
+        // A task has a due date before any is set.
+        assert_eq!(changes(&Known::of(&[], true, &[]), Layout::Calendar)[1], Change::Date(due()));
         // A date someone chose stays.
         let chosen = View { date: "expires".into(), ..table(&[]) };
         assert_eq!(chosen.as_layout(Layout::Calendar, &relations(), &dated), [Change::Layout(Layout::Calendar)]);
