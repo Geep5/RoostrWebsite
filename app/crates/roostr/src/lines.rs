@@ -88,16 +88,15 @@ pub(crate) fn paste(paper: &Paper) {
 
 /// The strips beside and under the text: dragging from one picks the blocks it passes, pressing
 /// one puts the caret in the nearest line.
-pub(crate) fn margins(paper: Paper) -> impl IntoElement {
+///
+/// `end` is where the page's last block ends: nothing until that is known, as what lies under the
+/// text would lie over it.
+pub(crate) fn margins(paper: Paper, end: Signal<Option<f32>>) -> impl IntoElement {
     let revision = revisions(&paper.session, || {});
     let of = paper.session.clone();
-    // Where the page's last block ends.
-    let end = computed(move || {
+    effect(move || {
         revision.get();
-        let state = of.state();
-        let doc = state.doc();
-        let last = doc.content().size() - doc.child(doc.child_count() - 1).node_size();
-        of.node_rect(last).map_or(0.0, |b| b.origin.y.0 + b.size.height.0)
+        measure(&of, end);
     });
     let strip = move |paper: &Paper| {
         let (band, press) = (paper.clone(), paper.clone());
@@ -135,15 +134,30 @@ pub(crate) fn margins(paper: Paper) -> impl IntoElement {
             .pointer_events(PointerEvents::BoxNone)
             .child(strip(&paper).left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(LEFT)).label("Left margin"))
             .child(strip(&paper).right(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(RIGHT)))
-            .child(
-                strip(&paper)
-                    .left(px(LEFT))
-                    .right(px(RIGHT))
-                    .top(move || px(end.get() + 2.0))
-                    .bottom(px(0.0))
-                    .label("Under the page"),
-            )
+            .child(when(move || end.with(Option::is_some), {
+                let paper = paper.clone();
+                move || {
+                    strip(&paper)
+                        .left(px(LEFT))
+                        .right(px(RIGHT))
+                        .top(move || px(end.get().unwrap_or_default() + 2.0))
+                        .bottom(px(0.0))
+                        .label("Under the page")
+                }
+            }))
     })
+}
+
+/// Reads again where the page's last block ends. Blocks also move without an edit: the head over
+/// them grows, a picture comes in.
+pub(crate) fn measure(session: &EditorSession, end: Signal<Option<f32>>) {
+    let state = session.state();
+    let doc = state.doc();
+    let last = doc.content().size() - doc.child(doc.child_count() - 1).node_size();
+    let now = session.node_rect(last).map(|b| b.origin.y.0 + b.size.height.0);
+    if end.get_untracked() != now {
+        end.set(now);
+    }
 }
 
 /// The blocks in the box between two points of the page.

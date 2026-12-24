@@ -116,12 +116,13 @@ pub(crate) fn editor(id: &str, read_only: bool) -> impl IntoElement + use<> {
     let next = session.clone();
     // The room the text leaves for the head, which is as tall as its name and its notes make it.
     let room = signal(TALL + crate::cover::room(id).get_untracked());
+    let end = signal(None);
     let editing = |made: AnyElement| (!read_only).then_some(made);
     let above = view()
         .absolute()
         .inset(px(0.0))
         .pointer_events(PointerEvents::BoxNone)
-        .child(editing(lines::margins(paper.clone()).into_element()))
+        .child(editing(lines::margins(paper.clone(), end).into_element()))
         .child(
             view()
                 .absolute()
@@ -172,7 +173,10 @@ pub(crate) fn editor(id: &str, read_only: bool) -> impl IntoElement + use<> {
     let page = view()
         .flex_1()
         .min_h(px(0.0))
-        .on_mouse_move(move |e: &MouseEvent| side.follow(&over, e))
+        .on_mouse_move(move |e: &MouseEvent| {
+            side.follow(&over, e);
+            lines::measure(&over, end);
+        })
         .child(written);
     let page = lines::held(page, paper.clone());
     let page = links::released(page, paper.clone());
