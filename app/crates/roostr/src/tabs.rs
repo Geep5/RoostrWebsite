@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 use roostr_core::State;
 use roostr_core::nav::Route;
 
-use crate::live::{act, read};
+use crate::live::{act, computed, read};
 use crate::more::item;
 use crate::shell::{here_fill, icon, listed, token, tool};
 use crate::tips::tip;

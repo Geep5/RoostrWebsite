@@ -64,5 +64,6 @@ chrono.workspace = true
 [dev-dependencies]
 nsh-engine.workspace = true
 nsh-testing.workspace = true
+parking_lot = "0.12"
 roostr-finder = { workspace = true, features = ["fake"] }
 ureq = { version = "3", default-features = false, features = ["json"] }

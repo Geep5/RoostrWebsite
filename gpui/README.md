@@ -5,7 +5,7 @@ website pages (`/`, `/guide`, `/privacy`, `/office`, `/j`). It is built on
 [Rune](https://github.com/anomalyco/rune), pinned to the `dev` rev `8e3fc8e`
 (`rune` and `rune-kit` in the workspace `Cargo.toml`; Rune is pre-release and
 `dev` only moves forward). The directory keeps its old name, `gpui/`. The
-iPhone app is not part of this workspace on this branch (see iOS below). It
+iPhone app is not built here (see iOS below). It
 runs in one of two modes, the Svelte app's two:
 
 - **Daemon** (the desktop default, the web app's local mode): the glon-odin
@@ -107,7 +107,6 @@ The mode choice is `<config dir>/Roostr/mode` (`localStorage`
 | `roostr-app` | What both front ends run: feature init, the page per route, the object page with its cover (`object_page/cover.rs`: banner, Add/Change cover, Reposition, the generate panel over `roostr_core::cover`'s `cover` / `cover_y` / `cover_request` / `cover_generation` fields) |
 | `roostr` | The desktop app: window, menus |
 | `roostr-web` | roostr.space (wasm): entry point, the website pages before any vault, replica or pairing gate, address-bar routing, the WebGL2 colour fix (`gamma_canvas.rs`), `www/` page template and loader |
-| `roostr-ios` | The iPhone/iPad app. Excluded from the workspace on this branch: it still uses GPUI and ships from `main` until Rune has iOS text input |
 
 ## Architecture
 
@@ -428,10 +427,10 @@ turns it off (`roostr_core::sync_trace`).
 
 ## iOS
 
-The iPhone/iPad app (`crates/roostr-ios`) is excluded from this workspace on
-this branch. It still uses GPUI and keeps shipping from `main` until Rune has
-iOS text input. Its sibling `RoostrIOS` repository (the Xcode host) builds it
-from `main`; see that branch's README for its build steps.
+The iPhone/iPad app is `../app`, which `../app/scripts/ship-ios.sh` builds and
+ships; the sibling `RoostrIOS` repository keeps its build number. It shares
+this workspace's logic crates, `roostr-phone` (replica file, Keychain,
+reminders, links) and `roostr-sheets` (pickers, viewer) among them.
 
 ## Open tabs
 

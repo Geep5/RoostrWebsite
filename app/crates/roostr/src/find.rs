@@ -19,7 +19,7 @@ use roostr_core::types::style;
 use serde_json::json;
 
 use crate::blocks::{Toggles, held};
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::shell::{is_phone, tool};
 
 /// Where a match is, and its text: one entry a place, in the order it is read.

@@ -19,9 +19,10 @@ use roostr_views::bulk;
 use roostr_views::query::{remove_members, row_name};
 
 use crate::chat::panel;
-use crate::live::{act, peek};
+use crate::live::{act, computed, peek};
 use crate::props::{Bulk, Cell, Pick, editor, faint, menu_row, picks, plain, popped, types_of};
 use crate::settings::says;
+use crate::shell::{is_phone, touch};
 use crate::table::{Shown, open, tick_box};
 
 /// The rows picked, in the order they were.
@@ -65,7 +66,7 @@ impl Picked {
         }
     }
 
-    fn flip(self, id: &str) {
+    pub(crate) fn flip(self, id: &str) {
         self.from.set(id.to_owned());
         self.ids.update(|p| match p.iter().position(|i| i == id) {
             Some(at) => drop(p.remove(at)),
@@ -115,24 +116,54 @@ impl Picked {
 pub(crate) struct Menu {
     pub picked: Picked,
     at: Signal<Option<Point<Points>>>,
+    /// On a phone it is a sheet.
+    sheet: Signal<bool>,
 }
 
 impl Menu {
     pub(crate) fn new(picked: Picked) -> Self {
-        Self { picked, at: signal(None) }
+        Self { picked, at: signal(None), sheet: signal(false) }
     }
 
     pub(crate) fn open(self, id: &str, at: Point<Points>) {
         if !untracked(|| self.picked.has(id)) {
             self.picked.only(vec![id.to_owned()]);
         }
+        if untracked(is_phone) {
+            return self.sheet.set(true);
+        }
         self.at.set(Some(at));
+    }
+
+    /// `el`, on which a finger that rests opens the menu of the row `id`: nothing can be right-clicked
+    /// there.
+    pub(crate) fn rested(self, el: View, id: &str) -> View {
+        if !untracked(touch) {
+            return el;
+        }
+        let id = id.to_owned();
+        el.on_long_press(move |e: &PressEvent| self.open(&id, e.page_position))
+    }
+
+    /// The finger that opened it went on to drag what it was on.
+    pub(crate) fn close(self) {
+        if self.at.with_untracked(Option::is_some) || self.sheet.get_untracked() {
+            self.at.set(None);
+            self.sheet.set(false);
+            self.picked.none();
+        }
     }
 
     /// Where it shows. `holds`: the view is a collection, whose rows can be taken out of it.
     pub(crate) fn shown(self, view_id: Rc<str>, holds: bool) -> impl IntoElement {
-        let Self { picked, at } = self;
-        dynamic(move || {
+        let Self { picked, at, sheet } = self;
+        let of = view_id.clone();
+        let under = popped(sheet, view(), move || {
+            menu(of.clone(), picked, holds, Rc::new(move || {
+                sheet.try_set(false);
+            }))
+        });
+        let over = dynamic(move || {
             let point = at.get()?;
             let bounds = Bounds { origin: point, size: Size { width: px(1.0), height: px(1.0) } };
             let id = view_id.clone();
@@ -147,16 +178,21 @@ impl Menu {
                         at.try_set(None);
                     }))))
             }))
-        })
+        });
+        view().child(over).child(view().absolute().size(px(0.0)).overflow_hidden().child(under))
     }
 }
 
-/// A row's box: shown on a picked row, and on the one under the pointer.
+/// A row's box: shown on a picked row, and on the one under the pointer (the row is a `group`).
 pub(crate) fn pick_box(id: String, name: String, picked: Picked, shown: Signal<Shown>) -> View {
     let of = id.clone();
     let on = computed(move || picked.has(&of));
+    let opacity = move || match () {
+        _ if on.get() => 1.0_f32,
+        _ if crate::shell::touch() || picked.any() => 0.5,
+        _ => 0.0,
+    };
     spot(format!("Pick {name}"))
-        .group()
         .items_center()
         .justify_center()
         .on_press(move |e: &PressEvent| {
@@ -166,7 +202,7 @@ pub(crate) fn pick_box(id: String, name: String, picked: Picked, shown: Signal<S
         })
         .child(
             view()
-                .opacity(move || if on.get() { 1.0_f32 } else if crate::shell::touch() { 0.5 } else { 0.25 })
+                .opacity(opacity)
                 .group_hover(|s| s.opacity(1.0))
                 .child(tick_box(move || on.get())),
         )
@@ -390,7 +426,7 @@ fn edit(ids: Rc<Vec<String>>, rel: Rc<RelationDef>, at: Signal<At>, trouble: Sig
         object,
         rel,
         locked: false,
-        opened: false,
+        opened: None,
         bulk: Some(bulk),
     };
     view().child(back).child(view().px(px(10.0)).py(px(6.0)).child(dynamic(move || {

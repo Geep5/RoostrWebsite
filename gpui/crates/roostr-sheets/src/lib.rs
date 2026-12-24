@@ -1,4 +1,4 @@
-//! The iPhone's own sheets, for both iPhone apps (`roostr-ios` and the NSH app).
+//! The iPhone's own sheets, for the iPhone app (`app/`).
 //!
 //! - [`pickers`]: the photo library, camera and Files behind "add a file".
 //! - [`open`]: a file in the system's viewer, which also plays sound and video.

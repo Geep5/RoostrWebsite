@@ -9,24 +9,13 @@ use roostr_rt::Task;
 use serde_json::json;
 
 use crate::types::{Fields, Object, QueryRow, Value, field_str};
-use crate::{State, api};
+use crate::{State, api, views};
 
 fn str_items(v: Option<&Value>) -> Vec<&str> {
     v.map(|v| {
         v.items()
             .iter()
             .filter_map(|i| i.as_str())
-            .filter(|s| !s.is_empty())
-            .collect()
-    })
-    .unwrap_or_default()
-}
-
-fn map_keys(v: Option<&Value>) -> Vec<&str> {
-    v.map(|v| {
-        v.items()
-            .iter()
-            .filter_map(|i| i.entries()?.get("key")?.as_str())
             .filter(|s| !s.is_empty())
             .collect()
     })
@@ -103,10 +92,7 @@ pub fn deletion_blocker(def: &Object, s: &mut State) -> Task<Result<String>> {
                     return Ok(format!("Used by query “{}”", row_name(&r)));
                 }
             } else if !key.is_empty()
-                && (map_keys(r.fields.get("viewFilters")).contains(&key.as_str())
-                    || map_keys(r.fields.get("viewSorts")).contains(&key.as_str())
-                    || field_str(&r.fields, "viewGroupKey") == key
-                    || field_str(&r.fields, "viewDateKey") == key)
+                && views::each(&r.fields).any(|view| views::uses(view, &key))
             {
                 return Ok(format!("Used by query “{}”", row_name(&r)));
             }

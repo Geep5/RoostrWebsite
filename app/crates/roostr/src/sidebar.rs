@@ -2,6 +2,7 @@
 //! space's types and its properties. All of it is one list, so only the lines on screen are made.
 //! A wide window has it as its sidebar, a phone as the space's home.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -22,7 +23,7 @@ use roostr_views::pinned::{
 };
 use roostr_views::query::{find_rel, row_icon, row_name};
 
-use crate::live::{act, later, peek, read};
+use crate::live::{act, computed, later, peek, read};
 use crate::palette::{self, Palette};
 use crate::props::{menu_row, popped};
 use crate::shell::{card, icon, listed, tool};
@@ -425,7 +426,7 @@ fn draw(line: Line, shown: Shown) -> AnyElement {
             let carried = Carried::Record { pin: pin.clone(), id: id.clone() };
             dropping(
                 row.drag_value(DragValue::new(carried)).drag_preview(ghost(entry.icon, entry.name)),
-                move |c| matches!(c, Carried::Record { pin: p, .. } if *p == pin),
+                move |c: &Carried| matches!(c, Carried::Record { pin: p, .. } if *p == pin),
                 move |c, below| {
                     if let Carried::Record { pin, id: moved } = c {
                         reorder(&pin, &moved, &id, below, holds);
@@ -549,36 +550,53 @@ pub(crate) fn ghost(sign: String, name: String) -> impl IntoElement {
 }
 
 /// `row`, taking what `takes` says; a line shows whether it lands above or below.
-pub(crate) fn dropping(row: View, takes: impl Fn(&Carried) -> bool + 'static, put: impl Fn(Carried, bool) + 'static) -> View {
+pub(crate) fn dropping<T: Any + Clone>(row: View, takes: impl Fn(&T) -> bool + 'static, put: impl Fn(T, bool) + 'static) -> View {
+    landing(row, false, takes, put)
+}
+
+/// `item` of a list, or of a line when `across`, taking what `takes` says; a mark shows on which
+/// side of it that lands, and `put` hears whether it is the far one.
+pub(crate) fn landing<T: Clone + 'static>(
+    item: View,
+    across: bool,
+    takes: impl Fn(&T) -> bool + 'static,
+    put: impl Fn(T, bool) + 'static,
+) -> View {
     let side = signal(None::<bool>);
-    let below = |e: &DragEvent| e.position.y.0 > e.size.height.0 / 2.0;
-    let mark = move |at: bool| {
-        view()
+    let past = move |e: &DragEvent| match across {
+        true => e.position.x.0 > e.size.width.0 / 2.0,
+        false => e.position.y.0 > e.size.height.0 / 2.0,
+    };
+    let mark = move |far: bool| {
+        let mark = view()
             .absolute()
-            .left(px(10.0))
-            .right(px(10.0))
-            .h(px(2.0))
             .rounded(px(1.0))
             .bg(|| theme().primary)
-            .opacity(move || if side.get() == Some(at) { 1.0_f32 } else { 0.0 })
+            .opacity(move || if side.get() == Some(far) { 1.0_f32 } else { 0.0 });
+        match (across, far) {
+            (true, false) => mark.top_0().bottom_0().w(px(2.0)).left(px(-9.0)),
+            (true, true) => mark.top_0().bottom_0().w(px(2.0)).right(px(-9.0)),
+            (false, false) => mark.left(px(10.0)).right(px(10.0)).h(px(2.0)).top(px(-1.0)),
+            (false, true) => mark.left(px(10.0)).right(px(10.0)).h(px(2.0)).bottom(px(-1.0)),
+        }
     };
     view()
-        .can_drop(move |v: &DragValue| v.downcast_ref::<Carried>().is_some_and(&takes))
+        .can_drop(move |v: &DragValue| v.downcast_ref::<T>().is_some_and(&takes))
         .on_drag_over(move |e: &DragEvent| {
-            if side.get_untracked() != Some(below(e)) {
-                side.set(Some(below(e)));
+            if side.get_untracked() != Some(past(e)) {
+                side.set(Some(past(e)));
             }
         })
         .on_drag_leave(move |_: &DragEvent| side.set(None))
         .on_drop(move |e: &DragEvent| {
             side.set(None);
-            if let Some(carried) = e.value.downcast_ref::<Carried>() {
-                put(carried.clone(), below(e));
+            if let Some(carried) = e.value.downcast_ref::<T>() {
+                put(carried.clone(), past(e));
             }
         })
-        .child(row)
-        .child(mark(false).top(px(-1.0)))
-        .child(mark(true).bottom(px(-1.0)))
+        .child(item)
+        .child(mark(false))
+        .child(mark(true))
 }
 
 fn pin(id: String, open: Option<bool>, cover: Option<Cover>, Shown { size, folds, .. }: Shown) -> impl IntoElement {
@@ -614,7 +632,7 @@ fn pin(id: String, open: Option<bool>, cover: Option<Cover>, Shown { size, folds
         .child(text(name).text_size(px(size.text)).font_weight(FontWeight::MEDIUM).number_of_lines(1).flex_1())
         .drag_value(DragValue::new(Carried::Pin(id)))
         .drag_preview(ghost(sign, called));
-    dropping(row, |c| matches!(c, Carried::Pin(_)), move |c, below| {
+    dropping(row, |c: &Carried| matches!(c, Carried::Pin(_)), move |c, below| {
         if let Carried::Pin(moved) = c {
             act(|s| {
                 if let Some(space) = s.store.space(s.nav.space()).cloned() {

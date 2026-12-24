@@ -8,7 +8,7 @@ use roostr_core::types::{QueryRow, field_str};
 use roostr_core::{lite, lite_ui};
 use roostr_props::meta;
 
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::props::{Pick, picks, popped};
 use crate::table::{follow_commits, open};
 

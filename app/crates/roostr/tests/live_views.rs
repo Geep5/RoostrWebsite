@@ -48,8 +48,14 @@ fn a_type_s_records_are_named_in_place_and_start_from_a_template() {
             assert_eq!(made()[0]["fields"]["name"], text("Named here (throwaway)"));
             app.press_key("escape").unwrap();
 
-            app.press("label:New from a template").unwrap();
-            app.wait_for("Blank").unwrap();
+            until(&mut app, "its template known", |app| {
+                app.press("label:New from a template").unwrap();
+                let known = app.screen().count("text:Gizmo start (throwaway)").unwrap() > 1;
+                if !known {
+                    app.press_key("escape").unwrap();
+                }
+                known
+            });
             // The menu is drawn last; the sidebar lists it too.
             let last = app.screen().count("text:Gizmo start (throwaway)").unwrap() - 1;
             app.press(&format!("text:Gizmo start (throwaway) >> nth={last}")).unwrap();

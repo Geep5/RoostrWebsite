@@ -1,188 +1,284 @@
-//! A view's controls: its layout, its filters, its sorts, the properties it shows, and New.
+//! What stands over a view: what the query shows, the views' names, and the buttons for search,
+//! filters, sorts, settings and New.
 
 use std::rc::Rc;
 
 use nsh_base::{button, input, theme};
 use nsh_core::prelude::*;
 use roostr_core::objects::{object_icon, relation_emoji, type_icon};
-use roostr_core::relations::{create_relation, object_space_id};
-use roostr_core::types::{ObjectSummary, RelationDef, Value, is_system_type};
-use roostr_core::{State, api};
-use roostr_props::rows::allowed_type_keys;
+use roostr_core::relations::{format_glyph, object_space_id};
+use roostr_core::types::{ObjectSummary, RelationDef};
+use roostr_core::{Fields, State, api};
 use roostr_views::bulk;
-use roostr_views::config::{
-    self, Col, DEFAULT_WIDTH, FilterRule, SortRule, condition_of, conditions_for, filter_format,
-    filter_keys, label_of, multi_value, needs_value, option_color, options_for,
-};
-use roostr_views::create::add_to_view;
-use roostr_views::query::{DataViewKind, addable, link_name, scoped_relations, type_name};
+use roostr_views::config::{self, label_of};
+use roostr_views::create::add_with;
+use roostr_views::query::{DataViewKind, addable, type_name};
+use roostr_views::templates::Template;
+use roostr_views::view::Layout;
 
-use crate::live::{act, peek, read};
-use crate::props::{Pick, day_picker, faint, formats, menu_row, picks, plain, popped};
-use crate::rows::finished;
+use crate::live::{act, computed, peek, read};
+use crate::props::{Pick, menu_row, picks, plain, popped, popped_at};
+use crate::rows::{self, Picked, finished};
 use crate::settings::{hint, says};
-use crate::table::{Entry, Spec, getting, mark, open, pill};
-use crate::templates;
-use crate::shell::words;
-
-const LAYOUTS: [(&str, &str, &str); 4] =
-    [("table", "▤", "Table"), ("kanban", "▥", "Board"), ("calendar", "🗓️", "Calendar"), ("gallery", "▦", "Gallery")];
+use crate::shell::{is_phone, touch, words};
+use crate::signs::{Sign, sign};
+use crate::table::{Entry, getting, mark, open};
+use crate::view_settings::{self, leads};
+use crate::views_bar::{self, Asked, back, look, rule, side, title, tool};
+use crate::{filters, sorts, templates};
 
 /// As wide as a menu wants to be, or as the window leaves it.
 pub(crate) fn room(width: f32) -> Length {
     px(width.min(window().width.0 - 24.0)).into()
 }
 
-/// The view whose controls these are.
-#[derive(Clone)]
-struct Of {
-    id: Rc<str>,
-    spec: Memo<Option<Spec>>,
-    relations: Memo<Vec<RelationDef>>,
-}
-
-impl Of {
-    fn new(id: Rc<str>, spec: Memo<Option<Spec>>) -> Self {
-        let of = id.clone();
-        let relations = computed(move || read(|s| s.store.object(&of).map(|o| scoped_relations(s, &o)).unwrap_or_default()));
-        Self { id, spec, relations }
-    }
-
-    /// The space it is in; a type Roostr brings is in whichever is open.
-    fn space(&self) -> String {
-        peek(|s| {
-            let own = s.store.object(&self.id).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default();
-            if own.is_empty() { s.nav.space().to_owned() } else { own }
-        })
-    }
-
-    fn set(&self, key: &str, value: Value) {
-        act(|s| api::note::set_field(&self.id, key, value, s).detach_and_log_err(&s.rt));
-    }
-
-    fn filters(&self) -> Vec<FilterRule> {
-        self.spec.with(|s| s.as_ref().map(|s| s.filters.clone()).unwrap_or_default())
-    }
-
-    fn sorts(&self) -> Vec<SortRule> {
-        self.spec.with(|s| s.as_ref().map(|s| s.sorts.clone()).unwrap_or_default())
-    }
-
-    /// Changes one filter; `None` takes it away.
-    fn refilter(&self, at: usize, f: impl FnOnce(FilterRule) -> Option<FilterRule>) {
-        let mut rules = untracked(|| self.filters());
-        if at < rules.len() {
-            let rule = rules.remove(at);
-            if let Some(rule) = f(rule) {
-                rules.insert(at, rule);
-            }
-            self.set("viewFilters", config::filters_value(&rules));
-        }
-    }
-
-    fn resort(&self, f: impl FnOnce(&mut Vec<SortRule>)) {
-        let mut rules = untracked(|| self.sorts());
-        f(&mut rules);
-        self.set("viewSorts", config::sorts_value(&rules));
-    }
-
-    /// Shows the property `key` or, `on` saying so, hides it; `None` turns it round.
-    fn show(&self, key: String, on: Option<bool>) {
-        let Some(spec) = self.spec.get_untracked() else { return };
-        let mut cols = spec.cols;
-        let at = cols.iter().position(|c| c.key == key);
-        match at {
-            Some(at) if on != Some(true) => drop(cols.remove(at)),
-            None if on != Some(false) => cols.push(Col { key, width: DEFAULT_WIDTH }),
-            _ => return,
-        }
-        self.set("viewRelations", config::columns_value(&cols, spec.name_width));
-    }
-
-    /// What can be sorted by.
-    fn sortable(&self, q: &str) -> Vec<Pick> {
-        let mut out = self.choices(q);
-        if "name".contains(q) {
-            out.insert(0, Pick { id: "name".into(), icon: String::new(), name: "Name".into(), color: None, chosen: false });
-        }
-        out
-    }
-
-    /// What can be filtered and sorted by, as a menu.
-    fn choices(&self, q: &str) -> Vec<Pick> {
-        self.relations.with(|relations| {
-            let all = filter_keys(relations).into_iter().map(|key| prop(&key, relations, false));
-            all.filter(|p| p.name.to_lowercase().contains(q)).collect()
-        })
-    }
-}
-
-fn prop(key: &str, relations: &[RelationDef], chosen: bool) -> Pick {
+/// The property `key` as a row to pick.
+pub(crate) fn prop(key: &str, relations: &[RelationDef], chosen: bool) -> Pick {
     let icon = match relations.iter().find(|r| r.key == key) {
-        Some(rel) => peek(|s| relation_emoji(&s.store, rel, None, s.nav.space())).unwrap_or_default(),
-        None => String::new(),
+        Some(rel) => peek(|s| relation_emoji(&s.store, rel, None, s.nav.space())).unwrap_or_else(|| format_glyph(&rel.format).to_owned()),
+        None => match key {
+            "name" => "Aa",
+            "type" => "▦",
+            "createdAt" | "updatedAt" => "🗓️",
+            "serving" => "🖥️",
+            "repeat" => "↻",
+            _ => "",
+        }
+        .to_owned(),
     };
     Pick { id: key.to_owned(), icon, name: label_of(relations, key), color: None, chosen }
 }
 
-fn label(line: impl IntoReactive<SharedString>, on: impl Fn() -> bool + 'static) -> impl IntoElement {
-    // They stand in one line, which a phone has just the width for.
-    text(line)
-        .text_size(px(13.0))
-        .px(px(7.0))
-        .text_color(move || if on() { theme().primary } else { theme().muted_foreground })
+/// All that stands over the records of `id`, which `search` looks through.
+pub(crate) fn controls(id: Rc<str>, kind: DataViewKind, search: Signal<String>, picked: Picked, entry: Entry) -> impl IntoElement {
+    let holds = kind == DataViewKind::Collection;
+    let asked = Asked::new();
+    let seen = views_bar::open_view(&id);
+    // A table and a list stand under a line.
+    let lined = computed(move || seen.with(|v| matches!(v.layout, Layout::Table | Layout::List)));
+    let (bar, about) = (id.clone(), id.clone());
+    let chosen = id.clone();
+    let buttons = id.clone();
+    view()
+        .px(crate::shell::margin)
+        .child(what(about, kind, entry))
+        .child(
+            view()
+                .min_h(|| px(if is_phone() { 52.0 } else { 58.0 }))
+                .flex_row()
+                .items_center()
+                .border_b_1()
+                .border_color(move || if lined.get() { theme().border } else { theme().border.opacity(0.0) })
+                .child(when(move || picked.any(), move || rows::bar(chosen.clone(), picked, holds)).otherwise(move || {
+                    line(buttons.clone(), kind, search, entry, asked)
+                })),
+        )
+        .child(filters::bar(bar))
 }
 
-pub(crate) fn controls(id: String, kind: DataViewKind, spec: Memo<Option<Spec>>, entry: Entry) -> impl IntoElement {
-    let id: Rc<str> = id.into();
-    let of = Of::new(id.clone(), spec);
-    let (layout, filter, sort, fields) = (signal(false), signal(false), signal(false), signal(false));
-    let (a, b, c, d) = (of.clone(), of.clone(), of.clone(), of.clone());
-    let (nf, ns) = (of.clone(), of.clone());
-    let filters = computed(move || nf.filters().len());
-    let sorts = computed(move || ns.sorts().len());
-    let counted = |name: &'static str, n: Memo<usize>| {
-        move || SharedString::from(if n.get() == 0 { name.to_owned() } else { format!("{name} {}", n.get()) })
+/// What a query shows or a type starts from, and how many records there are.
+fn what(id: Rc<str>, kind: DataViewKind, entry: Entry) -> impl IntoElement {
+    let count = move || {
+        SharedString::from(entry.shown.with(|r| match (r.0.asked, r.0.loaded.total) {
+            (false, _) => String::new(),
+            (true, 1) => "1 object".to_owned(),
+            (true, n) => format!("{n} objects"),
+        }))
     };
     let first = match kind {
-        DataViewKind::Query => Some(kinds(id.clone()).into_element()),
-        DataViewKind::Collection => Some(adding(id.clone()).into_element()),
-        DataViewKind::Type => Some(templates::gallery(id.clone()).into_element()),
+        DataViewKind::Query => Some(kinds(id).into_element()),
+        DataViewKind::Collection => None,
+        DataViewKind::Type => Some(templates::gallery(id).into_element()),
     };
-    let new = id.clone();
     view()
         .flex_row()
-        .flex_wrap()
-        // Beside open columns the page is narrow: what has no room goes under the rest.
-        .flex_shrink(1.0)
         .items_center()
+        .gap(px(10.0))
+        .min_h(px(28.0))
         .child(first)
-        .child(popped(layout, label("Layout", || false), move || layouts(a.clone())))
-        .child(popped(filter, label(counted("Filter", filters), move || filters.get() > 0), move || filter_rules(b.clone())))
-        .child(popped(sort, label(counted("Sort", sorts), move || sorts.get() > 0), move || sort_rules(c.clone())))
-        .child(popped(fields, label("Properties", || false), move || shown_props(d.clone())))
-        .child(
-            button()
-                .ml(px(6.0))
-                .px(px(12.0))
-                .h(px(26.0))
-                .justify_center()
-                .rounded(px(7.0))
-                .bg(|| theme().primary)
-                .on_press(move || {
-                    // A table takes the name in place; cards have no line to type it in.
-                    if spec.with_untracked(|s| s.as_ref().is_some_and(|s| s.layout == "table")) {
-                        entry.begin();
-                    } else {
-                        make_and_open(&new, kind, None, entry.trouble);
-                    }
-                })
-                .child(text("New").text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(|| theme().primary_foreground)),
-        )
-        .child(templates::choice(id.clone(), kind, move |template| make_and_open(&id, kind, Some(template), entry.trouble)))
+        .child(text(count).text_size(px(12.5)).text_color(|| theme().muted_foreground))
 }
 
-/// Makes a record the view would show: named, and from a template (`None`: the usual one,
+/// The views' names and, on the right, the buttons.
+fn line(id: Rc<str>, kind: DataViewKind, search: Signal<String>, entry: Entry, asked: Asked) -> impl IntoElement {
+    let finding = signal(false);
+    let looking = computed(move || finding.get() || search.with(|q| !q.is_empty()));
+    let fixed = views_bar::fixed(&id);
+    let (names, settings, new) = (id.clone(), id.clone(), id.clone());
+    // A phone has room for these two only once they say something, and no search beside them;
+    // its settings have both.
+    let phone = computed(is_phone);
+    let (seen, filter, sort) = (views_bar::open_view(&id), id.clone(), id);
+    let filtered = computed(move || !phone.get() || !looking.get() && seen.with(|v| !v.filters.is_empty()));
+    let sorted = computed(move || !phone.get() || !looking.get() && seen.with(|v| !v.sorts.is_empty()));
+    view()
+        .flex_1()
+        .flex_row()
+        .items_center()
+        .gap(px(16.0))
+        .child(when(move || !(phone.get() && looking.get()), move || views_bar::names(names.clone(), asked)))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(|| px(if touch() { 0.0 } else { 4.0 }))
+                .flex_grow(move || if phone.get() && looking.get() { 1.0_f32 } else { 0.0 })
+                .child(when(move || looking.get(), move || find(search, finding)).otherwise(move || {
+                    tool(Sign::Search, "Search", || false).label("Search this view").on_press(move || finding.set(true))
+                }))
+                .child(when(move || filtered.get(), move || {
+                    filters::control(filter.clone(), |on: Memo<bool>| look(Sign::Filter, move || on.get()))
+                }))
+                .child(when(move || sorted.get(), move || {
+                    sorts::control(sort.clone(), |on: Memo<bool>| look(Sign::Sort, move || on.get()))
+                }))
+                .child(when(move || !fixed.get(), move || {
+                    let (settings, new) = (settings.clone(), new.clone());
+                    effect(move || {
+                        // Asked for the name once, not each time after.
+                        if !asked.open.get() {
+                            spawn(async move { asked.naming.set(false) });
+                        }
+                    });
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .child(popped_at(asked.open, Align::Center, tool(Sign::Settings, "View settings", || false), move || {
+                            view_settings::menu(settings.clone(), kind, asked)
+                        }))
+                        .child(start(new, kind, entry))
+                })),
+        )
+}
+
+/// The search field, for as long as it says something or has the caret.
+fn find(search: Signal<String>, finding: Signal<bool>) -> impl IntoElement {
+    let stop = move || {
+        search.set(String::new());
+        finding.set(false);
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .flex_1()
+        .h(side)
+        .px(px(4.0))
+        .rounded(px(6.0))
+        .bg(|| theme().muted)
+        .child(sign(Sign::Search, 20.0, || theme().muted_foreground))
+        .child(
+            input()
+                .value(move || search.get())
+                .on_change(move |q: &str| search.set(q.to_owned()))
+                .on_key_press(move |key: &str| {
+                    if key == "Escape" {
+                        stop();
+                    }
+                })
+                .on_blur(move || finding.set(false))
+                // Not when it comes back with what was looked for before.
+                .auto_focus(finding.get_untracked())
+                .placeholder("Search")
+                .label("Search this view")
+                .text_size(|| words(13.0))
+                .text_color(|| theme().foreground)
+                .px(px(4.0))
+                .w(px(120.0))
+                .flex_grow(|| if is_phone() { 1.0_f32 } else { 0.0 }),
+        )
+        .child(
+            button()
+                .accessibility_label("Stop searching")
+                .h(side)
+                .w(|| px(if touch() { 40.0 } else { 20.0 }))
+                .items_center()
+                .justify_center()
+                .on_press(stop)
+                .child(sign(Sign::Cross, 16.0, || theme().muted_foreground)),
+        )
+}
+
+/// New, and beside it what it makes.
+fn start(id: Rc<str>, kind: DataViewKind, entry: Entry) -> impl IntoElement {
+    let opened = signal(false);
+    // Known before the menu opens, so its rows don't move under the pointer.
+    let all = templates::listed(view_settings::type_made(id.clone(), kind));
+    let half = || view().h(px(28.0)).justify_center().bg(|| theme().primary);
+    let arrow = view()
+        .label("New from a template")
+        .tooltip(crate::tips::tip("Templates and more"))
+        .h(side)
+        .w(|| px(if touch() { 40.0 } else { 24.0 }))
+        .justify_center()
+        .child(half().ml(px(1.0)).items_center().rounded_r(px(14.0)).child(sign(Sign::Down, 16.0, || theme().primary_foreground)));
+    view()
+        .flex_row()
+        .items_center()
+        .ml(px(6.0))
+        .child(
+            button().h(side).justify_center().on_press(move || entry.begin()).child(
+                half().pl(px(12.0)).pr(px(8.0)).rounded_l(px(14.0)).child(
+                    text("New").text_size(px(14.0)).font_weight(FontWeight::MEDIUM).text_color(|| theme().primary_foreground),
+                ),
+            ),
+        )
+        .child(popped_at(opened, Align::End, arrow, move || starts(id.clone(), kind, entry, opened, all)))
+}
+
+/// The page of New's menu that shows.
+#[derive(Clone, Copy, PartialEq)]
+enum At {
+    Top,
+    Existing,
+    Type,
+    Template,
+}
+
+/// What New can start as, and what it does by itself in this view.
+fn starts(id: Rc<str>, kind: DataViewKind, entry: Entry, opened: Signal<bool>, all: Signal<Vec<Template>>) -> impl IntoElement {
+    let at = signal(At::Top);
+    dynamic(move || {
+        let id = id.clone();
+        let home = move || at.set(At::Top);
+        let page = at.get();
+        Some(untracked(|| match page {
+            At::Top => view().child(from(id.clone(), kind, entry, opened, all)).child(rule()).child(usual(id, kind, at)).into_element(),
+            At::Existing => view().child(back("Existing object", home)).child(existing(id)).into_element(),
+            At::Type => view().child(back("Default type", home)).child(view_settings::default_type(id, home)).into_element(),
+            At::Template => view().child(back("Default template", home)).child(view_settings::default_template(id, kind, home)).into_element(),
+        }))
+    })
+}
+
+/// Blank, or one of the templates: a press makes a record of it.
+fn from(id: Rc<str>, kind: DataViewKind, entry: Entry, opened: Signal<bool>, all: Signal<Vec<Template>>) -> impl IntoElement {
+    let row = move |template: Option<String>, name: String| {
+        let id = id.clone();
+        menu_row(move || {
+            opened.set(false);
+            make_and_open(&id, kind, Some(template.clone()), entry.trouble);
+        })
+        .child(plain(name).number_of_lines(1))
+        .into_element()
+    };
+    view().child(title("New from")).child(dynamic(move || {
+        let mut rows = vec![row(None, "Blank".to_owned())];
+        rows.extend(all.with(|all| all.iter().map(|t| row(Some(t.id.clone()), templates::named(t))).collect::<Vec<_>>()));
+        Some(view().child(rows))
+    }))
+}
+
+fn usual(id: Rc<str>, kind: DataViewKind, at: Signal<At>) -> impl IntoElement {
+    let of = id.clone();
+    view()
+        .child((kind == DataViewKind::Collection).then(|| leads("Existing object", String::new, move || at.set(At::Existing))))
+        .child(view_settings::typed_here(&id, kind).then(|| {
+            leads("Default type", move || view_settings::default_type_name(&of), move || at.set(At::Type))
+        }))
+        .child(leads("Default template", view_settings::template_name(id, kind), move || at.set(At::Template)))
+}
+
+/// Makes a record the open view would show: named, and from a template (`None`: the usual one,
 /// `Some(None)`: none). `done` gets its id, or none for one that opens by itself.
 pub(crate) fn make(
     id: &str,
@@ -191,9 +287,21 @@ pub(crate) fn make(
     template: Option<Option<String>>,
     done: impl Fn(anyhow::Result<Option<String>>) + 'static,
 ) {
+    make_with(id, kind, name, template, Fields::new(), done);
+}
+
+/// [`make`], with `own` for where in the view it is made: a board's column, a day.
+pub(crate) fn make_with(
+    id: &str,
+    kind: DataViewKind,
+    name: String,
+    template: Option<Option<String>>,
+    own: Fields,
+    done: impl Fn(anyhow::Result<Option<String>>) + 'static,
+) {
     let made = act(|s| {
-        let object = s.store.object(id)?;
-        Some(add_to_view(&object, kind, name, template, s))
+        let object = views_bar::shown(id, s)?;
+        Some(add_with(&object, kind, name, template, own, s))
     });
     if let Some(made) = made {
         let made = finished(made);
@@ -201,7 +309,7 @@ pub(crate) fn make(
     }
 }
 
-fn make_and_open(id: &str, kind: DataViewKind, template: Option<Option<String>>, trouble: Signal<String>) {
+pub(crate) fn make_and_open(id: &str, kind: DataViewKind, template: Option<Option<String>>, trouble: Signal<String>) {
     make(id, kind, String::new(), template, move |made| match made {
         Ok(Some(record)) => open(record),
         Ok(None) => {}
@@ -232,7 +340,14 @@ fn kinds(id: Rc<str>) -> impl IntoElement {
             _ => all.iter().map(|k| k.2.as_str()).collect::<Vec<_>>().join(", "),
         }))
     };
-    popped(opened, label(named, move || shown.with(|k| !k.is_empty())), move || {
+    let sign_ = view()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .h(|| px(if touch() { 40.0 } else { 24.0 }))
+        .child(text(named).text_size(px(12.5)).number_of_lines(1).flex_shrink(1.0).text_color(|| theme().muted_foreground))
+        .child(sign(Sign::Down, 16.0, || theme().muted_foreground));
+    popped(opened, sign_, move || {
         let id = id.clone();
         let save = move |keys: Vec<String>| {
             act(|s| api::note::set_field(&id, "setOf", config::sources_value(&keys), s).detach_and_log_err(&s.rt));
@@ -272,438 +387,48 @@ fn kinds(id: Rc<str>) -> impl IntoElement {
 }
 
 /// Puts objects the space has in the collection, one after another.
-fn adding(id: Rc<str>) -> impl IntoElement {
-    popped(signal(false), label("+ Add object", || false), move || {
-        let (of, to) = (id.clone(), id.clone());
-        let trouble = signal(String::new());
-        let space = peek(|s| s.store.object(&id).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default());
-        let all = move |q: &str| {
-            read(|s| {
-                let Some(collection) = s.store.object(&of) else { return Vec::new() };
-                let named = |o: &&ObjectSummary| o.name.to_lowercase().contains(q);
-                let pick = |o: &ObjectSummary| Pick {
-                    id: o.id.clone(),
-                    icon: object_icon(&s.store, &o.icon, &o.type_key, &o.channel_id),
-                    name: if o.name.is_empty() { "Untitled".to_owned() } else { o.name.clone() },
-                    color: None,
-                    chosen: false,
-                };
-                addable(&collection, s).into_iter().filter(named).map(pick).collect()
-            })
-        };
-        let add = move |p: Pick| {
-            let added = peek(|s| bulk::add_to(to.to_string(), vec![p.id], s));
-            spawn(async move { trouble.set(added.await.err().map(|why| why.to_string()).unwrap_or_default()) });
-        };
-        view().child(picks(all, add, None)).child(getting(space)).child(says(trouble, true))
-    })
-}
-
-fn layouts(of: Of) -> impl IntoElement {
-    let spec = of.spec;
-    let now = computed(move || spec.with(|s| s.as_ref().map(|s| s.layout.clone()).unwrap_or_default()));
-    let rows = LAYOUTS.map(|(key, sign, name)| {
-        let of = of.clone();
-        menu_row(move || {
-            of.set("viewType", Value::string(key));
-            // A board needs something to group by.
-            let grouped = of.spec.with_untracked(|s| s.as_ref().is_some_and(|s| !s.group.is_empty()));
-            if key == "kanban" && !grouped {
-                let first = of.relations.with_untracked(|r| groupings(r).into_iter().next().map(|r| r.key.clone()));
-                if let Some(first) = first {
-                    of.set("viewGroupKey", Value::string(first));
-                }
-            }
-        })
-        .child(plain(format!("{sign}  {name}")).flex_1())
-        .child(when(move || now.with(|n| n == key), || plain("✓")))
-        .into_element()
-    });
-    let by = of.clone();
+fn existing(id: Rc<str>) -> impl IntoElement {
+    let (of, to) = (id.clone(), id.clone());
     let trouble = signal(String::new());
-    view().child(rows.into_iter().collect::<Vec<_>>()).child(says(trouble, true)).child(dynamic(move || {
-        let (field, title) = match now.get().as_str() {
-            "kanban" => ("viewGroupKey", "Group by"),
-            "calendar" => ("viewDateKey", "Show by"),
-            _ => return None,
-        };
-        let of = by.clone();
-        let (choices, space) = (by.clone(), by.space());
-        let board = field == "viewGroupKey";
-        let all = move |q: &str| {
-            let on = choices.spec.with(|s| s.as_ref().map(|s| if board { s.group.clone() } else { s.date.clone() }).unwrap_or_default());
-            choices.relations.with(|relations| {
-                let mut out: Vec<Pick> = if board {
-                    groupings(relations).into_iter().map(|r| prop(&r.key, relations, r.key == on)).collect()
-                } else {
-                    let dates = relations.iter().filter(|r| !r.hidden && r.format == "date" && !r.key.ends_with("edDate"));
-                    dates.map(|r| prop(&r.key, relations, r.key == on)).collect()
-                };
-                if !board {
-                    for (key, name) in [("createdDate", "Created date"), ("modifiedDate", "Modified date")] {
-                        out.push(Pick { id: key.into(), icon: "🗓️".into(), name: name.into(), color: None, chosen: on == key });
-                    }
-                }
-                out.retain(|p| p.name.to_lowercase().contains(q));
-                out
-            })
-        };
-        let (what, format) = if board { ("tag property", "tag") } else { ("date property", "date") };
-        let made = of.clone();
-        let new: Rc<dyn Fn(String)> = Rc::new(move |name: String| {
-            let created = act(|s| create_relation(&name, format, &[], &space, s));
-            let made = made.clone();
-            spawn(async move {
-                match created.await {
-                    Ok(rel) => {
-                        trouble.set(String::new());
-                        made.set(field, Value::string(rel.key));
-                    }
-                    Err(why) => trouble.set(why.to_string()),
-                }
-            });
-        });
-        Some(
-            view()
-                .child(text(title).text_size(|| words(11.0)).px(px(8.0)).pt(px(8.0)).text_color(|| theme().muted_foreground))
-                .child(picks(all, move |p| of.set(field, Value::string(p.id)), Some((what.to_owned(), new)))),
-        )
-    }))
+    let space = peek(|s| s.store.object(&id).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default());
+    let all = move |q: &str| {
+        read(|s| {
+            let Some(collection) = s.store.object(&of) else { return Vec::new() };
+            let named = |o: &&ObjectSummary| o.name.to_lowercase().contains(q);
+            let pick = |o: &ObjectSummary| Pick {
+                id: o.id.clone(),
+                icon: object_icon(&s.store, &o.icon, &o.type_key, &o.channel_id),
+                name: if o.name.is_empty() { "Untitled".to_owned() } else { o.name.clone() },
+                color: None,
+                chosen: false,
+            };
+            addable(&collection, s).into_iter().filter(named).map(pick).collect()
+        })
+    };
+    let add = move |p: Pick| {
+        let added = peek(|s| bulk::add_to(to.to_string(), vec![p.id], s));
+        spawn(async move { trouble.set(added.await.err().map(|why| why.to_string()).unwrap_or_default()) });
+    };
+    view().child(picks(all, add, None)).child(getting(space)).child(says(trouble, true))
 }
 
-/// Properties a board can have a column per value of: a status first, then tags, then boxes.
-fn groupings(relations: &[RelationDef]) -> Vec<&RelationDef> {
-    let rank = |r: &&RelationDef| ["status", "tag", "checkbox"].iter().position(|f| *f == r.format);
-    let mut out: Vec<&RelationDef> = relations.iter().filter(|r| !r.hidden && rank(r).is_some()).collect();
-    out.sort_by_key(|r| (rank(r), r.name.to_lowercase()));
-    out
-}
-
-fn cross(name: impl Into<SharedString>, press: impl Fn() + 'static) -> impl IntoElement {
+pub(crate) fn cross(name: impl Into<SharedString>, press: impl Fn() + 'static) -> impl IntoElement {
     let name = name.into();
     let said = name.to_string();
-    button().px(px(6.0)).accessibility_label(name).tooltip(crate::tips::says(move || said.clone())).on_press(press).child(text("×").text_color(|| theme().muted_foreground))
-}
-
-fn filter_rules(of: Of) -> impl IntoElement {
-    let rules = of.clone();
-    let count = computed(move || rules.filters().len());
-    let adding = signal(false);
-    let (rows, add, choices) = (of.clone(), of.clone(), of);
-    view()
-        .w(move || room(430.0))
-        .gap(px(4.0))
-        .child(each(move || (0..count.get()).collect::<Vec<_>>(), |i| *i, move |i, _| filter_row(rows.clone(), i.get_untracked())))
-        .child(popped(adding, text("+ Add filter").text_size(|| words(12.5)).p(px(6.0)).text_color(|| theme().muted_foreground), move || {
-            let (add, choices) = (add.clone(), choices.clone());
-            picks(move |q| choices.choices(q), move |p| {
-                adding.set(false);
-                let mut rules = untracked(|| add.filters());
-                rules.push(add.relations.with_untracked(|r| FilterRule::of(r, p.id)));
-                add.set("viewFilters", config::filters_value(&rules));
-            }, None)
-        }))
-}
-
-fn filter_row(of: Of, at: usize) -> impl IntoElement {
-    let rules = of.clone();
-    let rule = computed(move || rules.filters().get(at).cloned().unwrap_or_default());
-    let relations = of.relations;
-    let (choosing, naming) = (signal(false), signal(false));
-    let (gone, change, other) = (of.clone(), of.clone(), of.clone());
-    let name = move || SharedString::from(relations.with(|r| label_of(r, &rule.get().key)));
-    let says = move || {
-        let chip = relations.with(|r| condition_of(r, &rule.get()).map(|c| c.chip));
-        SharedString::from(chip.unwrap_or("is").to_owned())
-    };
-    // The editor is made again only when what is edited changes, not at each value.
-    let editing = computed(move || {
-        let rule = rule.get();
-        let needs = relations.with(|r| needs_value(r, &rule));
-        needs.then_some((rule.key, rule.condition, rule.quick_option))
-    });
-    view()
-        .flex_row()
+    button()
+        .size(|| px(if touch() { 40.0 } else { 24.0 }))
         .items_center()
-        .gap(px(6.0))
-        .flex_wrap()
-        .min_h(px(32.0))
-        .px(px(6.0))
-        .child(popped(naming, plain(name).number_of_lines(1), move || {
-            let (choices, change) = (other.clone(), other.clone());
-            picks(move |q| choices.choices(q), move |p| {
-                naming.set(false);
-                change.refilter(at, |f| Some(if f.key == p.id { f } else { change.relations.with_untracked(|r| FilterRule::of(r, p.id)) }));
-            }, None)
-        }))
-        .child(popped(choosing, text(says).text_size(|| words(12.5)).text_color(|| theme().primary), move || {
-            let change = change.clone();
-            let conditions = relations.with_untracked(|r| conditions_for(r, &rule.get_untracked().key));
-            let rows: Vec<AnyElement> = conditions
-                .iter()
-                .map(|c| {
-                    let change = change.clone();
-                    menu_row(move || {
-                        choosing.set(false);
-                        change.refilter(at, |mut f| {
-                            // A number of days and a date don't translate.
-                            if f.quick_option != c.quick {
-                                f.value.clear();
-                            }
-                            if !multi_value(c.id) {
-                                f.value.truncate(1);
-                            }
-                            (f.condition, f.quick_option) = (c.id.into(), c.quick.into());
-                            Some(f)
-                        });
-                    })
-                    .child(plain(c.label))
-                    .into_element()
-                })
-                .collect();
-            view().child(rows)
-        }))
-        .child(view().flex_1().min_w(px(90.0)).child(dynamic({
-            let of = of.clone();
-            move || {
-                editing.with(Option::is_some).then(|| {
-                    let (of, _) = (of.clone(), editing.get());
-                    untracked(|| filter_value(of, at, rule))
-                })
-            }
-        })))
-        .child(cross("Remove filter", move || gone.refilter(at, |_| None)))
-}
-
-/// What a filter compares with: options, objects, a day, or what is typed.
-fn filter_value(of: Of, at: usize, rule: Memo<FilterRule>) -> AnyElement {
-    let relations = of.relations;
-    let f = rule.get_untracked();
-    let format = relations.with_untracked(|r| filter_format(r, &f.key));
-    let toggle = {
-        let of = of.clone();
-        move |value: String| {
-            of.refilter(at, |mut f| {
-                match f.value.iter().position(|v| *v == value) {
-                    Some(i) => drop(f.value.remove(i)),
-                    None if multi_value(&f.condition) => f.value.push(value),
-                    None => f.value = vec![value],
-                }
-                Some(f)
-            });
-        }
-    };
-    let options = relations.with_untracked(|r| options_for(r, &f.key));
-    let open = signal(false);
-    if !options.is_empty() {
-        let key = f.key.clone();
-        let colors = key.clone();
-        let sign = dynamic(move || {
-            let on = rule.get().value;
-            let pills = |v: &String| pill(v.clone(), &relations.with(|r| option_color(r, &colors, v)));
-            let pills: Vec<AnyElement> = on.iter().map(pills).collect();
-            if pills.is_empty() { faint("Choose…").into_element() } else { view().flex_row().flex_wrap().gap(px(4.0)).child(pills).into_element() }
-        });
-        return popped(open, sign, move || {
-            let key = key.clone();
-            let all = move |q: &str| {
-                let on = rule.get().value;
-                relations.with(|r| {
-                    let hits = options_for(r, &key).into_iter().filter(|o| o.to_lowercase().contains(q));
-                    hits.map(|o| Pick { id: o.clone(), icon: String::new(), color: Some(option_color(r, &key, &o)), chosen: on.contains(&o), name: o }).collect()
-                })
-            };
-            let toggle = toggle.clone();
-            picks(all, move |p| toggle(p.id), None)
-        })
-        .into_element();
-    }
-    if format == "object" || f.key == "type" {
-        let types = f.key == "type";
-        let named = move |v: &str, s: &State| match types {
-            true => s.store.types.iter().find(|t| t.key == v).map_or_else(|| v.to_owned(), |t| t.name.clone()),
-            false => link_name(&s.store, v),
-        };
-        let sign = dynamic(move || {
-            let names: Vec<String> = read(|s| rule.get().value.iter().map(|v| named(v, s)).collect());
-            Some(if names.is_empty() { faint("Choose…").into_element() } else { plain(names.join(", ")).number_of_lines(1).into_element() })
-        });
-        return popped(open, sign, move || {
-            let (toggle, limit) = (toggle.clone(), f.key.clone());
-            // Only what the property can link.
-            let allowed = move |s: &State| {
-                relations.with(|r| r.iter().find(|r| r.key == limit).map(|r| allowed_type_keys(s, r))).unwrap_or_default()
-            };
-            let all = move |q: &str| {
-                let on = rule.get().value;
-                read(|s| if types { types_named(q, &on, s) } else { objects(q, &on, &allowed(s), s) })
-            };
-            picks(all, move |p| toggle(p.id), None)
-        })
-        .into_element();
-    }
-    let dated = (format == "date" || matches!(f.key.as_str(), "createdAt" | "updatedAt")) && f.quick_option.is_empty();
-    if dated {
-        let day = computed(move || rule.get().value.first().and_then(|v| v.parse::<i64>().ok()).filter(|ms| *ms != 0));
-        return day_picker(signal(false), day, move |ms| of.refilter(at, |f| Some(FilterRule { value: vec![ms.to_string()], ..f })), None).into_element();
-    }
-    let many = multi_value(&f.condition);
-    let relative = !f.quick_option.is_empty();
-    let stored = move || rule.get().value.join(", ");
-    let typed = signal(None::<String>);
-    let keep = Rc::new(move || {
-        let Some(line) = typed.get_untracked() else { return };
-        typed.set(None);
-        let value: Vec<String> = match (many, relative) {
-            (true, _) => line.split(',').map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()).collect(),
-            (false, true) => vec![line.chars().filter(char::is_ascii_digit).collect()],
-            (false, false) => vec![line],
-        };
-        let value = value.into_iter().filter(|v| !v.is_empty()).collect();
-        of.refilter(at, |f| Some(FilterRule { value, ..f }));
-    });
-    let left = keep.clone();
-    let unit = relations.with_untracked(|r| condition_of(r, &f).map(|c| c.unit)).unwrap_or_default();
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .child(
-            input()
-                .value(move || typed.get().unwrap_or_else(stored))
-                .on_change(move |t: &str| typed.set(Some(t.to_owned())))
-                .on_submit(move |_: &str| keep())
-                .on_blur(move || left())
-                .placeholder(if many { "values, with commas" } else { "value" })
-                .label("Filter value")
-                .text_size(|| words(13.0))
-                .text_color(|| theme().foreground)
-                .flex_1()
-                .h(px(24.0)),
-        )
-        .child((!unit.is_empty()).then(|| plain(unit)))
-        .into_element()
+        .justify_center()
+        .accessibility_label(name)
+        .tooltip(crate::tips::says(move || said.clone()))
+        .on_press(press)
+        .child(sign(Sign::Cross, 16.0, || theme().muted_foreground))
 }
 
 /// The open space's types.
-fn types_named(q: &str, on: &[String], s: &State) -> Vec<Pick> {
+pub(crate) fn types_named(q: &str, on: &[String], s: &State) -> Vec<Pick> {
     let space = s.nav.space();
     let here = s.store.types.iter().filter(|t| t.space == space && t.name.to_lowercase().contains(q));
     here.map(|t| Pick { id: t.key.clone(), icon: type_icon(&s.store, &t.key, space), name: t.name.clone(), color: None, chosen: on.contains(&t.key) })
         .collect()
-}
-
-/// The open space's objects of the types `allowed`, of any when it names none.
-fn objects(q: &str, on: &[String], allowed: &[String], s: &State) -> Vec<Pick> {
-    let space = s.nav.space();
-    let fits = |key: &str| if allowed.is_empty() { !is_system_type(key) } else { allowed.iter().any(|k| k == key) };
-    let agents = s.store.agents.iter().filter(|a| a.channel == space && (allowed.is_empty() || fits("agent")));
-    let agents = agents.map(|a| (&a.id, object_icon(&s.store, &a.icon, "agent", space), &a.name));
-    let others = s.store.summaries.iter().filter(|o| o.channel_id == space && fits(&o.type_key));
-    let others = others.map(|o| (&o.id, object_icon(&s.store, &o.icon, &o.type_key, space), &o.name));
-    agents
-        .chain(others)
-        .filter(|(id, _, name)| on.contains(id) || name.to_lowercase().contains(q))
-        .take(60)
-        .map(|(id, icon, name)| Pick { id: id.clone(), icon, name: name.clone(), color: None, chosen: on.contains(id) })
-        .collect()
-}
-
-fn sort_rules(of: Of) -> impl IntoElement {
-    let rules = of.clone();
-    let count = computed(move || rules.sorts().len());
-    let adding = signal(false);
-    let (rows, add, choices) = (of.clone(), of.clone(), of);
-    view()
-        .w(move || room(400.0))
-        .gap(px(2.0))
-        .child(each(move || (0..count.get()).collect::<Vec<_>>(), |i| *i, move |i, _| sort_row(rows.clone(), i.get_untracked())))
-        .child(popped(adding, text("+ Add sort").text_size(|| words(12.5)).p(px(6.0)).text_color(|| theme().muted_foreground), move || {
-            let (add, choices) = (add.clone(), choices.clone());
-            picks(move |q| choices.sortable(q), move |p| {
-                adding.set(false);
-                add.resort(|r| {
-                    r.retain(|r| r.key != p.id);
-                    r.push(SortRule { key: p.id, desc: false, empty_start: false });
-                });
-            }, None)
-        }))
-}
-
-fn sort_row(of: Of, at: usize) -> impl IntoElement {
-    let rules = of.clone();
-    let rule = computed(move || rules.sorts().get(at).cloned().unwrap_or(SortRule { key: String::new(), desc: false, empty_start: false }));
-    let names = of.relations;
-    let naming = signal(false);
-    let (other, turn, empty, up, gone) = (of.clone(), of.clone(), of.clone(), of.clone(), of);
-    let name = move || SharedString::from(names.with(|r| rule.with(|x| if x.key == "name" { "Name".to_owned() } else { label_of(r, &x.key) })));
-    let choice = |says: Box<dyn Fn() -> &'static str>, press: Box<dyn Fn()>| {
-        button().on_press(press).child(text(move || SharedString::from(says())).text_size(|| words(12.5)).text_color(|| theme().primary))
-    };
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .min_h(px(30.0))
-        .px(px(6.0))
-        .child(view().flex_1().min_w(px(0.0)).child(popped(naming, plain(name).number_of_lines(1), move || {
-            let (choices, change) = (other.clone(), other.clone());
-            picks(move |q| choices.sortable(q), move |p| {
-                naming.set(false);
-                change.resort(|r| if let Some(r) = r.get_mut(at) { r.key = p.id });
-            }, None)
-        })))
-        .child(choice(
-            Box::new(move || if rule.with(|r| r.desc) { "↓ Z–A" } else { "↑ A–Z" }),
-            Box::new(move || turn.resort(|r| if let Some(r) = r.get_mut(at) { r.desc = !r.desc })),
-        ))
-        .child(choice(
-            Box::new(move || if rule.with(|r| r.empty_start) { "Empty first" } else { "Empty last" }),
-            Box::new(move || empty.resort(|r| if let Some(r) = r.get_mut(at) { r.empty_start = !r.empty_start })),
-        ))
-        .child((at > 0).then(|| {
-            button()
-                .accessibility_label("Sort by this first")
-                .tooltip(crate::tips::tip("Sort by this first"))
-                .on_press(move || up.resort(|r| if at < r.len() { r.swap(at, at - 1) }))
-                .child(text("⤒").text_color(|| theme().muted_foreground))
-        }))
-        .child(cross("Remove sort", move || gone.resort(|r| if at < r.len() { drop(r.remove(at)) })))
-}
-
-/// The "+" over a table's last column: shows another property, or makes one.
-pub(crate) fn add_column(id: Rc<str>, spec: Memo<Option<Spec>>) -> impl IntoElement {
-    let of = Of::new(id, spec);
-    let sign = view().label("Add column").px(px(10.0)).child(text("+").text_size(px(16.0)).text_color(|| theme().muted_foreground));
-    popped(signal(false), sign, move || shown_props(of.clone()))
-}
-
-/// Which properties the view shows, in order, and a new one by its name.
-fn shown_props(of: Of) -> impl IntoElement {
-    let naming = signal(None::<String>);
-    dynamic(move || {
-        let of = of.clone();
-        Some(match naming.get() {
-            None => untracked(|| chosen_props(of, naming)).into_element(),
-            Some(name) => formats(name, of.space(), move |rel| {
-                of.show(rel.key, Some(true));
-                naming.set(None);
-            })
-            .into_element(),
-        })
-    })
-}
-
-fn chosen_props(of: Of, naming: Signal<Option<String>>) -> impl IntoElement {
-    let choices = of.clone();
-    let all = move |q: &str| {
-        let on: Vec<String> = choices.spec.with(|s| s.as_ref().map(|s| s.cols.iter().map(|c| c.key.clone()).collect()).unwrap_or_default());
-        choices.relations.with(|relations| {
-            let rest = filter_keys(relations).into_iter().filter(|k| !on.contains(k));
-            let rows = on.iter().map(|k| prop(k, relations, true)).chain(rest.map(|k| prop(&k, relations, false)));
-            rows.filter(|p| p.name.to_lowercase().contains(q)).collect()
-        })
-    };
-    let new: Rc<dyn Fn(String)> = Rc::new(move |name| naming.set(Some(name)));
-    picks(all, move |p| of.show(p.id, None), Some(("property".to_owned(), new)))
 }

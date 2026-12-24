@@ -17,7 +17,7 @@ use roostr_props::health::{self, Note};
 use roostr_props::rows::{allowed_type_keys, create_type, object_ids, plain_text, row_label};
 use roostr_views::query::link_name;
 
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::props::{Cell, Pick, faint, named_object, picks, plain, popped, written};
 use crate::settings::{hint, line, quiet, says};
 use crate::shell::{listed, token, touch, words};
@@ -171,7 +171,7 @@ pub(crate) fn links(cell: Cell, fixed: bool) -> impl IntoElement {
     if fixed {
         return view().gap(px(3.0)).child(chips).child(broken);
     }
-    let opened = signal(cell.opened);
+    let opened = signal(cell.opened.is_some());
     let empty = move || linked.with(Vec::is_empty);
     let sign = dynamic(move || if empty() { faint("Empty").into_element() } else { plain("+").into_element() });
     let sign = view().label(format!("Choose {}", row_label(&cell.rel))).child(sign);
@@ -259,7 +259,7 @@ pub(crate) fn machine(cell: Cell, fixed: bool) -> impl IntoElement {
     if fixed {
         return view().child(shown).child(wrong);
     }
-    let opened = signal(cell.opened);
+    let opened = signal(cell.opened.is_some());
     let menu = popped(opened, shown, move || {
         let save = cell.clone();
         let all = move |q: &str| {

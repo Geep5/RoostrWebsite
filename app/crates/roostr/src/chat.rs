@@ -23,7 +23,7 @@ use roostr_core::types::{AgentMessage, Object};
 use roostr_core::{State, StoreEvent, api, guest_agents};
 
 use crate::composer::composer;
-use crate::live::{act, later, peek, read};
+use crate::live::{act, computed, later, peek, read};
 use crate::props::{menu_row, plain, popped};
 use crate::{files, shell::token};
 

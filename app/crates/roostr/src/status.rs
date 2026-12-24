@@ -16,7 +16,7 @@ use roostr_props::credentials::{
 use roostr_rt::Task;
 use serde_json::json;
 
-use crate::live::{act, later, peek, read};
+use crate::live::{act, computed, later, peek, read};
 use crate::props::{plain, popped};
 use crate::settings::{hint, line, quiet, says};
 use crate::table::{one_line, open, pill};

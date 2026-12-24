@@ -11,7 +11,7 @@ use roostr_files::PickedFile;
 use roostr_rt::Task;
 
 use crate::files::{self, Want, picture, upload};
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::props::popped;
 use crate::settings::{field, hint, line, quiet, says};
 use crate::shell::is_phone;

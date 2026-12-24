@@ -5,13 +5,15 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use roostr_core::serving::{MachineRow, fetch_machines};
-use roostr_core::{QueryRow, State, api, repeat_of};
+use roostr_core::{QueryRow, RelationDef, State, api, repeat_of};
 use roostr_rt::Task;
 use serde_json::{Value as Json, json};
 
+use crate::config::{Col, Formula, SortRule};
 use crate::input::ViewInput;
 use crate::query::{body_serving_rules, engine_body, view_sorts_json};
 use crate::rows::{ROW_FIELDS, ServingInfo, serving_match, serving_of, serving_rank};
+use crate::total::{self, Total};
 
 /// What a table asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,12 +48,11 @@ impl Ask {
         let (repeat, serving) = (by("repeat"), by("serving"));
         let sorts = match chosen {
             // The engine can't order by these two: the rows are put in order here.
-            _ if repeat.is_some() || serving.is_some() => view_sorts_json(&[]),
+            _ if repeat.is_some() || serving.is_some() => view_sorts_json(&[], &input.orders),
             Some((key, desc)) => {
-                let dir = if desc { "desc" } else { "asc" };
-                json!([{"key": key, "type": dir, "emptyPlacement": "end"}])
+                view_sorts_json(&[SortRule { key: key.to_owned(), desc, empty_start: false }], &input.orders)
             }
-            None => view_sorts_json(&input.sorts),
+            None => view_sorts_json(&input.sorts, &input.orders),
         };
         let mut fields: Vec<&str> = ROW_FIELDS.to_vec();
         for key in columns.iter().map(String::as_str).chain(repeat.map(|_| "repeat")) {
@@ -120,6 +121,53 @@ impl Ask {
             Ok(out)
         })
     }
+
+    /// What each of `columns` with a formula says of every record of the view, however many of
+    /// them are loaded; by the column's property. The Name column can be among them.
+    pub fn totals(
+        &self,
+        columns: &[&Col],
+        relations: &[RelationDef],
+        s: &mut State,
+    ) -> Task<anyhow::Result<HashMap<String, Total>>> {
+        let asked: Vec<(String, Formula)> = columns
+            .iter()
+            .filter(|c| c.formula != Formula::None)
+            .map(|c| (c.key.clone(), c.formula))
+            .collect();
+        if asked.is_empty() {
+            return Task::ready(Ok(HashMap::new()));
+        }
+        let relations: Vec<RelationDef> =
+            relations.iter().filter(|r| asked.iter().any(|(key, _)| *key == r.key)).cloned().collect();
+        // How many there are, the engine says without sending any.
+        if self.serving_rules.is_empty() && asked.iter().all(|(_, f)| *f == Formula::Count) {
+            let count = api::query(engine_body(&self.query, json!({"offset": 0, "limit": 0})), s);
+            return s.rt.spawn(async move |_| {
+                let total = Total::Number(count.await?.total as f64);
+                Ok(asked.into_iter().map(|(key, _)| (key, total.clone())).collect())
+            });
+        }
+        let rows = if self.serving_rules.is_empty() {
+            let keys: Vec<&str> = asked.iter().map(|(key, _)| key.as_str()).collect();
+            api::query_all(engine_body(&self.query, json!({"sorts": [], "fields": keys})), s)
+        } else {
+            let fields: Vec<&str> =
+                ROW_FIELDS.iter().copied().chain(asked.iter().map(|(key, _)| key.as_str())).collect();
+            // Who serves each is told here: every row comes, and only those that match stay.
+            let query = engine_body(&self.query, json!({"sorts": [], "fields": fields}));
+            let all = Self { query, members: None, repeat: None, serving: None, ..self.clone() }.load(0, 0, s);
+            s.rt.spawn(async move |_| all.await.map(|l| l.rows))
+        };
+        s.rt.spawn(async move |_| {
+            let rows = rows.await?;
+            let total = |(key, formula): (String, Formula)| {
+                let total = total::total(formula, &key, &relations, &rows);
+                (key, total)
+            };
+            Ok(asked.into_iter().map(total).collect())
+        })
+    }
 }
 
 /// By the next run; an object that never repeats comes last either way.
@@ -135,15 +183,14 @@ fn by_repeat(a: &QueryRow, b: &QueryRow, desc: bool) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::SortRule;
 
     fn input() -> ViewInput {
         let sort = SortRule { key: "due".into(), desc: true, empty_start: false };
         ViewInput {
             body: Some(json!({"filters": [], "servingFilters": []})),
             sorts: vec![sort],
-            members: None,
-            updated_at: 0,
+            orders: [("stage".to_owned(), vec!["Todo".to_owned(), "Done".to_owned()])].into(),
+            ..ViewInput::default()
         }
     }
 
@@ -155,6 +202,8 @@ mod tests {
         assert!(own.query.get("servingFilters").is_none());
         let chosen = Ask::new(&input(), &[], Some(("name", false))).unwrap();
         assert_eq!(chosen.query["sorts"], json!([{"key": "name", "type": "asc", "emptyPlacement": "end"}]));
+        let stage = Ask::new(&input(), &[], Some(("stage", true))).unwrap();
+        assert_eq!(stage.query["sorts"][0]["customOrder"], json!(["Todo", "Done"]), "a select goes by its options");
     }
 
     /// What the engine can't order or filter has to come whole.

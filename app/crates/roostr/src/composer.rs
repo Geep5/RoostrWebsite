@@ -24,7 +24,7 @@ use roostr_rt::Task;
 
 use crate::chat::{Chat, Place, ink, panel, quiet, who};
 use crate::files::{self, Attached};
-use crate::live::{act, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::props::{menu_row, plain, popped};
 use crate::table::{getting, tick_box};
 

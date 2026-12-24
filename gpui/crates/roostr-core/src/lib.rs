@@ -53,6 +53,7 @@ pub mod sync_trace;
 pub mod types;
 pub mod ui_state;
 pub mod view_seeds;
+pub mod views;
 #[cfg(target_family = "wasm")]
 pub mod web;
 

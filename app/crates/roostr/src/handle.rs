@@ -22,6 +22,7 @@ use crate::chat::panel;
 use crate::editor::{Paper, change};
 use crate::into;
 use crate::links::block_at;
+use crate::live::computed;
 use crate::shell::{margin, touch};
 
 const WIDTH: f32 = 22.0;

@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 use roostr_core::sync_status::{sync_progress, sync_tip};
 use roostr_core::types::{SyncPhase, SyncStatus};
 
-use crate::live::{act, read};
+use crate::live::{act, computed, read};
 
 const GREEN: u32 = 0x34c759;
 const ORANGE: u32 = 0xff9500;

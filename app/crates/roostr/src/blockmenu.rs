@@ -16,7 +16,7 @@ use crate::chat::panel;
 use crate::editor::Paper;
 use crate::handle::{Menu, Side, with_picked};
 use crate::links::block_at;
-use crate::live::{act, read};
+use crate::live::{act, computed, read};
 use crate::notes::{learn, misspelled, suggestions};
 use crate::props::{menu_row, plain};
 use crate::shell::{touch, words};

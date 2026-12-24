@@ -25,7 +25,7 @@ use serde_json::{Value as Json, json};
 
 use crate::files::{self, Want};
 use crate::fonts::{self, FONTS};
-use crate::live::{Typed, act, peek, read};
+use crate::live::{Typed, act, computed, peek, read};
 use crate::props::{Pick, picks, popped};
 use crate::shell::is_phone;
 

@@ -12,3 +12,8 @@ serde_json.workspace = true
 anyhow.workspace = true
 log.workspace = true
 chrono.workspace = true
+futures.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+parking_lot.workspace = true

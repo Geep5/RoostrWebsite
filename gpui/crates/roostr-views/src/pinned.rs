@@ -84,7 +84,8 @@ pub fn link_targets(o: &Object) -> Vec<String> {
 pub fn query_body(s: &State, o: &Object) -> Option<Json> {
     if is_set(o) {
         let members = members(o);
-        let mut filters = engine_filters_of(&o.fields, &space_rels(s, o));
+        let relations = space_rels(s, o);
+        let mut filters = engine_filters_of(&o.fields, &relations);
         filters.push(space_filter_of(
             &o.fields,
             s.store.channels.first().map_or("", |c| c.id.as_str()),
@@ -99,7 +100,7 @@ pub fn query_body(s: &State, o: &Object) -> Option<Json> {
         } else {
             json!({ "setId": o.id, "filters": filters })
         };
-        let sorts = view_sorts_json(&config::view_sorts(&o.fields));
+        let sorts = view_sorts_json(&config::view_sorts(&o.fields), &config::option_orders(&relations));
         let mut shown: Vec<&str> = [
             "name",
             "iconEmoji",

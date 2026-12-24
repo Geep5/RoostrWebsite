@@ -7,9 +7,10 @@ use std::rc::Rc;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use nsh_base::{
-    CalendarEntry, CalendarItemKind, Date, OpenChangeReason, PopoverEvent, button, calendar, input,
-    popover, theme,
+    CalendarEntry, CalendarItemKind, Date, OpenChangeReason, PopoverEvent, SheetEvent, button, calendar, input,
+    popover, sheet, theme,
 };
+use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, relation_emoji, type_glyph};
@@ -34,9 +35,9 @@ use roostr_views::query::string_items;
 
 use crate::chat::panel;
 use crate::linked::{label, links, machine, project_folder};
-use crate::live::{Typed, act, later, peek, read};
+use crate::live::{Typed, act, computed, later, peek, read};
 use crate::settings::{hint, line, quiet, says, sure};
-use crate::shell::{menu_line, touch, words};
+use crate::shell::{is_phone, menu_line, touch, words};
 use crate::table::{hue, pill, tick_box};
 
 /// A property of one object, being shown or changed.
@@ -45,8 +46,9 @@ pub(crate) struct Cell {
     pub object: Rc<str>,
     pub rel: Rc<RelationDef>,
     pub locked: bool,
-    /// Opened by the press that made it: its field or its menu is ready to use.
-    pub opened: bool,
+    /// Opened by the press that made it: its field or its menu is ready to use. Runs once Return
+    /// has kept what was typed.
+    pub opened: Option<Rc<dyn Fn()>>,
     /// Several objects at once, `object` the first of them.
     pub bulk: Option<Bulk>,
 }
@@ -195,7 +197,7 @@ pub(crate) fn properties(id: String) -> impl IntoElement {
                                 object: object.clone(),
                                 rel: Rc::new(rel.get_untracked()),
                                 locked: rows.with_untracked(|r| r.1),
-                                opened: false,
+                                opened: None,
                                 bulk: None,
                             })
                         },
@@ -363,7 +365,7 @@ pub(crate) fn run<T: 'static>(task: Task<anyhow::Result<T>>, trouble: Signal<Str
 
 /// A property as a row of a page.
 pub(crate) fn inline(object: Rc<str>, rel: RelationDef) -> impl IntoElement {
-    view().max_w(px(520.0)).child(row(Cell { object, rel: Rc::new(rel), locked: false, opened: false, bulk: None }))
+    view().max_w(px(520.0)).child(row(Cell { object, rel: Rc::new(rel), locked: false, opened: None, bulk: None }))
 }
 
 pub(crate) fn plain(line: impl IntoReactive<SharedString>) -> Text {
@@ -418,7 +420,7 @@ pub(crate) fn editor(cell: Cell) -> AnyElement {
             crate::color::picker(now, "Default grey", "", move |hex| cell.save(Value::string(hex))).into_element()
         }
         // In a table, or for several objects, only its path.
-        _ if cell.rel.key == "repo_path" && !cell.opened && cell.bulk.is_none() => project_folder(cell).into_element(),
+        _ if cell.rel.key == "repo_path" && cell.opened.is_none() && cell.bulk.is_none() => project_folder(cell).into_element(),
         _ => written(cell, "Empty").into_element(),
     }
 }
@@ -451,7 +453,7 @@ pub(crate) fn written(cell: Cell, empty: &'static str) -> impl IntoElement {
     });
     let bad = cell.rel.key == "error";
     let secret = is_secret_field(&cell.rel.key);
-    let opened = cell.opened;
+    let (opened, kept) = (cell.opened.is_some(), cell.opened.clone());
     let label = row_label(&cell.rel);
     let height = signal(px(20.0));
     let typed = Typed::new(stored, move |raw| {
@@ -477,7 +479,12 @@ pub(crate) fn written(cell: Cell, empty: &'static str) -> impl IntoElement {
         .masked(secret)
         .value(move || now.get().unwrap_or_else(|| stored.get()))
         .on_change(move |t: &str| typed.set(t.to_owned()))
-        .on_submit(move |_: &str| done.done())
+        .on_submit(move |_: &str| {
+            done.done();
+            if let Some(kept) = &kept {
+                kept();
+            }
+        })
         .on_blur(move || left.done())
         .on_content_size_change(move |size: &Size<Points>| height.set(px(size.height.0.clamp(20.0, 220.0))))
         .auto_focus(opened)
@@ -510,7 +517,7 @@ fn date(cell: Cell, fixed: bool) -> impl IntoElement {
     }
     let clear = cell.clone();
     let clear: Rc<dyn Fn()> = Rc::new(move || clear.save(Value::int(0)));
-    let open = signal(cell.opened);
+    let open = signal(cell.opened.is_some());
     days(open, shown, at, move |ms| cell.save(Value::int(ms)), Some(clear)).into_element()
 }
 
@@ -530,38 +537,23 @@ fn noon(day: chrono::NaiveDate) -> Option<i64> {
 
 /// [`day_picker`] with what is shown given.
 fn days(open: Signal<bool>, shown: impl IntoElement, at: Memo<Option<i64>>, pick: impl Fn(i64) + 'static, clear: Option<Rc<dyn Fn()>>) -> impl IntoElement {
-    let pick: Rc<dyn Fn(chrono::NaiveDate)> = Rc::new(move |day| {
-        if let Some(noon) = noon(day) {
-            open.set(false);
-            pick(noon);
-        }
+    let pick = Rc::new(move |ms| {
+        open.set(false);
+        pick(ms);
     });
-    let day = move || {
-        let Some(at) = at.get().and_then(chrono::DateTime::from_timestamp_millis) else { return Date::default() };
-        Date::Single(Some(at.with_timezone(&chrono::Local).date_naive()))
-    };
     popped(open, shown, move || {
         let (pick, today, clear) = (pick.clone(), pick.clone(), clear.clone());
         view()
-            .child(
-                calendar()
-                    .value(day)
-                    .first_day_of_week(1)
-                    .on_change(move |next: &Date| {
-                        if let Date::Single(Some(day)) = next {
-                            pick(*day);
-                        }
-                    })
-                    .previous_accessibility_label("Previous month")
-                    .next_accessibility_label("Next month")
-                    .item_class("rounded-md hover:bg-accent selected:bg-primary selected:text-primary-foreground disabled:opacity-40")
-                    .render_item(day_cell),
-            )
+            .child(month(at, move |ms| pick(ms)))
             .child(
                 view()
                     .flex_row()
                     .justify_between()
-                    .child(foot("Today", move || today(chrono::Local::now().date_naive())))
+                    .child(foot("Today", move || {
+                        if let Some(noon) = noon(chrono::Local::now().date_naive()) {
+                            today(noon);
+                        }
+                    }))
                     .child(clear.map(|clear| {
                         foot("Clear", move || {
                             open.set(false);
@@ -570,6 +562,28 @@ fn days(open: Signal<bool>, shown: impl IntoElement, at: Memo<Option<i64>>, pick
                     })),
             )
     })
+}
+
+/// A month to choose a day from: `pick` gets its noon.
+pub(crate) fn month(at: Memo<Option<i64>>, pick: impl Fn(i64) + 'static) -> impl IntoElement {
+    let day = move || {
+        let Some(at) = at.get().and_then(chrono::DateTime::from_timestamp_millis) else { return Date::default() };
+        Date::Single(Some(at.with_timezone(&chrono::Local).date_naive()))
+    };
+    calendar()
+        .value(day)
+        .first_day_of_week(1)
+        .on_change(move |next: &Date| {
+            if let Date::Single(Some(day)) = next
+                && let Some(noon) = noon(*day)
+            {
+                pick(noon);
+            }
+        })
+        .previous_accessibility_label("Previous month")
+        .next_accessibility_label("Next month")
+        .item_class("rounded-md hover:bg-accent selected:bg-primary selected:text-primary-foreground disabled:opacity-40")
+        .render_item(day_cell)
 }
 
 fn foot(name: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
@@ -587,7 +601,8 @@ fn day_cell(item: &CalendarEntry) -> impl IntoElement + use<> {
         CalendarItemKind::MonthToggle | CalendarItemKind::Month => MONTHS[item.value as usize - 1].to_owned(),
         _ => item.value.to_string(),
     };
-    view().min_w(px(30.0)).h(px(28.0)).items_center().justify_center().child(text(label).text_size(|| words(12.5)))
+    let tall = px(if touch() { 40.0 } else { 28.0 });
+    view().min_w(px(if touch() { 40.0 } else { 30.0 })).h(tall).items_center().justify_center().child(text(label).text_size(|| words(12.5)))
 }
 
 /// A row in a value's menu.
@@ -601,20 +616,60 @@ pub(crate) struct Pick {
     pub chosen: bool,
 }
 
-/// `shown`, with a menu under it that a press opens.
+/// `shown`, with a menu under it that a press opens; on a phone the menu is a sheet.
 pub(crate) fn popped<C: IntoElement>(open: Signal<bool>, shown: impl IntoElement, menu: impl Fn() -> C + 'static) -> impl IntoElement {
-    popover()
-        .open(move || Some(open.get()))
+    popped_at(open, Align::Start, shown, menu)
+}
+
+/// [`popped`], the menu lined up with `shown` as `align` says.
+pub(crate) fn popped_at<C: IntoElement>(
+    open: Signal<bool>,
+    align: Align,
+    shown: impl IntoElement,
+    menu: impl Fn() -> C + 'static,
+) -> impl IntoElement {
+    let menu = Rc::new(menu);
+    let under = menu.clone();
+    let popover = popover()
+        .open(move || Some(open.get() && !is_phone()))
         .on_open_change(move |e: &PopoverEvent| {
             if let PopoverEvent::OpenChange(now, OpenChangeReason::TriggerPress | OpenChangeReason::PressOutside | OpenChangeReason::Cancel) = e {
                 open.set(*now);
             }
         })
         .placement(Placement::Bottom)
-        .align(Align::Start)
+        .align(align)
         .offset(px(4.0))
+        .margin(px(8.0))
         .trigger(view().min_h(px(22.0)).justify_center().child(shown))
-        .child(dynamic(move || Some(panel().min_w(px(230.0)).child(untracked(&menu)))))
+        .child(dynamic(move || Some(panel().min_w(px(230.0)).child(untracked(&*under)))));
+    view().child(popover).child(when(is_phone, move || {
+        let menu = menu.clone();
+        sheet()
+            .open(move || Some(open.get()))
+            .on_open_change(move |e: &SheetEvent| {
+                if let SheetEvent::OpenChange(now, _) = e {
+                    open.set(*now);
+                }
+            })
+            .close_on_swipe(true)
+            // Focus in a field would raise the keyboard.
+            .auto_focus(is_desktop())
+            .popup_class("max-h-[85%] rounded-t-2xl border-t border-border bg-popover")
+            .backdrop_class("bg-black/40")
+            .child(dynamic(move || {
+                Some(
+                    view()
+                        .flex_shrink(1.0)
+                        .child(view().self_center().w(px(36.0)).h(px(4.0)).my(px(8.0)).rounded(px(2.0)).bg(|| theme().border))
+                        .child(
+                            scroll().flex_grow(0.0).flex_shrink(1.0).keyboard_taps(KeyboardTaps::Handled).child(
+                                view().px(px(12.0)).pt(px(4.0)).pb(|| px(safe_area().bottom.0 + 12.0)).child(untracked(&*menu)),
+                            ),
+                        ),
+                )
+            }))
+    }))
 }
 
 /// A search over what can be picked; what is typed can become a new one (`make`).
@@ -656,8 +711,10 @@ fn picks_with(
         });
         (what, make, named)
     });
+    // The row the arrow keys are on: Return takes it, or the first.
+    let on = signal(None::<usize>);
     let (first, made) = (pick.clone(), offers.clone());
-    let submit = move |_: &str| match found.with_untracked(|f| f.first().cloned()) {
+    let submit = move |_: &str| match found.with_untracked(|f| f.get(on.get_untracked().unwrap_or(0)).cloned()) {
         Some(p) => first(p),
         None => {
             if let Some((_, make, named)) = &made
@@ -667,21 +724,48 @@ fn picks_with(
             }
         }
     };
+    let scroller = element_ref();
+    let step = move |by: isize| {
+        let len = found.with_untracked(Vec::len);
+        let at = on.get_untracked().map_or(if by > 0 { 0 } else { -1 }, |at| at as isize + by);
+        if (0..len as isize).contains(&at) {
+            on.set(Some(at as usize));
+            // As far down the view as it is in the list: always in sight.
+            scroller.scroll_to_index(at as u32, Percentage(at as f32 / len as f32), Points(0.0), false);
+        }
+    };
+    let typing = signal(false);
+    // One list can be over another: the arrows are the one's that is typed in.
+    let arrows = dynamic(move || {
+        if typing.get() {
+            let keys = KeyOptions { when: When::Always, repeat: true, ..Default::default() };
+            on_key_with("down", keys, move |_| step(1));
+            on_key_with("up", keys, move |_| step(-1));
+        }
+        None::<View>
+    });
     view()
         .gap(px(3.0))
+        .child(arrows)
         .child(
             input()
                 .value(move || query.get())
-                .on_change(move |q: &str| query.set(q.to_owned()))
+                .on_change(move |q: &str| {
+                    query.set(q.to_owned());
+                    on.set(None);
+                })
                 .on_submit(submit)
                 .submit_behavior(SubmitBehavior::Submit)
-                .auto_focus(true)
+                .on_focus(move || typing.set(true))
+                .on_blur(move || typing.set(false))
+                // On a phone the keyboard would cover what there is to pick.
+                .auto_focus(!is_phone())
                 .placeholder(placeholder)
                 .label("Search")
                 .text_size(|| words(13.0))
                 .text_color(|| theme().foreground)
                 .px(px(8.0))
-                .h(px(28.0)),
+                .h(|| px(if touch() { 40.0 } else { 28.0 })),
         )
         .child(offers.map(|(what, make, named)| {
             when(move || named.with(Option::is_some), move || {
@@ -717,6 +801,7 @@ fn picks_with(
                         pick(p);
                     }
                 })
+                .bg(move || if on.get() == Some(at.index()) { theme().accent } else { theme().accent.opacity(0.0) })
                 .flex_1()
                 .min_w(px(0.0))
                 .child(dynamic(move || {
@@ -729,8 +814,9 @@ fn picks_with(
                 }));
                 view().flex_row().items_center().child(row).child(more)
             }).keyboard_taps(KeyboardTaps::Handled)
+            .element_ref(&scroller)
             .estimated_item_size(pick_line())
-            .h(move || px((found.with(Vec::len) as f32 * pick_line().0).min(240.0))),
+            .h(move || px((found.with(Vec::len) as f32 * pick_line().0).min(if is_phone() { 400.0 } else { 240.0 }))),
         )
 }
 
@@ -759,7 +845,8 @@ pub(crate) fn named_object(icon: &str, name: String, bad: bool) -> impl IntoElem
     let mark = if is_image_icon(icon) {
         image(icon.to_owned()).size(px(15.0)).rounded(px(3.0)).into_element()
     } else {
-        text(icon.to_owned()).text_size(|| words(13.0)).into_element()
+        // Signs are narrower than emoji: the names under each other start at one line.
+        view().min_w(|| words(17.0)).items_center().child(text(icon.to_owned()).text_size(|| words(13.0))).into_element()
     };
     view().flex_row().items_center().gap(px(6.0)).flex_shrink(1.0).min_w(px(0.0)).child(mark).child(
         plain(name).number_of_lines(1).flex_shrink(1.0).min_w(px(0.0)).text_color(move || if bad { theme().destructive } else { theme().foreground }),
@@ -770,12 +857,7 @@ fn options(cell: Cell, fixed: bool) -> impl IntoElement {
     let one = cell.rel.format == "status" || cell.rel.max_count == 1;
     let value = cell.clone();
     let chosen = computed(move || string_items(value.value().as_ref()));
-    // The options as they are now: one may just have been added.
-    let id = cell.rel.id.clone();
-    let known = cell.rel.clone();
-    let options = computed(move || {
-        read(|s| s.store.relations.iter().find(|r| r.id == id).unwrap_or(&known).options.clone())
-    });
+    let options = options_of(&cell.rel);
     let shown = move || {
         let pills: Vec<AnyElement> = chosen
             .get()
@@ -790,10 +872,10 @@ fn options(cell: Cell, fixed: bool) -> impl IntoElement {
     if fixed {
         return dynamic(shown).into_element();
     }
-    let open = signal(cell.opened);
+    let open = signal(cell.opened.is_some());
     let trouble = signal(String::new());
     let menu = popped(open, dynamic(shown), move || {
-        let (save, add) = (cell.clone(), cell.rel.clone());
+        let save = cell.clone();
         let choose = Rc::new(move |name: String| {
             let mut next = chosen.get_untracked();
             match next.iter().position(|n| *n == name) {
@@ -806,48 +888,61 @@ fn options(cell: Cell, fixed: bool) -> impl IntoElement {
             }
             save.save(Value::values(next.iter().map(Value::string).collect()));
         });
-        let made = choose.clone();
-        let make: Rc<dyn Fn(String)> = Rc::new(move |name| {
-            let added = act(|s| add_option(&add, &name, s));
-            let made = made.clone();
-            trouble.set(String::new());
-            spawn(async move {
-                match added.await {
-                    Ok(option) => made(option.text),
-                    Err(why) => trouble.set(why.to_string()),
-                }
-            });
-        });
-        let all = Rc::new(move |q: &str| {
-            let chosen = chosen.get();
-            options.with(|options| {
-                let hit = |o: &&RelationOption| o.text.to_lowercase().contains(q);
-                let pick = |o: &RelationOption| Pick {
-                    id: o.id.clone(),
-                    icon: String::new(),
-                    name: o.text.clone(),
-                    color: Some(o.color.clone()),
-                    chosen: chosen.contains(&o.text),
-                };
-                options.iter().filter(hit).map(pick).collect()
-            })
-        });
-        // The option being changed, in place of the list.
-        let changing = signal(None::<String>);
-        let edit: Rc<dyn Fn(Pick)> = Rc::new(move |p| changing.set(Some(p.id)));
-        let rel = cell.rel.clone();
-        dynamic(move || {
-            let (all, choose, make, edit, rel) = (all.clone(), choose.clone(), make.clone(), edit.clone(), rel.clone());
-            Some(match changing.get() {
-                Some(id) => untracked(|| option_editor(rel, id, options, trouble, move || changing.set(None))).into_element(),
-                None => untracked(|| {
-                    picks_with(move |q: &str| all(q), move |p| choose(p.name), Some(("option".to_owned(), make)), Some(edit))
-                })
-                .into_element(),
-            })
-        })
+        option_picks(cell.rel.clone(), chosen, choose, trouble)
     });
     view().child(menu).child(says(trouble, true)).into_element()
+}
+
+/// The options of `rel` as they are now: one may just have been added.
+pub(crate) fn options_of(rel: &Rc<RelationDef>) -> Memo<Vec<RelationOption>> {
+    let known = rel.clone();
+    computed(move || read(|s| s.store.relations.iter().find(|r| r.id == known.id).unwrap_or(&known).options.clone()))
+}
+
+/// The options of `rel`, those `chosen` ticked: to choose by name, to add to, to change.
+pub(crate) fn option_picks(
+    rel: Rc<RelationDef>,
+    chosen: Memo<Vec<String>>,
+    choose: Rc<dyn Fn(String)>,
+    trouble: Signal<String>,
+) -> impl IntoElement {
+    let options = options_of(&rel);
+    let (add, made) = (rel.clone(), choose.clone());
+    let make: Rc<dyn Fn(String)> = Rc::new(move |name| {
+        let added = act(|s| add_option(&add, &name, s));
+        let made = made.clone();
+        trouble.set(String::new());
+        spawn(async move {
+            match added.await {
+                Ok(option) => made(option.text),
+                Err(why) => trouble.set(why.to_string()),
+            }
+        });
+    });
+    let all = move |q: &str| {
+        let chosen = chosen.get();
+        options.with(|options| {
+            let hit = |o: &&RelationOption| o.text.to_lowercase().contains(q);
+            let pick = |o: &RelationOption| Pick {
+                id: o.id.clone(),
+                icon: String::new(),
+                name: o.text.clone(),
+                color: Some(o.color.clone()),
+                chosen: chosen.contains(&o.text),
+            };
+            options.iter().filter(hit).map(pick).collect()
+        })
+    };
+    // The option being changed, in place of the list.
+    let changing = signal(None::<String>);
+    let edit: Rc<dyn Fn(Pick)> = Rc::new(move |p| changing.set(Some(p.id)));
+    dynamic(move || {
+        let (choose, make, edit, rel) = (choose.clone(), make.clone(), edit.clone(), rel.clone());
+        Some(match changing.get() {
+            Some(id) => untracked(|| option_editor(rel, id, options, trouble, move || changing.set(None))).into_element(),
+            None => untracked(|| picks_with(all, move |p| choose(p.name), Some(("option".to_owned(), make)), Some(edit))).into_element(),
+        })
+    })
 }
 
 /// One option's name and color, and deleting it. What it is renamed to is written on every

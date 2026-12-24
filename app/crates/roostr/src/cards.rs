@@ -1,340 +1,182 @@
-//! A view's records as cards: on a board, in a month, in a gallery.
+//! A view's records as cards, and a gallery of them; `board` and `calendar` place them otherwise.
 
-use std::collections::HashMap;
+use std::rc::Rc;
 
-use chrono::{Datelike as _, Duration, Local, Months, NaiveDate, TimeZone as _};
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
-use nsh_core::{AuxClickButton, AuxClickEvent, ContextMenuEvent, PressEvent};
-use roostr_core::types::{QueryRow, RelationDef};
-use roostr_core::api;
-use roostr_views::board::{Column, cards_for, columns, moved, ts_of};
-use roostr_views::query::{find_rel, row_icon, row_name, string_items};
-use roostr_views::rows::cell_value;
+use nsh_core::{AuxClickButton, AuxClickEvent, ContextMenuEvent, ObjectPosition, PositionAxis, PressEvent, ResizeMode};
+use roostr_core::types::{QueryRow, field_str};
+use roostr_core::{cover, page_find};
+use roostr_views::query::{DataViewKind, link_ids, row_icon, row_name};
+use roostr_views::view::{CardSize, Cover, View as Shape};
 
-use crate::live::{act, peek};
-use crate::props::plain;
+use crate::cells::{Editing, On, fact};
+use crate::files::{no_picture, picture};
+use crate::live::{computed, peek};
 use crate::rows::Menu;
-use crate::shell::tool;
-use crate::table::{Held, Shown, Spec, mark, one_line, open_tab, opens, pill};
+use crate::shell::{is_phone, margin, touch, words};
+use crate::signs::{Sign, sign};
+use crate::table::{Entry, Held, Shown, mark_of, open_tab, tick};
 
-/// The card a drag carries: its record and the column it left.
-#[derive(Clone, Debug, PartialEq)]
-struct Carried {
-    record: String,
-    from: String,
-}
-
-/// What cards draw from, and the menu a right-click on one opens.
+/// What a view's records are drawn from, whatever the layout, and what a press on one does.
 #[derive(Clone, Copy)]
 pub(crate) struct Cards {
-    pub spec: Memo<Option<Spec>>,
+    /// The view that is open.
+    pub view: Memo<Shape>,
     pub shown: Signal<Shown>,
     pub menu: Menu,
+    /// The property being changed: whoever shows the view draws its box.
+    pub editing: Signal<Option<Editing>>,
+    pub entry: Entry,
+    pub trouble: Signal<String>,
+    /// What the records are searched for.
+    pub search: Signal<String>,
 }
 
-impl Cards {
-    fn keys(self) -> Vec<String> {
-        self.spec.with(|s| s.as_ref().map(|s| s.visible.clone()).unwrap_or_default())
-    }
-}
-
-/// `el` as a record: a press opens it, with Command or the middle button in a tab of its own.
-fn record(el: View, id: &str, menu: Menu) -> View {
-    let (here, tab, of) = (id.to_owned(), id.to_owned(), id.to_owned());
-    el.on_press(move |e: &PressEvent| opens(here.clone(), e))
+/// `el` as a record: a press opens it or, with Command or Shift, picks it; the middle button opens
+/// it in a tab of its own.
+pub(crate) fn record(el: View, id: &str, with: Cards) -> View {
+    let Cards { menu, shown, .. } = with;
+    let (here, tab, of, me) = (id.to_owned(), id.to_owned(), id.to_owned(), id.to_owned());
+    menu.rested(el, id)
+        .on_press(move |e: &PressEvent| menu.picked.press(&here, e.modifiers, shown))
         .on_aux_click(move |e: &AuxClickEvent| {
             if e.button == AuxClickButton::Middle {
                 open_tab(tab.clone());
             }
         })
         .on_context_menu(move |e: &ContextMenuEvent| menu.open(&of, e.page_position))
+        .child(when(move || menu.picked.has(&me), || {
+            view().absolute().inset_0().rounded(px(8.0)).pointer_events(PointerEvents::None).bg(|| theme().primary.opacity(0.14))
+        }))
 }
 
-fn card() -> View {
+pub(crate) fn card() -> View {
     view()
-        .gap(px(6.0))
-        .p(px(10.0))
-        .rounded(px(9.0))
-        .bg(|| theme().card)
+        .rounded(px(8.0))
+        .bg(|| theme().background)
         .border_1()
-        .border_color(|| theme().border)
-        .hover(|s| s.border_color(|| theme().primary))
+        .border_color(|| theme().border.opacity(0.7))
+        .hover(|s| s.border_color(|| theme().muted_foreground.opacity(0.6)))
 }
 
-fn title(row: &QueryRow, lines: u32) -> impl IntoElement + use<> {
+/// A record's icon, or its tick for what is done or not.
+pub(crate) fn lead(row: &QueryRow, size: f32, with: Cards) -> AnyElement {
+    if peek(|s| s.store.layout_of(&row.type_key)) == "task" {
+        let label = format!("{} is done", row_name(row));
+        return tick(row, "done", label, true, size.min(20.0), with.menu.picked, with.shown).into_element();
+    }
+    mark_of(&peek(|s| row_icon(s, row)), size)
+}
+
+pub(crate) fn title(row: &QueryRow, lines: u32, icon: bool, with: Cards) -> View {
     view()
-        .bg(crate::find::wash(roostr_core::page_find::cell(&row.id, "name")))
+        .bg(crate::find::wash(page_find::cell(&row.id, "name")))
+        .max_w(relative(1.0))
         .flex_row()
         .items_start()
         .gap(px(6.0))
-        .child(mark(&peek(|s| row_icon(s, row))))
-        .child(plain(row_name(row)).number_of_lines(lines).flex_shrink(1.0))
-}
-
-fn quiet(line: String) -> Text {
-    text(line).text_size(px(12.0)).text_color(|| theme().muted_foreground)
-}
-
-/// A record's shown properties, a line each, those that say something.
-fn facts(row: &QueryRow, held: &Held, keys: &[String]) -> Vec<AnyElement> {
-    let fact = |key: &String| {
-        if let Some(offer) = crate::status::signed_out(row, key) {
-            return Some(offer);
-        }
-        let rel = find_rel(&held.relations, key);
-        if let Some(rel) = rel.filter(|r| r.format == "tag" || r.format == "status") {
-            let pills: Vec<AnyElement> = string_items(row.fields.get(key))
-                .into_iter()
-                .map(|item| {
-                    let color = rel.options.iter().find(|o| o.text == item).map_or("", |o| o.color.as_str());
-                    pill(item, color)
-                })
-                .collect();
-            return (!pills.is_empty())
-                .then(|| view().flex_row().flex_wrap().gap(px(4.0)).child(pills).into_element());
-        }
-        if let Some(rel) = rel.filter(|r| r.format == "checkbox") {
-            let on = row.fields.get(key).and_then(|v| v.bool_value) == Some(true);
-            return on.then(|| quiet(format!("✓ {}", rel.name)).into_element());
-        }
-        let line = peek(|s| one_line(&cell_value(s, row, key, &held.relations, &held.loaded.serving)));
-        (!line.is_empty()).then(|| quiet(line).number_of_lines(2).into_element())
-    };
-    keys.iter().filter_map(fact).collect()
-}
-
-/// A column per value of the property grouped by; a card dragged to another takes its value.
-pub(crate) fn board(id: String, holds: bool, with: Cards) -> impl IntoElement {
-    let Cards { spec, shown, menu } = with;
-    let rel = computed(move || {
-        let key = spec.with(|s| s.as_ref().map(|s| s.group.clone()).unwrap_or_default());
-        shown.with(|h| find_rel(&h.0.relations, &key).cloned())
-    });
-    let columns = computed(move || rel.with(|r| r.as_ref().map(columns).unwrap_or_default()));
-    let grouped = move || rel.with(Option::is_some);
-    let asked = move || shown.with(|h| h.0.asked);
-    view()
-        .flex_1()
-        .min_h(px(0.0))
-        .child(when(move || asked() && !grouped(), || {
-            quiet("Choose what to group by under Layout.".to_owned()).p(crate::shell::margin)
-        }))
-        .child(when(grouped, move || {
-            scroll().horizontal().flex_1().child(view().flex_row().items_stretch().gap(px(10.0)).px(crate::shell::margin).pb(px(14.0)).child(each(
-                columns,
-                |c| c.id.clone(),
-                move |column, _| lane(column.get_untracked(), rel, with),
-            )))
-        }))
-        .child(menu.shown(id.as_str().into(), holds))
-}
-
-fn lane(column: Column, rel: Memo<Option<RelationDef>>, with: Cards) -> impl IntoElement {
-    let Cards { shown, menu, .. } = with;
-    let of = column.clone();
-    let cards = computed(move || {
-        let ids = |r: &RelationDef| shown.with(|h| cards_for(&h.0.loaded.rows, r, &of).iter().map(|r| r.id.clone()).collect());
-        rel.with(|r| r.as_ref().map(ids).unwrap_or_default())
-    });
-    let to = column.id.clone();
-    let take = move |e: &DragEvent| {
-        let Some(card) = e.value.downcast_ref::<Carried>() else { return };
-        let Some(rel) = rel.get_untracked() else { return };
-        let value = shown.with_untracked(|h| {
-            let row = h.0.loaded.rows.iter().find(|r| r.id == card.record)?;
-            moved(&rel, row, &card.from, &to)
-        });
-        let Some(value) = value else { return };
-        act(|s| {
-            let task = match value {
-                Some(value) => api::note::set_field(&card.record, &rel.key, value, s),
-                None => api::note::delete_field(&card.record, &rel.key, s),
-            };
-            task.detach_and_log_err(&s.rt);
-        });
-    };
-    let over = signal(false);
-    let head = match column.color.is_empty() {
-        true => plain(column.name.clone()).font_weight(FontWeight::SEMIBOLD).into_element(),
-        false => pill(column.name.clone(), &column.color),
-    };
-    let from = column.id;
-    view()
-        .w(px(250.0))
-        .rounded(px(12.0))
-        .p(px(8.0))
-        .gap(px(8.0))
-        .bg(move || if over.get() { theme().accent } else { theme().muted.opacity(0.45) })
-        .can_drop(|v: &DragValue| v.downcast_ref::<Carried>().is_some())
-        .on_drag_enter(move |_: &DragEvent| over.set(true))
-        .on_drag_leave(move |_: &DragEvent| over.set(false))
-        .on_drop(move |e: &DragEvent| {
-            over.set(false);
-            take(e);
-        })
+        .child(icon.then(|| view().h(px(20.0)).justify_center().child(lead(row, 18.0, with))))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(4.0))
-                .child(head)
-                .child(text(move || SharedString::from(cards.with(Vec::len).to_string())).text_size(px(12.0)).text_color(|| theme().muted_foreground)),
-        )
-        .child(
-            list(move || cards.with(Vec::len), move |at| {
-                let from = from.clone();
-                dynamic(move || {
-                    let id = cards.with(|c| c.get(at.index()).cloned())?;
-                    let keys = with.keys();
-                    shown.with(|h| {
-                        let row = h.0.loaded.rows.iter().find(|r| r.id == id)?;
-                        let carried = Carried { record: id.clone(), from: from.clone() };
-                        Some(
-                            view().pb(px(7.0)).child(
-                                record(card(), &id, menu)
-                                    .drag_value(DragValue::new(carried))
-                                    .drag_preview(card().w(px(230.0)).child(title(row, 2)))
-                                    .child(title(row, 3))
-                                    .child(facts(row, &h.0, &keys)),
-                            ),
-                        )
-                    })
-                })
-            })
-            .keys(move || cards.get())
-            .estimated_item_size(px(60.0))
-            .flex_1(),
-        )
-}
-
-const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-/// A month of records, each on its day; one dragged to another day moves there.
-pub(crate) fn month(id: String, holds: bool, with: Cards) -> impl IntoElement {
-    let Cards { spec, shown, menu } = with;
-    let first_of = |d: NaiveDate| d.with_day(1).unwrap_or(d);
-    let month = signal(first_of(Local::now().date_naive()));
-    let date = computed(move || spec.with(|s| s.as_ref().map(|s| s.date.clone()).unwrap_or_default()));
-    let by_day = computed(move || {
-        let key = date.get();
-        let mut days: HashMap<NaiveDate, Vec<String>> = HashMap::new();
-        shown.with(|h| {
-            for row in &h.0.loaded.rows {
-                let at = ts_of(row, &key);
-                if let Some(at) = Local.timestamp_millis_opt(at).earliest().filter(|_| at != 0) {
-                    days.entry(at.date_naive()).or_default().push(row.id.clone());
-                }
-            }
-        });
-        days
-    });
-    let go = move |by: i32| {
-        let now = month.get_untracked();
-        let next = if by < 0 { now.checked_sub_months(Months::new(1)) } else { now.checked_add_months(Months::new(1)) };
-        month.set(next.unwrap_or(now));
-    };
-    let weeks: Vec<AnyElement> = (0..6)
-        .map(|week| {
-            let days: Vec<AnyElement> =
-                (0..7).map(|day| day_box(week * 7 + day, month, by_day, date, with).into_element()).collect();
-            view().flex_row().flex_1().min_h(px(84.0)).gap(px(4.0)).child(days).into_element()
-        })
-        .collect();
-    let heads = DAYS.map(|d| quiet(d.to_owned()).flex_1().px(px(6.0)).into_element());
-    view()
-        .flex_1()
-        .min_h(px(0.0))
-        .gap(px(4.0))
-        .px(crate::shell::margin)
-        .pb(px(14.0))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(4.0))
-                .child(plain(move || SharedString::from(month.get().format("%B %Y").to_string())).font_weight(FontWeight::SEMIBOLD).flex_1())
-                .child(tool("‹", "Previous month", move || go(-1)))
-                .child(button().px(px(8.0)).on_press(move || month.set(first_of(Local::now().date_naive()))).child(quiet("Today".to_owned())))
-                .child(tool("›", "Next month", move || go(1))),
-        )
-        .child(view().flex_row().gap(px(4.0)).child(heads.into_iter().collect::<Vec<_>>()))
-        .child(scroll().flex_1().child(view().gap(px(4.0)).min_h(relative(1.0)).child(weeks)))
-        .child(menu.shown(id.as_str().into(), holds))
-}
-
-fn day_box(
-    n: i64,
-    month: Signal<NaiveDate>,
-    by_day: Memo<HashMap<NaiveDate, Vec<String>>>,
-    date: Memo<String>,
-    with: Cards,
-) -> impl IntoElement {
-    let Cards { shown, menu, .. } = with;
-    let day = computed(move || {
-        let first = month.get();
-        first - Duration::days(i64::from(first.weekday().num_days_from_monday())) + Duration::days(n)
-    });
-    let records = move || by_day.with(|d| d.get(&day.get()).cloned().unwrap_or_default());
-    // Created and modified are when they happened: nothing moves those.
-    let movable = move || !matches!(date.get_untracked().as_str(), "createdDate" | "modifiedDate" | "");
-    let over = signal(false);
-    let put = move |e: &DragEvent| {
-        over.set(false);
-        let Some(card) = e.value.downcast_ref::<Carried>() else { return };
-        let key = date.get_untracked();
-        let was = shown.with_untracked(|h| h.0.loaded.rows.iter().find(|r| r.id == card.record).map(|r| ts_of(r, &key)));
-        // The hour it had stays.
-        let hour = was.and_then(|ms| Local.timestamp_millis_opt(ms).earliest()).map(|t| t.time());
-        let at = day.get_untracked().and_time(hour.unwrap_or_default()).and_local_timezone(Local).earliest();
-        if let Some(at) = at {
-            let value = roostr_core::types::Value::int(at.timestamp_millis());
-            act(|s| api::note::set_field(&card.record, &key, value, s).detach_and_log_err(&s.rt));
-        }
-    };
-    let today = move || day.get() == Local::now().date_naive();
-    let inside = move || day.get().month() == month.get().month();
-    view()
-        .flex_1()
-        .min_w(px(0.0))
-        .p(px(5.0))
-        .gap(px(3.0))
-        .rounded(px(8.0))
-        .bg(move || if over.get() { theme().accent } else { theme().card })
-        .opacity(move || if inside() { 1.0_f32 } else { 0.45 })
-        .can_drop(move |v: &DragValue| movable() && v.downcast_ref::<Carried>().is_some())
-        .on_drag_enter(move |_: &DragEvent| over.set(true))
-        .on_drag_leave(move |_: &DragEvent| over.set(false))
-        .on_drop(put)
-        .child(
-            text(move || SharedString::from(day.get().day().to_string()))
-                .text_size(px(11.0))
+            text(row_name(row))
+                .text_size(px(14.0))
+                .line_height(px(20.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(move || if today() { theme().primary } else { theme().muted_foreground }),
+                .text_color(|| theme().foreground)
+                .number_of_lines(lines)
+                .flex_shrink(1.0)
+                .min_w(px(0.0)),
         )
-        .child(each(records, Clone::clone, move |id, _| {
-            let id = id.get_untracked();
-            let of = id.clone();
-            let shown_row = computed(move || shown.with(|h| h.0.loaded.rows.iter().find(|r| r.id == of).cloned()));
-            let carried = Carried { record: id.clone(), from: String::new() };
-            record(view(), &id, menu)
-                .px(px(5.0))
-                .py(px(2.0))
-                .rounded(px(5.0))
-                .bg(|| theme().accent)
-                .drag_value(DragValue::new(carried))
-                .child(dynamic(move || Some(title(&shown_row.get()?, 1))))
-        }))
 }
 
-/// Cards in lines as wide as the page allows.
-pub(crate) fn gallery(id: String, holds: bool, with: Cards) -> impl IntoElement {
-    let Cards { shown, menu, .. } = with;
-    const LEAST: f32 = 190.0;
+pub(crate) fn quiet(line: String) -> Text {
+    text(line).text_size(|| words(12.0)).text_color(|| theme().muted_foreground)
+}
+
+/// The File a card's picture is, and whether it is known to be one.
+fn cover_of(row: &QueryRow, from: &Cover) -> Option<(String, bool)> {
+    match from {
+        Cover::None => None,
+        // A picture's own card shows it.
+        Cover::Object if row.type_key == "file" => {
+            field_str(&row.fields, "file_mime").starts_with("image/").then(|| (row.id.clone(), true))
+        }
+        Cover::Object => cover::cover_file(&row.fields).map(|id| (id, true)),
+        Cover::Property(key) => Some((link_ids(row.fields.get(key)?).into_iter().next()?, false)),
+    }
+}
+
+/// The properties a card's picture is read from.
+pub(crate) fn cover_keys(from: &Cover) -> Vec<String> {
+    match from {
+        Cover::None => Vec::new(),
+        Cover::Object => [cover::COVER, cover::COVER_Y, "file_mime"].map(str::to_owned).to_vec(),
+        Cover::Property(key) => vec![key.clone()],
+    }
+}
+
+fn banner(file: String, sure: bool, y: f32, shape: &Shape) -> impl IntoElement {
+    let (fit, small) = (shape.cover_fit, shape.card_size == CardSize::Small);
+    let none = no_picture(&file);
+    when(move || sure || !none(), move || {
+        let data = picture(&file);
+        let band = view().w_full().overflow_hidden().rounded_t(px(7.0)).bg(|| theme().muted);
+        let band = match is_phone() {
+            true => band.h(px(if small { 112.0 } else { 188.0 })),
+            false => band.aspect_ratio(16.0 / 9.0),
+        };
+        band.child(dynamic(move || {
+            let shown = image(data()?).size_full();
+            Some(match fit {
+                true => shown.object_fit(ResizeMode::Contain),
+                false => shown.object_fit(ResizeMode::Cover).object_position(ObjectPosition::new(PositionAxis::CENTER, PositionAxis::start(relative(y)))),
+            })
+        }))
+    })
+}
+
+/// What a card says of a record: its picture, its name and the properties the view shows.
+pub(crate) fn face(row: &QueryRow, held: &Held, shape: &Shape, with: Cards) -> impl IntoElement + use<> {
+    let picture = cover_of(row, &shape.cover).map(|(file, sure)| banner(file, sure, cover::cover_y(&row.fields), shape));
+    let top = if picture.is_some() { 12.0 } else { 16.0 };
+    let facts: Vec<AnyElement> = shape.shown().filter_map(|c| fact(held, row, &c.key, On::Card, with)).collect();
+    view().child(picture).child(
+        view()
+            .items_start()
+            .px(px(16.0))
+            .pt(px(top))
+            .pb(px(16.0))
+            .gap(px(1.0))
+            .child(title(row, 2, !shape.hide_icon, with))
+            .child((!facts.is_empty()).then(|| view().h(px(3.0))))
+            .children(facts),
+    )
+}
+
+/// The room between cards.
+const GAP: f32 = 16.0;
+
+/// The least a card is wide.
+fn least(size: CardSize) -> f32 {
+    match size {
+        CardSize::Small => 224.0,
+        CardSize::Medium => 360.0,
+        CardSize::Large => 480.0,
+    }
+}
+
+/// Cards in lines as wide as the page allows; `more` gets the next ones.
+pub(crate) fn gallery(id: Rc<str>, kind: DataViewKind, with: Cards, more: Rc<dyn Fn()>) -> impl IntoElement {
+    let Cards { shown, menu, view: shape, entry, .. } = with;
     let width = signal(px(800.0));
-    let across = computed(move || ((width.get().0 - 2.0 * crate::shell::margin().0) / LEAST).floor().max(1.0) as usize);
-    let count = move || shown.with(|h| h.0.loaded.rows.len());
+    let across = computed(move || {
+        let size = shape.with(|v| v.card_size);
+        if is_phone() {
+            return if size == CardSize::Small { 2 } else { 1 };
+        }
+        ((width.get().0 - 2.0 * margin().0 - GAP) / least(size)).floor().max(1.0) as usize
+    });
+    let count = move || shown.with(|h| if h.0.asked { h.0.loaded.rows.len() + 1 } else { 0 });
     let relations = computed(move || shown.with(|h| h.0.relations.clone()));
     view()
         .flex_1()
@@ -347,33 +189,49 @@ pub(crate) fn gallery(id: String, holds: bool, with: Cards) -> impl IntoElement 
                     let n = across.get();
                     shown.with(|h| {
                         let rows = h.0.loaded.rows.iter().skip(at.index() * n).take(n);
-                        rows.map(|r| (r.clone(), h.0.loaded.serving.get(&r.id).cloned())).collect::<Vec<_>>()
+                        let rows = rows.map(|r| (r.clone(), h.0.loaded.serving.get(&r.id).cloned())).collect::<Vec<_>>();
+                        // The card that adds one comes after the last.
+                        (rows, h.0.loaded.rows.len())
                     })
                 });
                 dynamic(move || {
-                    held.with(|_| ());
+                    let count = held.with(|h| h.1);
                     relations.with(|_| ());
-                    let (n, keys) = (across.get(), with.keys());
+                    let (n, shape) = (across.get(), shape.get());
                     let first = at.index() * n;
-                    shown.with_untracked(|h| {
-                        let row = |i: usize| match h.0.loaded.rows.get(i) {
-                            Some(row) => record(card(), &row.id, menu)
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .min_h(px(96.0))
-                                .child(title(row, 2))
-                                .child(facts(row, &h.0, &keys))
-                                .into_element(),
-                            // As wide as a card with nothing in it.
-                            None => view().flex_1().min_w(px(0.0)).p(px(11.0)).into_element(),
-                        };
-                        let line: Vec<AnyElement> = (first..first + n).map(row).collect();
-                        Some(view().flex_row().items_stretch().gap(px(10.0)).px(crate::shell::margin).pb(px(10.0)).child(line))
+                    untracked(|| {
+                        shown.with(|h| {
+                            let place = || view().flex_1().min_w(px(0.0));
+                            let one = |i: usize| match h.0.loaded.rows.get(i) {
+                                Some(row) => place()
+                                    .child(record(card().flex_1().min_h(px(72.0)), &row.id, with).child(face(row, &h.0, &shape, with)))
+                                    .into_element(),
+                                None if i == count => place().child(add(entry)).into_element(),
+                                // As wide as a card with nothing in it.
+                                None => place().into_element(),
+                            };
+                            let line: Vec<AnyElement> = (first..first + n).map(one).collect();
+                            Some(view().flex_row().items_stretch().gap(px(GAP)).px(margin).pb(px(GAP)).child(line))
+                        })
                     })
                 })
             })
-            .estimated_item_size(px(110.0))
+            .estimated_item_size(px(180.0))
+            .on_load_more(move || more())
             .flex_1(),
         )
-        .child(menu.shown(id.as_str().into(), holds))
+        .child(menu.shown(id, kind == DataViewKind::Collection))
+}
+
+/// The card that makes a new object.
+fn add(entry: Entry) -> impl IntoElement {
+    card()
+        .flex_1()
+        .min_h(px(72.0))
+        .items_center()
+        .justify_center()
+        .role(nsh_core::AccessibilityRole::Button)
+        .label("New object")
+        .on_press(move || entry.begin())
+        .child(sign(Sign::Plus, if touch() { 24.0 } else { 20.0 }, || theme().muted_foreground))
 }

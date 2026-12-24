@@ -1,7 +1,8 @@
 //! Views over a made-up vault: what they show, and what each press writes.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Once};
+use std::rc::Rc;
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -14,13 +15,15 @@ use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{DragOptions, Headless};
+use parking_lot::Mutex;
 use roostr_core::backend::{Backend, BackendEvent};
+use roostr_core::create::FileBytes;
 use roostr_core::lite::{LiteControl, VaultEstimate};
 use roostr_core::types::{
     LiteStatus, Object, ObjectSummary, QueryResult, QueryRow, RelationDef, Settings, Space, SyncStatus, Value,
 };
 use roostr_core::{JsonMap, State};
-use roostr_rt::{BoxFuture, BoxStream};
+use roostr_rt::{BoxFuture, BoxStream, Task};
 use serde_json::{Value as Json, json};
 
 const SPACE: &str = "sp-1";
@@ -80,28 +83,16 @@ impl Vault {
     }
 
     fn field(&self, id: &str, key: &str) -> Option<Value> {
-        self.objects.lock().unwrap().iter().find(|o| o.id == id)?.fields.get(key).cloned()
+        self.objects.lock().iter().find(|o| o.id == id)?.fields.get(key).cloned()
     }
 
     fn ask(&self, body: &Json) -> Vec<QueryRow> {
-        let objects = self.objects.lock().unwrap();
+        let objects = self.objects.lock();
         let set = objects.iter().find(|o| Some(o.id.as_str()) == body["setId"].as_str());
         let of = set.map(|o| roostr_views::config::sources(&o.fields)).unwrap_or_default();
         let fits = |o: &&Object| {
             let kind = body["type"].as_str().is_none_or(|t| o.type_key == t) && (of.is_empty() || of.contains(&o.type_key));
-            kind && body["filters"].as_array().into_iter().flatten().all(|f| {
-                let has = match f["key"].as_str().unwrap() {
-                    "id" => o.id.as_str(),
-                    "typeKey" | "type" => o.type_key.as_str(),
-                    key => o.field_str(key),
-                };
-                match f["condition"].as_str().unwrap() {
-                    "in" => f["value"].as_array().unwrap().iter().any(|v| v == has),
-                    "notIn" => !f["value"].as_array().unwrap().iter().any(|v| v == has),
-                    "equal" => f["value"] == has,
-                    _ => true,
-                }
-            })
+            kind && body["filters"].as_array().into_iter().flatten().all(|f| passes(o, f))
         };
         let row = |o: &Object| QueryRow {
             id: o.id.clone(),
@@ -112,6 +103,25 @@ impl Vault {
             ..QueryRow::default()
         };
         objects.iter().filter(fits).map(row).collect()
+    }
+}
+
+/// Whether `o` passes the rule or the group `f`.
+fn passes(o: &Object, f: &Json) -> bool {
+    if let Some(rules) = f["nested"].as_array() {
+        return if f["operator"] == "or" { rules.iter().any(|f| passes(o, f)) } else { rules.iter().all(|f| passes(o, f)) };
+    }
+    let has = match f["key"].as_str().unwrap() {
+        "id" => o.id.as_str(),
+        "typeKey" | "type" => o.type_key.as_str(),
+        key => o.field_str(key),
+    };
+    match f["condition"].as_str().unwrap() {
+        "in" => f["value"].as_array().unwrap().iter().any(|v| v == has),
+        "notIn" => !f["value"].as_array().unwrap().iter().any(|v| v == has),
+        "equal" => f["value"] == has,
+        "like" => has.contains(f["value"].as_str().unwrap()),
+        _ => true,
     }
 }
 
@@ -137,10 +147,10 @@ impl Backend for Shared {
             updated_at: o.updated_at,
             ..ObjectSummary::default()
         };
-        ready(self.0.objects.lock().unwrap().iter().map(summary).collect())
+        ready(self.0.objects.lock().iter().map(summary).collect())
     }
     fn object(&self, id: &str) -> BoxFuture<Result<Object>> {
-        let found = self.0.objects.lock().unwrap().iter().find(|o| o.id == id).cloned();
+        let found = self.0.objects.lock().iter().find(|o| o.id == id).cloned();
         let id = id.to_owned();
         Box::pin(async move { found.ok_or_else(|| anyhow::anyhow!("no {id}")) })
     }
@@ -151,7 +161,7 @@ impl Backend for Shared {
         ready(self.0.relations.clone())
     }
     fn query(&self, body: &Json) -> BoxFuture<Result<QueryResult>> {
-        self.0.queries.lock().unwrap().push(body.clone());
+        self.0.queries.lock().push(body.clone());
         if self.0.stuck.load(std::sync::atomic::Ordering::Relaxed) {
             return Box::pin(std::future::pending());
         }
@@ -161,7 +171,7 @@ impl Backend for Shared {
         ready(QueryResult { total, records: rows.into_iter().skip(from as usize).take(limit as usize).collect() })
     }
     fn mutate(&self, action: &str, params: JsonMap) -> BoxFuture<Result<JsonMap>> {
-        let mut objects = self.0.objects.lock().unwrap();
+        let mut objects = self.0.objects.lock();
         let mut id = params.get("object_id").and_then(Json::as_str).unwrap_or_default().to_owned();
         let mut answer = JsonMap::new();
         if action == "create" {
@@ -177,13 +187,18 @@ impl Backend for Shared {
             match action {
                 "set_field" => drop(o.fields.insert(key, serde_json::from_value(params["value"].clone()).unwrap())),
                 "delete_field" => drop(o.fields.remove(&key)),
+                // Several fields in one change.
+                "blocks_append" => {
+                    let fields: roostr_core::Fields = serde_json::from_value(params["fields"].clone()).unwrap();
+                    o.fields.extend(fields);
+                }
                 _ => {}
             }
             o.updated_at += 1;
         }
         drop(objects);
-        self.0.changes.lock().unwrap().push((action.to_owned(), params));
-        if let Some(tell) = &*self.0.tell.lock().unwrap() {
+        self.0.changes.lock().push((action.to_owned(), params));
+        if let Some(tell) = &*self.0.tell.lock() {
             let _ = tell.unbounded_send(Ok(BackendEvent::Committed(id)));
         }
         ready(answer)
@@ -201,7 +216,7 @@ impl Backend for Shared {
             let lite = Some(LiteStatus { ready: true, checked: true, ..LiteStatus::default() });
             let _ = tell.unbounded_send(Ok(BackendEvent::Status(SyncStatus { lite, ..SyncStatus::default() })));
         }
-        *self.0.tell.lock().unwrap() = Some(tell);
+        *self.0.tell.lock() = Some(tell);
         Box::pin(told)
     }
     fn lite(&self) -> Option<Arc<dyn LiteControl>> {
@@ -211,7 +226,7 @@ impl Backend for Shared {
 
 impl Shared {
     fn got(&self, what: impl IntoIterator<Item = String>) {
-        self.0.lite.as_ref().unwrap().lock().unwrap().extend(what);
+        self.0.lite.as_ref().unwrap().lock().extend(what);
     }
 }
 
@@ -248,6 +263,8 @@ fn Shows() -> impl IntoElement {
     let (vault, id) = SHOWN.with_borrow(|s| s.clone()).unwrap();
     let mut s = State::new(Arc::new(Shared(vault)), None);
     s.nav.set_alone();
+    // Every File is the same picture.
+    s.file_bytes = Some(FileBytes(Rc::new(|_, _| Task::ready(Ok((vec![0x89, b'P', b'N', b'G'], "image/png".to_owned()))))));
     s.nav.use_space(SPACE, &mut s.ui);
     super::register(&mut s);
     crate::live::start(s);
@@ -257,6 +274,10 @@ fn Shows() -> impl IntoElement {
 
 /// The page of the object `id` in `vault`.
 fn app(vault: &Arc<Vault>, id: &str) -> Headless {
+    app_on(Os::MacOs, (1200.0, 800.0), vault, id)
+}
+
+fn app_on(os: Os, (w, h): (f32, f32), vault: &Arc<Vault>, id: &str) -> Headless {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let own = std::env::temp_dir().join(format!("roostr-views-{}.json", std::process::id()));
@@ -268,8 +289,8 @@ fn app(vault: &Arc<Vault>, id: &str) -> Headless {
         SHOWN.set(Some((vault.clone(), id.clone())));
         Default::default()
     });
-    let mut config = EngineConfig { viewport: size(px(1200.0), px(800.0)), ..EngineConfig::new(root) };
-    config.environment.os = Os::MacOs;
+    let mut config = EngineConfig { viewport: size(px(w), px(h)), ..EngineConfig::new(root) };
+    config.environment.os = os;
     Headless::start(config).unwrap()
 }
 
@@ -317,16 +338,16 @@ fn rows_are_picked_with_keys_and_a_dragged_box() {
     app.hold_keys("shift", false).unwrap();
     // A plain press lets go of them and opens nothing.
     app.press("text:Task 0").unwrap();
-    app.wait_for("Layout").unwrap();
+    app.wait_for("label:View settings").unwrap();
 
-    app.press("text:Layout").unwrap();
+    app.press("label:View settings").unwrap();
     app.press_key("escape").unwrap();
     app.press_button("text:Task 2", None, MouseButton::Middle).unwrap();
     app.wait_for("/app of 2 tabs").unwrap();
     app.press("text:Task 0").unwrap();
     app.wait_for("/app/object/t0 of 2 tabs").unwrap();
 
-    app.drag("text:about 2", Point::new(px(30.0), px(70.0)), DragOptions::default()).unwrap();
+    app.drag("text:about 2", Point::new(px(30.0), px(110.0)), DragOptions::default()).unwrap();
     app.wait_for("3 picked").unwrap();
     app.hold_keys("shift", true).unwrap();
     app.press("text:Task 5").unwrap();
@@ -342,9 +363,9 @@ fn rows_take_presses_while_they_load() {
     let mut app = app(&vault, "view");
     app.wait_for("Task 1").unwrap();
     vault.stuck.store(true, std::sync::atomic::Ordering::Relaxed);
-    vault.tell.lock().unwrap().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("t0".into()))).unwrap();
-    let asked = vault.queries.lock().unwrap().len();
-    until(&mut app, "asked again", |_| vault.queries.lock().unwrap().len() > asked);
+    vault.tell.lock().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("t0".into()))).unwrap();
+    let asked = vault.queries.lock().len();
+    until(&mut app, "asked again", |_| vault.queries.lock().len() > asked);
     app.press("label:Pick Task 1").unwrap();
     app.wait_for("1 picked").unwrap();
 }
@@ -379,9 +400,9 @@ fn a_task_is_ticked_before_its_name_and_a_locked_tool_is_only_read() {
     app.press("label:Task 0 is done").unwrap();
     until(&mut app, "ticked", |_| vault.field("t0", "done") == Some(Value::bool(true)));
     // Another device unticks it.
-    vault.objects.lock().unwrap()[0].fields.remove("done");
-    vault.objects.lock().unwrap()[0].updated_at += 1;
-    vault.tell.lock().unwrap().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("t0".into()))).unwrap();
+    vault.objects.lock()[0].fields.remove("done");
+    vault.objects.lock()[0].updated_at += 1;
+    vault.tell.lock().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("t0".into()))).unwrap();
     until(&mut app, "unticked", |app| !app.shows("✓"));
     app.press("label:Description of Mine").unwrap();
     assert!(app.press("label:Description of Shell").is_err(), "a locked tool's cells are not editable");
@@ -398,14 +419,13 @@ fn a_new_row_is_named_in_place() {
     // The line is ready for the next.
     app.type_text("label:New object's name", "Second\n").unwrap();
     app.wait_for("2 objects").unwrap();
-    let names: Vec<_> = vault.objects.lock().unwrap().iter().skip(1).map(|o| o.field_str("name").to_owned()).collect();
+    let names: Vec<_> = vault.objects.lock().iter().skip(1).map(|o| o.field_str("name").to_owned()).collect();
     assert_eq!(names, ["First", "Second"]);
-    let members = roostr_views::config::member_ids(&vault.objects.lock().unwrap()[0].fields);
+    let members = roostr_views::config::member_ids(&vault.objects.lock()[0].fields);
     assert_eq!(members, ["made-1", "made-2"]);
     app.wait_for("Things").unwrap();
-    app.press("label:New object's name").unwrap();
     app.press_key("escape").unwrap();
-    app.wait_for("+ New object").unwrap();
+    app.wait_for("New object").unwrap();
 }
 
 #[test]
@@ -416,7 +436,8 @@ fn objects_the_space_has_are_added_to_a_collection() {
     let vault = Arc::new(Vault::holding(objects));
     let mut app = app(&vault, "view");
     app.wait_for("1 object").unwrap();
-    app.press("text:+ Add object").unwrap();
+    app.press("label:New from a template").unwrap();
+    app.press("text:Existing object").unwrap();
     app.wait_for("Task 2").unwrap();
     assert!(!app.shows("Task type"), "a type is not a record");
     app.press("text:Task 2").unwrap();
@@ -464,13 +485,13 @@ fn a_column_is_added_made_and_reached_with_the_arrows() {
 
     app.press("label:Add column").unwrap();
     app.type_text("label:Search", "Done\n").unwrap();
-    until(&mut app, "added", |_| roostr_views::config::visible_keys(&vault.objects.lock().unwrap()[1].fields).contains(&"done".into()));
+    until(&mut app, "added", |_| roostr_views::config::visible_keys(&vault.objects.lock()[1].fields).contains(&"done".into()));
     app.press_key("escape").unwrap();
     app.press("label:Add column").unwrap();
     app.type_text("label:Search", "Size").unwrap();
-    app.press("text:+ New property “Size”").unwrap();
+    app.press("text:New property “Size”").unwrap();
     app.press("text:Number").unwrap();
-    until(&mut app, "made and added", |_| roostr_views::config::visible_keys(&vault.objects.lock().unwrap()[1].fields).contains(&"size".into()));
+    until(&mut app, "made and added", |_| roostr_views::config::visible_keys(&vault.objects.lock()[1].fields).contains(&"size".into()));
 }
 
 #[test]
@@ -480,7 +501,7 @@ fn a_part_of_the_account_gets_what_a_view_shows() {
     let vault = Arc::new(lite);
     let mut shown = app(&vault, "view");
     shown.wait_for("Showing what this device holds").unwrap();
-    let got = |vault: &Arc<Vault>| vault.lite.as_ref().unwrap().lock().unwrap().clone();
+    let got = |vault: &Arc<Vault>| vault.lite.as_ref().unwrap().lock().clone();
     until(&mut shown, "the space asked for", |_| got(&vault).contains(&SPACE.to_owned()));
 
     let mut lite = Vault::holding(vec![collection(&["far"], &[])]);
@@ -490,7 +511,8 @@ fn a_part_of_the_account_gets_what_a_view_shows() {
     until(&mut shown, "the members asked for", |_| got(&vault).contains(&"far".to_owned()));
     // What can be added is the whole space's.
     assert!(!got(&vault).contains(&SPACE.to_owned()));
-    shown.press("text:+ Add object").unwrap();
+    shown.press("label:New from a template").unwrap();
+    shown.press("text:Existing object").unwrap();
     until(&mut shown, "the space asked for", |_| got(&vault).contains(&SPACE.to_owned()));
 }
 
@@ -504,7 +526,7 @@ fn a_link_s_menu_gets_the_whole_space() {
     let mut app = app(&vault, "view");
     until(&mut app, "the row", |app| app.shows("Task 0"));
     app.press("label:About of Task 0").unwrap();
-    until(&mut app, "the space asked for", |_| vault.lite.as_ref().unwrap().lock().unwrap().contains(&SPACE.to_owned()));
+    until(&mut app, "the space asked for", |_| vault.lite.as_ref().unwrap().lock().contains(&SPACE.to_owned()));
 }
 
 #[test]
@@ -514,13 +536,14 @@ fn a_name_typed_and_left_is_an_object_too() {
     let vault = Arc::new(Vault::holding(objects));
     let mut app = app(&vault, "view");
     until(&mut app, "the row", |app| app.shows("Task 0"));
-    app.press("text:+ New object").unwrap();
+    app.press("text:New object").unwrap();
     app.type_text("label:New object's name", "Left").unwrap();
-    app.press("text:+ Add object").unwrap();
-    until(&mut app, "made", |_| vault.objects.lock().unwrap().iter().any(|o| o.field_str("name") == "Left"));
+    app.press("label:New from a template").unwrap();
+    app.press("text:Existing object").unwrap();
+    until(&mut app, "made", |_| vault.objects.lock().iter().any(|o| o.field_str("name") == "Left"));
     until(&mut app, "in the collection", |_| vault.field("view", "collectionIds").is_some_and(|v| v.items().len() == 2));
     app.wait(Duration::from_millis(500)).unwrap();
-    assert_eq!(vault.objects.lock().unwrap().iter().filter(|o| o.field_str("name") == "Left").count(), 1);
+    assert_eq!(vault.objects.lock().iter().filter(|o| o.field_str("name") == "Left").count(), 1);
 }
 
 #[test]
@@ -567,41 +590,6 @@ fn cards_have_a_menu_and_a_signed_out_login_its_repair() {
 }
 
 #[test]
-fn rules_change_in_place() {
-    let sort = json!({ "valuesValue": { "items": [{ "mapValue": { "entries": {
-        "key": { "stringValue": "due" }, "type": { "stringValue": "asc" }, "empty": { "stringValue": "end" } } } }] } });
-    let rule = json!({ "valuesValue": { "items": [{ "mapValue": { "entries": {
-        "key": { "stringValue": "description" }, "condition": { "stringValue": "like" },
-        "value": { "valuesValue": { "items": [{ "stringValue": "about" }] } } } } }] } });
-    let value = |v: Json| serde_json::from_value::<Value>(v).unwrap();
-    let mut objects = tasks(2);
-    objects.push(collection(&["t0", "t1"], &[("viewSorts", value(sort)), ("viewFilters", value(rule))]));
-    let vault = Arc::new(Vault::holding(objects));
-    let mut app = app(&vault, "view");
-    let fields = || vault.objects.lock().unwrap()[2].fields.clone();
-    app.wait_for("Sort 1").unwrap();
-    app.press("text:Sort 1").unwrap();
-    app.press("text:Empty last").unwrap();
-    until(&mut app, "empties first", |_| {
-        vault.queries.lock().unwrap().iter().any(|q| q["sorts"][0]["emptyPlacement"] == "start")
-    });
-    app.press("text:Due").unwrap();
-    app.type_text("label:Search", "Name\n").unwrap();
-    until(&mut app, "sorted by name", |_| {
-        let sorts = roostr_views::config::parse_sorts(&fields());
-        sorts.len() == 1 && sorts[0].key == "name" && sorts[0].empty_start
-    });
-    app.press_key("escape").unwrap();
-    app.press("text:Filter 1").unwrap();
-    app.press("text:Description").unwrap();
-    app.type_text("label:Search", "Done\n").unwrap();
-    until(&mut app, "filtered by done", |_| {
-        let rules = roostr_views::config::parse_filters(&fields());
-        rules.len() == 1 && rules[0].key == "done" && rules[0].condition == "equal" && rules[0].value.is_empty()
-    });
-}
-
-#[test]
 fn a_type_has_its_templates_and_new_starts_with_one() {
     let mut objects = tasks(1);
     objects.push(object("kind", "type", "Task", &[("key", words("task"))]));
@@ -616,12 +604,12 @@ fn a_type_has_its_templates_and_new_starts_with_one() {
     app.wait_for("Weekly copy").unwrap();
     app.press("text:🗑 >> nth=0").unwrap();
     app.press("text:Delete?").unwrap();
-    until(&mut app, "deleted", |_| vault.changes.lock().unwrap().iter().any(|(what, p)| what == "delete" && p["object_id"] == "tpl"));
+    until(&mut app, "deleted", |_| vault.changes.lock().iter().any(|(what, p)| what == "delete" && p["object_id"] == "tpl"));
     app.press_key("escape").unwrap();
     app.press("label:New from a template").unwrap();
     app.wait_for("Blank").unwrap();
     app.press("text:Blank").unwrap();
-    until(&mut app, "made", |_| vault.objects.lock().unwrap().iter().filter(|o| o.type_key == "task").count() == 2);
+    until(&mut app, "made", |_| vault.objects.lock().iter().filter(|o| o.type_key == "task").count() == 2);
 }
 
 /// A change elsewhere in the state must not draw the rows again, however many there are.
@@ -638,14 +626,14 @@ fn many_rows_stay_as_they_are_drawn() {
     app.wait(Duration::from_secs(2)).unwrap();
     let before = app.work_counts().unwrap();
     for _ in 0..5 {
-        let tell = vault.tell.lock().unwrap().clone().unwrap();
+        let tell = vault.tell.lock().clone().unwrap();
         tell.unbounded_send(Ok(BackendEvent::Committed("other".into()))).unwrap();
         app.wait(Duration::from_millis(700)).unwrap();
     }
     let done = app.work_counts().unwrap().since(before);
     assert!(done.ops < 100, "{done:?}");
-    vault.objects.lock().unwrap()[3].fields.insert("name".into(), words("Renamed"));
-    vault.tell.lock().unwrap().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("t3".into()))).unwrap();
+    vault.objects.lock()[3].fields.insert("name".into(), words("Renamed"));
+    vault.tell.lock().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("t3".into()))).unwrap();
     app.wait_for("Renamed").unwrap();
 }
 
@@ -656,62 +644,10 @@ fn the_titles_follow_the_columns() {
     let vault = Arc::new(Vault::holding(objects));
     let mut app = app(&vault, "view");
     app.wait_for("Due").unwrap();
-    vault.objects.lock().unwrap()[1].fields.insert("viewRelations".into(), list(&["description", "done"]));
-    vault.objects.lock().unwrap()[1].updated_at += 1;
-    vault.tell.lock().unwrap().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("view".into()))).unwrap();
+    vault.objects.lock()[1].fields.insert("viewRelations".into(), list(&["description", "done"]));
+    vault.objects.lock()[1].updated_at += 1;
+    vault.tell.lock().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("view".into()))).unwrap();
     until(&mut app, "titles", |app| !app.shows("Due") && app.shows("Description") && app.shows("Done"));
-}
-
-#[test]
-fn a_view_s_tools_fit_a_phone() {
-    let mut objects = tasks(1);
-    objects.push(object("view", "query", "Things", &[("setOf", list(&["task"]))]));
-    let vault = Arc::new(Vault::holding(objects));
-    let mut app = app(&vault, "view");
-    app.wait_for("New").unwrap();
-    app.set_viewport(size(px(390.0), px(800.0))).unwrap();
-    app.wait(Duration::from_millis(300)).unwrap();
-    let fits = |what: &str| {
-        let b = app.screen().layout(what).unwrap().unwrap().bounds;
-        assert!(b.origin.x.0 >= 0.0 && b.origin.x.0 + b.size.width.0 <= 390.0, "{what}: {b:?}");
-    };
-    fits("text:New");
-    fits("text:Properties");
-    fits("label:Add column");
-    for (open, inside) in [("text:Sort", "text:+ Add sort"), ("text:Filter", "text:+ Add filter")] {
-        app.press(open).unwrap();
-        app.wait_for(inside).unwrap();
-        let b = app.screen().layout(inside).unwrap().unwrap().bounds;
-        assert!(b.origin.x.0 >= 0.0 && b.origin.x.0 + b.size.width.0 <= 390.0, "{inside}: {b:?}");
-        app.press_key("escape").unwrap();
-    }
-}
-
-#[test]
-fn a_filter_offers_what_its_property_links_and_a_link_opens_beside() {
-    let mut objects = tasks(2);
-    objects[0].fields.insert("about".into(), Value::values(vec![Value::link("n", "about")]));
-    objects.push(object("n", "note", "A note", &[]));
-    objects.push(object("type-note", "type", "Note", &[("key", words("note"))]));
-    objects.push(collection(&["t0"], &[("viewRelations", list(&["about"]))]));
-    let vault = Arc::new(Vault::holding(objects));
-    let mut app = app(&vault, "view");
-    app.wait_for("A note").unwrap();
-    app.hold_keys("mod", true).unwrap();
-    app.press("role:link[📝 A note]").unwrap();
-    app.hold_keys("mod", false).unwrap();
-    app.wait_for("/app of 2 tabs").unwrap();
-
-    app.press("text:Filter").unwrap();
-    app.press("text:+ Add filter").unwrap();
-    app.type_text("label:Search", "About\n").unwrap();
-    until(&mut app, "the filter", |app| app.shows("Choose…"));
-    app.press("text:Choose…").unwrap();
-    app.type_text("label:Search", "t").unwrap();
-    app.wait(Duration::from_millis(200)).unwrap();
-    let seen = |app: &Headless, what: &str| app.screen().texts().iter().filter(|t| **t == what).count();
-    assert_eq!(seen(&app, "A note"), 2, "in its cell and offered");
-    assert_eq!(seen(&app, "Task 1"), 0, "a task can't be linked there");
 }
 
 #[test]
@@ -721,12 +657,21 @@ fn a_board_makes_the_property_it_groups_by() {
     let vault = Arc::new(Vault::holding(objects));
     let mut app = app(&vault, "view");
     app.wait_for("Task 0").unwrap();
+    app.press("label:View settings").unwrap();
     app.press("text:Layout").unwrap();
-    app.press("text:▥  Board").unwrap();
-    app.wait_for("Group by").unwrap();
+    app.press("role:radio[Kanban]").unwrap();
+    app.press("text:Group by").unwrap();
     app.type_text("label:Search", "Stage").unwrap();
     app.press("text:+ New tag property “Stage”").unwrap();
     until(&mut app, "grouped", |_| vault.field("view", "viewGroupKey") == Some(words("stage")));
-    let changes = vault.changes.lock().unwrap();
+    let changes = vault.changes.lock();
     assert!(changes.iter().any(|(what, p)| what == "create" && p["type_key"] == "relation" && p["fields"]["format"]["stringValue"] == "tag"));
 }
+
+mod filters;
+
+mod controls;
+
+mod grid;
+
+mod boards;

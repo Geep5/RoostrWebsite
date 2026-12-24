@@ -39,7 +39,7 @@ use rune::{
 use serde_json::{Value as Json, json};
 
 use crate::common::{self, engine_body, tag_pill};
-use crate::config::{self, Col, DEFAULT_WIDTH, MIN_WIDTH, NAME_MIN_WIDTH};
+use crate::config::{self, Col, MIN_WIDTH, NAME_MIN_WIDTH};
 use roostr_views::rows::*;
 use roostr_views::input::ViewInput;
 use crate::{DataView, dv, dv_mut};
@@ -334,15 +334,15 @@ pub(crate) fn load(s: &mut State, id: &str, keep_count: bool) {
     let generation = t.generation;
     let rules = common::body_serving_rules(&body);
     let (key, desc) = t.sort_key_dir();
-    let dir = if desc { "desc" } else { "asc" };
     let serving_sort = key == "serving";
     let repeat_sort = key == "repeat";
     let sorts = if serving_sort || repeat_sort {
-        common::view_sorts_json(&[])
+        common::view_sorts_json(&[], &t.input.orders)
     } else if t.override_sort.is_some() {
-        json!([{"key": key, "type": dir, "emptyPlacement": "end"}])
+        let sort = config::SortRule { key: key.clone(), desc, empty_start: false };
+        common::view_sorts_json(&[sort], &t.input.orders)
     } else {
-        common::view_sorts_json(&t.input.sorts)
+        common::view_sorts_json(&t.input.sorts, &t.input.orders)
     };
     // A collection in its own order: the engine can't sort by it, so every row.
     let members = t
@@ -845,7 +845,14 @@ fn toggle_sort(s: &mut State, id: &str, key: &str) {
 // ── Columns ──────────────────────────────────────────────────────
 
 fn persist_view(s: &mut State, id: &str, next: Vec<Col>, name_w: Option<f32>) {
-    let task = api::note::set_field(id, "viewRelations", config::columns_value(&next, name_w), s);
+    let fields = s.store.object(id).map(|o| o.fields.clone()).unwrap_or_default();
+    let mut name = config::name_column(&fields);
+    name.width = name_w.unwrap_or(0.);
+    // The hidden ones keep what they were set to.
+    let hidden = config::all_columns(&fields).into_iter();
+    let hidden = hidden.filter(|c| !c.visible && !next.iter().any(|n| n.key == c.key));
+    let columns: Vec<Col> = next.iter().cloned().chain(hidden).collect();
+    let task = api::note::set_field(id, "viewRelations", config::columns_value(&columns, &name), s);
     let view = id.to_string();
     s.rt.spawn(async move |cx| {
         if let Err(error) = task.await {
@@ -1065,10 +1072,7 @@ fn on_flow(s: &mut State, id: &str, event: FlowEvent) {
         FlowEvent::Toggle(key, on) => {
             let mut next = cols(s, id);
             if on {
-                next.push(Col {
-                    key,
-                    width: DEFAULT_WIDTH,
-                });
+                next.push(Col::new(key));
             } else {
                 next.retain(|c| c.key != key);
             }
@@ -1080,10 +1084,7 @@ fn on_flow(s: &mut State, id: &str, event: FlowEvent) {
         }
         FlowEvent::Add(rel) => {
             let mut next = cols(s, id);
-            next.push(Col {
-                key: rel.key.clone(),
-                width: DEFAULT_WIDTH,
-            });
+            next.push(Col::new(&rel.key));
             save_columns(s, id, next);
         }
         FlowEvent::Close => {
@@ -2455,14 +2456,8 @@ mod tests {
     #[test]
     fn name_takes_the_slack_or_scales_with_the_rest() {
         let cols = vec![
-            Col {
-                key: "a".into(),
-                width: 150.,
-            },
-            Col {
-                key: "b".into(),
-                width: 100.,
-            },
+            Col::new("a"),
+            Col { width: 100., ..Col::new("b") },
         ];
         let (name, widths, plus) = layout_widths(1000., None, &cols);
         assert_eq!((name, plus), (1000. - 250. - PLUS_W, PLUS_W));

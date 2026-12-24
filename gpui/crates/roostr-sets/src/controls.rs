@@ -1079,7 +1079,7 @@ fn filter_panel(
                 );
                 rule = rule.child(multi);
             } else {
-                let unit = config::condition_of(relations, f).map_or("", |c| c.unit);
+                let unit = config::flat_condition_of(relations, f).map_or("", |c| c.unit);
                 let fresh = InputState::with_value(f.value.first().cloned().unwrap_or_default());
                 let state = c.rule_inputs.get(&i).map_or(&fresh, |r| &r.single);
                 let (lens, change, submit) = (id.clone(), id.clone(), id.clone());
@@ -1385,8 +1385,8 @@ fn condition_select(
     relations: &[RelationDef],
 ) -> El {
     let id = &v.id;
-    let conds = config::conditions_for(relations, &f.key);
-    let label = config::condition_of(relations, f)
+    let conds = config::flat_conditions_for(relations, &f.key);
+    let label = config::flat_condition_of(relations, f)
         .map_or(f.condition.as_str(), |c| c.chip)
         .to_string();
     let open = v.controls.cond_open == Some(i);

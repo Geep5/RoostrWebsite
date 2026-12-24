@@ -128,14 +128,19 @@ pub fn body_serving_rules(body: &Json) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// A view's sorts as the engine takes them; without any, the latest changed first.
-pub fn view_sorts_json(sorts: &[config::SortRule]) -> Json {
+/// A view's sorts as the engine takes them, a select's by its options' own order; without any,
+/// the latest changed first.
+pub fn view_sorts_json(sorts: &[config::SortRule], orders: &config::OptionOrders) -> Json {
     if sorts.is_empty() {
         return json!([{"key": "updatedAt", "type": "desc", "emptyPlacement": "end"}]);
     }
     let sort = |s: &config::SortRule| {
         let empty = if s.empty_start { "start" } else { "end" };
-        json!({"key": s.key, "type": s.type_str(), "emptyPlacement": empty})
+        let mut sort = json!({"key": s.key, "type": s.type_str(), "emptyPlacement": empty});
+        if let Some(order) = orders.get(&s.key) {
+            sort["customOrder"] = json!(order);
+        }
+        sort
     };
     Json::Array(sorts.iter().map(sort).collect())
 }

@@ -302,6 +302,12 @@ pub(crate) fn picture(id: &str) -> impl Fn() -> Option<SharedString> + Clone + '
     move || file.with(|f| f.as_ref()?.picture.clone())
 }
 
+/// Whether the File `id` is known to be no picture.
+pub(crate) fn no_picture(id: &str) -> impl Fn() -> bool + 'static {
+    let file = known(id);
+    move || file.with(|f| f.as_ref().is_some_and(|f| f.picture.is_none()))
+}
+
 /// A File a message shows: its picture, else its name. A press opens it.
 pub(crate) fn shown(id: &str) -> impl IntoElement + use<> {
     let file = known(id);

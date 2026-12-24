@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::StreamExt as _;
 use futures::future::{Either, select};
+use nsh_core::element::create_root;
 use nsh_core::prelude::*;
 use roostr_core::State;
 
@@ -92,6 +93,27 @@ pub fn later(f: impl FnOnce(&mut State) + 'static) {
     spawn(async move { act(f) });
 }
 
+/// NSH's `computed`, for use everywhere in its place: a memo that what it is in can't take away
+/// while it runs.
+///
+/// NSH updates the owners of a stale memo another one reads, and an owner that is made again
+/// takes what it made away, the reader too, half way through. The reader's next read then unwinds
+/// (`disposed_handle` in nsh-core), which a browser can't: the app ended there. This memo has no
+/// owner to update. It still goes with what it is in, and sees the same context.
+pub(crate) fn computed<T: PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Memo<T> {
+    #[cfg(test)]
+    let f = move || {
+        let _whole = tests::Whole;
+        f()
+    };
+    // A root keeps the context of the owner it was made under when that goes, and no way to it.
+    let (between, (root, memo)) = create_root(|| create_root(|| nsh_core::element::computed(f)));
+    between.dispose();
+    // An owner lets go of what it made last first: this goes before what the memo reads.
+    nsh_core::element::computed(move || cleanup(move || root.dispose()));
+    memo
+}
+
 /// What is typed in a field and not saved yet. It is saved when the field is left or its page
 /// closes; the field's own signals are gone by then, so it is held here.
 #[derive(Clone)]
@@ -142,5 +164,27 @@ impl Typed {
                 self.shown.set(None);
             }
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static STOPPED: AtomicUsize = AtomicUsize::new(0);
+
+    /// Counts the memos that unwound: natively NSH swallows that, in a browser it ends the app.
+    pub(super) struct Whole;
+
+    impl Drop for Whole {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                STOPPED.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub(crate) fn stopped() -> usize {
+        STOPPED.load(Ordering::Relaxed)
     }
 }

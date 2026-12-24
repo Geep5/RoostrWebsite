@@ -13,7 +13,7 @@ use roostr_props::icon as icons;
 
 use crate::about::about;
 use crate::cover::{cover, run};
-use crate::live::{Typed, act, read};
+use crate::live::{Typed, act, computed, read};
 use crate::more::more;
 use crate::props::popped;
 use crate::settings::{hint, says};
