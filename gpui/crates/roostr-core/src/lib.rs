@@ -56,6 +56,7 @@ pub mod view_seeds;
 pub mod views;
 #[cfg(target_family = "wasm")]
 pub mod web;
+mod zone;
 
 pub use backend::{Backend, BackendEvent, JsonMap};
 pub use icons::{Assets, Glyph};

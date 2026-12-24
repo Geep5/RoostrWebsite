@@ -15,6 +15,7 @@ use roostr_rt::{BoxFuture, BoxStream, Task, boxed, boxed_stream};
 use roostr_views::config::{Col, FilterRule, Formula, Operator, SortRule};
 use roostr_views::input::ViewInput;
 use roostr_views::load::Ask;
+use roostr_views::known::{Known, known};
 use roostr_views::query::{DataViewKind, scoped_relations};
 use roostr_views::total::Total;
 use roostr_views::view::{self, Change, Layout, MAIN};
@@ -116,7 +117,7 @@ fn finish<T: 'static>(s: &mut State, task: Task<Result<T>>) -> T {
 fn quick_changes_don_t_undo_each_other() {
     let fake = Arc::new(Fake::default());
     let mut s = State::new(Arc::new(Handle(fake.clone())), None);
-    let (id, writes) = view::add(&Fields::new(), MAIN, "Second", Layout::Table, &[]);
+    let (id, writes) = view::add(&Fields::new(), MAIN, "Second", Layout::Table, &[], &Known::default());
     let made = view::edit("q", move |_| writes, &mut s);
     finish(&mut s, made);
     let set = |s: &mut State, id: &str, change: Change| {
@@ -213,7 +214,10 @@ fn a_store_keeps_views_and_answers_them() {
         let task = s.store.fetch_object(&query);
         Arc::new(finish(s, task))
     };
-    let (id, writes) = view::add(&fetch(&mut s).fields, MAIN, "Mine", Layout::Kanban, &relations);
+    let looked = known(&fetch(&mut s), Layout::Kanban, &relations, &mut s);
+    let looked = s.rt.spawn(async move |_| Ok(looked.await));
+    let looked = finish(&mut s, looked);
+    let (id, writes) = view::add(&fetch(&mut s).fields, MAIN, "Mine", Layout::Kanban, &relations, &looked);
     let added = view::edit(&query, move |_| writes, &mut s);
     finish(&mut s, added);
     // This year's, or those that cost more than 5 and are still to do.

@@ -351,3 +351,70 @@ fn a_view_that_is_locked_offers_no_change() {
     app.wait(Duration::from_millis(200)).unwrap();
     assert!(!app.shows("Hide property") && !app.shows("New object"));
 }
+
+/// [`shaped`] over two tasks, one with a stage and an area, and columns of both.
+fn sorted_out() -> Arc<Vault> {
+    let mut objects = tasks(2);
+    objects[1].fields.insert("stage".into(), list(&["Old"]));
+    objects[1].fields.insert("area".into(), list(&["Old"]));
+    let mut vault = shaped(objects, &[cols(&["stage", "area"])]);
+    let own = Arc::get_mut(&mut vault).unwrap();
+    own.relations.extend([relation("stage", "status", "Stage"), relation("area", "tag", "Area")]);
+    vault
+}
+
+/// Makes the option `name` from the menu that is open.
+fn make_option(app: &mut Headless, name: &str) {
+    app.wait_for("label:Search").unwrap();
+    app.type_text("label:Search", name).unwrap();
+    app.press(&format!("text:+ New option “{name}”")).unwrap();
+}
+
+#[test]
+fn a_new_option_is_chosen_too() {
+    for (os, size) in [(Os::MacOs, (1200.0, 800.0)), (Os::Ios, (390.0, 844.0))] {
+        let vault = sorted_out();
+        let mut app = app_on(os, size, &vault, "grid");
+        app.wait_for("Task 1").unwrap();
+        app.press("label:Stage of Task 0").unwrap();
+        make_option(&mut app, "First");
+        until(&mut app, "chosen", |_| vault.field("t0", "stage") == Some(list(&["First"])));
+        until(&mut app, "closed", |app| app.screen().layout("id:editing").unwrap().is_none());
+        // One in the place of another; among several, beside them.
+        app.press("label:Stage of Task 1").unwrap();
+        make_option(&mut app, "Second");
+        until(&mut app, "replaced", |_| vault.field("t1", "stage") == Some(list(&["Second"])));
+        until(&mut app, "closed", |app| app.screen().layout("id:editing").unwrap().is_none());
+        app.press("label:Area of Task 1").unwrap();
+        make_option(&mut app, "Third");
+        until(&mut app, "added", |_| vault.field("t1", "area") == Some(list(&["Old", "Third"])));
+        app.type_text("label:Search", " again\n").unwrap();
+        until(&mut app, "with Return", |_| vault.field("t1", "area") == Some(list(&["Old", "Third", "Third again"])));
+    }
+}
+
+#[test]
+fn a_new_option_is_what_a_filter_compares_with() {
+    let vault = sorted_out();
+    let mut app = app(&vault, "grid");
+    app.wait_for("Task 1").unwrap();
+    app.press("label:Stage column").unwrap();
+    app.press("text:Add filter").unwrap();
+    make_option(&mut app, "First");
+    until(&mut app, "compared with", |_| stored(&vault).filters.iter().any(|f| f.value == ["First"]));
+}
+
+#[test]
+fn an_option_made_and_not_kept_as_the_value_says_so() {
+    for (os, size) in [(Os::MacOs, (1200.0, 800.0)), (Os::Ios, (390.0, 844.0))] {
+        let vault = sorted_out();
+        *vault.refuses.lock() = "stage".into();
+        let mut app = app_on(os, size, &vault, "grid");
+        app.wait_for("Task 1").unwrap();
+        app.press("label:Stage of Task 1").unwrap();
+        make_option(&mut app, "First");
+        app.wait_for("The store said no").unwrap();
+        assert!(vault.changes.lock().iter().any(|(_, p)| p.get("key") == Some(&json!("options"))), "the option is made");
+        assert_eq!(vault.field("t1", "stage"), Some(list(&["Old"])));
+    }
+}

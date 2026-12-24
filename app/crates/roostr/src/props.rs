@@ -100,6 +100,15 @@ impl Cell {
         act(|s| api::note::set_field(&self.object, &self.rel.key, value, s).detach_and_log_err(&s.rt));
     }
 
+    /// [`save`](Self::save), saying in `trouble` why it failed; several objects at once say it
+    /// themselves.
+    fn keep(&self, value: Value, trouble: Signal<String>) {
+        if self.bulk.is_some() {
+            return self.save(value);
+        }
+        run(act(|s| api::note::set_field(&self.object, &self.rel.key, value, s)), trouble);
+    }
+
     fn remove(&self) {
         act(|s| api::note::delete_field(&self.object, &self.rel.key, s).detach_and_log_err(&s.rt));
     }
@@ -703,7 +712,11 @@ fn picks_with(
         found
     });
     let pick = Rc::new(pick);
+    // The row that offers a new one goes as soon as there is one by that name, and would take along
+    // what is still to be done with it: that is the whole list's.
+    let here = Owner::current();
     let offers = make.map(|(what, make)| {
+        let make: Rc<dyn Fn(String)> = Rc::new(move |name| here.run(|| make(name)));
         let named = computed(move || {
             let q = query.with(|q| q.trim().to_owned());
             let taken = found.with(|f| f.iter().any(|p| p.name.to_lowercase() == q.to_lowercase()));
@@ -886,7 +899,7 @@ fn options(cell: Cell, fixed: bool) -> impl IntoElement {
             if one {
                 open.set(false);
             }
-            save.save(Value::values(next.iter().map(Value::string).collect()));
+            save.keep(Value::values(next.iter().map(Value::string).collect()), trouble);
         });
         option_picks(cell.rel.clone(), chosen, choose, trouble)
     });

@@ -266,6 +266,27 @@ impl Line {
     }
 }
 
+/// A bar narrower than this has no room for a name: it stands beside the bar.
+const NAMED: f32 = 110.0;
+/// A bar narrower than this has none for its icon either.
+const SIGNED: f32 = 34.0;
+/// How wide a name beside its bar gets.
+const BESIDE: f32 = 180.0;
+
+/// Where the name of a bar from `left` to `right` goes when it stands beside it, and how wide:
+/// after the bar or, near the end of what shows (`off`, `wide` across), before it when there is
+/// more room. `reach` is what of the room a grip takes. Nothing in a bar with room for it, nor
+/// beside one out of sight: an arrow says that one's name.
+fn beside((left, right): (f32, f32), (off, wide): (f32, f32), reach: f32) -> Option<(bool, f32)> {
+    let end = off + wide;
+    if right - left >= NAMED || right <= off || left >= end {
+        return None;
+    }
+    let (after, before) = (end - right - reach, left - off - reach);
+    let (before, room) = if after < BESIDE && before > after { (true, before) } else { (false, after) };
+    Some((before, room.clamp(0.0, BESIDE)))
+}
+
 /// How tall a record's line is, and its bar.
 fn tall() -> (f32, f32) {
     if touch() { (48.0, 40.0) } else { (36.0, 32.0) }
@@ -767,42 +788,57 @@ fn bar(row: &QueryRow, line: Line, ends: Memo<Option<(f32, f32)>>, fresh: Rc<Cel
         move || name.clone()
     }));
     let el = if sets(Part::Whole) { el.drag_value(DragValue::new(Pulled { record: row.id.clone(), part: Part::Whole })) } else { el };
-    // Where days are narrow a name has no room in its bar: it stands beside it.
-    let beside = computed(move || line.scale.get() != Scale::Day && ends.get().is_some_and(|(left, right)| right - left < 110.0));
-    let said = view()
-        .absolute()
-        .top(px(0.0))
-        .bottom(px(0.0))
-        .left(move || if beside.get() { relative(1.0) } else { px(0.0).into() })
-        .w(move || if beside.get() { px(180.0).into() } else { relative(1.0) })
-        .overflow_hidden()
-        .px(px(8.0))
-        .justify_center();
-    el.child(
-        said.child(
-            view()
-                // While its start is out of sight its name stays in it.
-                .translate_x(move || px(if beside.get() { 0.0 } else { hidden.get() }))
-                .self_start()
-                .max_w(relative(1.0))
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .bg(crate::find::wash(roostr_core::page_find::cell(&row.id, "name")))
-                .child(icon.then(|| lead(row, 18.0, with)))
-                .child(
-                    text(name)
-                        .text_size(px(14.0))
-                        .number_of_lines(1)
-                        .font_weight(FontWeight::MEDIUM)
-                        .flex_shrink(1.0)
-                        .min_w(px(0.0))
-                        .text_color(|| theme().foreground),
-                ),
-        ),
-    )
-    .child(sets(Part::Start).then(|| grip(Part::Start)))
-    .child(sets(Part::End).then(|| grip(Part::End)))
+    let wide = computed(move || ends.get().map_or(0.0, |(left, right)| right - left));
+    let signed = computed(move || wide.get() >= SIGNED);
+    // Past what a finger takes an end by.
+    let reach = if touch() && !signed.get_untracked() { 30.0 } else { 0.0 };
+    let place = computed(move || beside(ends.get()?, (line.off.get(), line.wide.get()), reach));
+    let row = Rc::new(row.clone());
+    let sign_of = {
+        let row = row.clone();
+        move |here: bool| {
+            let row = row.clone();
+            when(move || icon && signed.get() == here, move || lead(&row, 18.0, with))
+        }
+    };
+    let words = move || {
+        text(name.clone())
+            .text_size(px(14.0))
+            .number_of_lines(1)
+            .font_weight(FontWeight::MEDIUM)
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
+            .text_color(|| theme().foreground)
+    };
+    let found = crate::find::wash(roostr_core::page_find::cell(&row.id, "name"));
+    let named = words.clone();
+    let within = view().absolute().inset_0().overflow_hidden().px(px(8.0)).justify_center().child(
+        view()
+            // While its start is out of sight its name stays in it.
+            .translate_x(move || px(hidden.get()))
+            .self_start()
+            .max_w(relative(1.0))
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .bg(found.clone())
+            .child(sign_of(true))
+            .child(when(move || wide.get() >= NAMED, named)),
+    );
+    let past = dynamic(move || {
+        let before = place.get()?.0;
+        let room = move || px(place.get().map_or(0.0, |p| p.1));
+        let said = view().max_w(relative(1.0)).flex_row().items_center().gap(px(6.0)).bg(found.clone()).child(sign_of(false)).child(words());
+        let out = view().absolute().top(px(0.0)).bottom(px(0.0)).w(room).px(px(8.0)).justify_center();
+        Some(match before {
+            true => out.right(relative(1.0)).mr(px(reach)).child(said.self_end()),
+            false => out.left(relative(1.0)).ml(px(reach)).child(said.self_start()),
+        })
+    });
+    el.child(within)
+        .child(past)
+        .child(sets(Part::Start).then(|| grip(Part::Start)))
+        .child(sets(Part::End).then(|| grip(Part::End)))
 }
 
 #[cfg(test)]
@@ -849,6 +885,22 @@ mod tests {
         assert_eq!(drag(&start, Part::End, 2), wrote(&[("due", at(12, 5))]));
         let end = row(&[("due", at(12, 6))]);
         assert_eq!(drag(&end, Part::Whole, 1), wrote(&[("due", at(12, 7))]));
+    }
+
+    /// A name shows whole or cut, never past what shows.
+    #[test]
+    fn a_name_without_room_in_its_bar_is_beside_it() {
+        let phone = (1000.0, 390.0);
+        assert_eq!(beside((1100.0, 1210.0), phone, 0.0), None, "it is in the bar");
+        assert_eq!(beside((1100.0, 1140.0), phone, 0.0), Some((false, 180.0)));
+        // Near the right edge it goes before the bar.
+        assert_eq!(beside((1340.0, 1380.0), phone, 0.0), Some((true, 180.0)));
+        assert_eq!(beside((1380.0, 1420.0), phone, 30.0), Some((true, 180.0)));
+        // Narrower than a name on both sides: the wider one.
+        assert_eq!(beside((1080.0, 1120.0), (1000.0, 250.0), 0.0), Some((false, 130.0)));
+        // An arrow stands for what is out of sight.
+        assert_eq!(beside((900.0, 1000.0), phone, 0.0), None);
+        assert_eq!(beside((1390.0, 1430.0), phone, 0.0), None);
     }
 
     #[test]

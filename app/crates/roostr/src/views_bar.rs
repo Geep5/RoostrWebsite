@@ -12,6 +12,7 @@ use nsh_core::{AccessibilityRole, AccessibilityState, ContextMenuEvent, PressEve
 use roostr_core::relations::object_space_id;
 use roostr_core::types::{Object, RelationDef, is_locked_tool};
 use roostr_core::{Fields, State};
+use roostr_views::known::{Known, known};
 use roostr_views::query::scoped_relations;
 use roostr_views::view::{self as model, Change, Layout, View as Shown, Writes};
 
@@ -111,16 +112,34 @@ fn edit(id: &str, f: impl FnOnce(&Fields) -> Writes + 'static) {
 pub(crate) struct Asked {
     pub open: Signal<bool>,
     pub naming: Signal<bool>,
+    /// They are asked for once the menu that asks is gone ([`Self::after`]).
+    next: Signal<bool>,
 }
 
 impl Asked {
     pub(crate) fn new() -> Self {
-        Self { open: signal(false), naming: signal(false) }
+        Self { open: signal(false), naming: signal(false), next: signal(false) }
     }
 
     fn show(self, naming: bool) {
         self.naming.try_set(naming);
         self.open.try_set(true);
+    }
+
+    /// Called in a menu that can ask for a name: the settings then show when all of it is gone.
+    /// On an iPhone a sheet shown over one that is still closing is taken down with it and shown
+    /// again, its field without the caret.
+    fn after(self) {
+        cleanup(move || {
+            Owner::detached().run(|| {
+                spawn(async move {
+                    if untracked(|| self.next.try_get()) == Some(true) {
+                        self.next.set(false);
+                        self.show(true);
+                    }
+                })
+            });
+        });
     }
 }
 
@@ -154,9 +173,17 @@ fn made(id: &Rc<str>, asked: Asked, f: impl FnOnce(&Fields) -> Option<(String, W
     });
 }
 
+/// Finds out what the records of `id` have for a view laid out as `layout` to go by, then `f`.
+pub(crate) fn knowing(id: &str, layout: Layout, relations: &[RelationDef], f: impl FnOnce(Known) + 'static) {
+    let Some(asked) = act(|s| Some(known(&s.store.object(id)?, layout, relations, s))) else { return };
+    Owner::detached().run(|| spawn(async move { f(asked.await) }));
+}
+
 fn add(id: &Rc<str>, layout: Layout, relations: &[RelationDef], asked: Asked) {
-    let (like, relations) = (peek(|s| opened(id, s)), relations.to_vec());
-    made(id, asked, move |fields| Some(model::add(fields, &like, "", layout, &relations)));
+    let (of, like, relations) = (id.clone(), peek(|s| opened(id, s)), relations.to_vec());
+    knowing(id, layout, &relations.clone(), move |known| {
+        made(&of, asked, move |fields| Some(model::add(fields, &like, "", layout, &relations, &known)));
+    });
 }
 
 pub(crate) fn duplicate(id: &Rc<str>, view: &str, asked: Asked) {
@@ -341,6 +368,7 @@ pub(crate) fn names(id: Rc<str>, asked: Asked) -> impl IntoElement {
             let (view, point) = acting.get()?;
             let id = menu.clone();
             let bounds = Bounds { origin: point, size: Size { width: px(1.0), height: px(1.0) } };
+            asked.after();
             Some(untracked(|| {
                 overlay()
                     .anchor_bounds(move || bounds)
@@ -433,6 +461,7 @@ fn select(id: Rc<str>, now: Memo<Shown>, asked: Asked) -> impl IntoElement {
 
 /// All views under each other, to open, move and change.
 fn list(id: Rc<str>, listing: Signal<bool>, asked: Asked) -> impl IntoElement {
+    asked.after();
     let (all, now, fixed) = (views(&id), open_view(&id), fixed(&id));
     let row = {
         let id = id.clone();
@@ -582,9 +611,9 @@ fn actions(id: Rc<str>, view_id: String, asked: Asked, done: impl Fn() + Clone +
         Some(
             view()
                 .child(line(Sign::Pencil, "Rename".into(), Box::new(move || {
-                    a();
                     open(&rename.0, &rename.1);
-                    asked.show(true);
+                    asked.next.set(true);
+                    a();
                 })))
                 .child(line(Sign::Copy, "Duplicate".into(), Box::new(move || {
                     b();

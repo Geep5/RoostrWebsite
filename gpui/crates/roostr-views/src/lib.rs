@@ -6,6 +6,7 @@ pub mod bulk;
 pub mod config;
 pub mod create;
 pub mod input;
+pub mod known;
 pub mod load;
 pub mod pinned;
 pub mod query;

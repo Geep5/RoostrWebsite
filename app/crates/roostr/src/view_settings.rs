@@ -1,6 +1,7 @@
 //! A view's settings, as a menu: its name, how it shows its records and which of them, and what
 //! a new one starts as.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use nsh_base::{input, theme};
@@ -222,7 +223,9 @@ fn top(set: Set, asked: Asked) -> impl IntoElement {
 /// The view's name; without one it is called as its layout.
 fn name(set: &Set, asked: Asked) -> impl IntoElement {
     let seen = set.seen;
-    let own = computed(move || seen.with(|v| if v.name == v.layout.name() { String::new() } else { v.name.clone() }));
+    // Being named, it says how it is called now, to be typed over.
+    let naming = asked.naming.get_untracked();
+    let own = computed(move || seen.with(|v| if !naming && v.name == v.layout.name() { String::new() } else { v.name.clone() }));
     let (id, on) = (set.id.clone(), set.on.clone());
     let typed = Typed::new(own, move |name| {
         // It is written once the field is gone, too: the view is asked for its name there.
@@ -233,7 +236,7 @@ fn name(set: &Set, asked: Asked) -> impl IntoElement {
         true
     });
     let (now, left, done) = (typed.clone(), typed.clone(), typed.clone());
-    let focus = untracked(|| asked.naming.get() || !touch());
+    let focus = naming || !untracked(touch);
     view()
         .mx(px(8.0))
         .mt(px(4.0))
@@ -254,6 +257,7 @@ fn name(set: &Set, asked: Asked) -> impl IntoElement {
                 })
                 .on_blur(move || left.done())
                 .auto_focus(focus)
+                .select_text_on_focus(naming)
                 .placeholder(move || seen.with(|v| v.layout.name().to_owned()))
                 .label("View name")
                 .text_size(|| words(14.0))
@@ -267,12 +271,14 @@ fn name(set: &Set, asked: Asked) -> impl IntoElement {
 fn layout(set: Set) -> impl IntoElement {
     let seen = set.seen;
     let now = computed(move || seen.with(|v| v.layout));
+    // Counts the presses: only the last one counts once what goes with its layout is known.
+    let last = Rc::new(Cell::new(0u32));
     let tiles: Vec<AnyElement> = Layout::ALL
         .iter()
         .map(|layout| {
             let layout = *layout;
             let on = move || now.get() == layout;
-            let to = set.clone();
+            let (to, last) = (set.clone(), last.clone());
             let ink = move || if on() { theme().primary } else { theme().muted_foreground };
             view()
                 .role(AccessibilityRole::Radio)
@@ -290,7 +296,14 @@ fn layout(set: Set) -> impl IntoElement {
                 .hover(|s| s.bg(|| theme().accent))
                 .on_press(move || {
                     let relations = to.relations.get_untracked();
-                    views_bar::change(&to.id, &to.on, move |v| v.as_layout(layout, &relations));
+                    let (id, on, last) = (to.id.clone(), to.on.clone(), last.clone());
+                    last.set(last.get() + 1);
+                    let press = last.get();
+                    views_bar::knowing(&to.id, layout, &relations.clone(), move |known| {
+                        if last.get() == press {
+                            views_bar::change(&id, &on, move |v| v.as_layout(layout, &relations, &known));
+                        }
+                    });
                 })
                 .child(sign(Sign::Layout(layout), 40.0, ink))
                 .child(text(layout.name()).text_size(|| words(12.0)).text_color(ink))

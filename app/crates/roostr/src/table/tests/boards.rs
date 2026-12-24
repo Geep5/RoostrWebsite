@@ -25,6 +25,12 @@ fn vault(mut objects: Vec<Object>, changes: &[Change]) -> Arc<Vault> {
     Arc::new(vault)
 }
 
+/// The view in `vault` as the object `id`: what a device keeps of one, its timeline's scale say,
+/// the tests here share.
+fn called(vault: &Arc<Vault>, id: &str) {
+    vault.objects.lock().iter_mut().find(|o| o.id == "view").unwrap().id = id.into();
+}
+
 fn staged(stages: &[&str]) -> Vec<Object> {
     let mut all = tasks(stages.len());
     for (o, stage) in all.iter_mut().zip(stages) {
@@ -240,7 +246,8 @@ fn a_bar_is_moved_and_stretched() {
     let mut objects = due(&[Some(from), None]);
     objects[0].fields.insert("until".into(), Value::int(noon(to)));
     let vault = vault(objects, &[Change::Layout(Layout::Timeline), Change::Date("due".into()), Change::End("until".into())]);
-    let mut app = app(&vault, "view");
+    called(&vault, "scales");
+    let mut app = app(&vault, "scales");
     app.wait_for("Task 0").unwrap();
     app.wait(Duration::from_millis(500)).unwrap();
     let dates = |vault: &Vault| ["due", "until"].map(|k| vault.field("t0", k).and_then(|v| v.int_value).unwrap());
@@ -291,6 +298,54 @@ fn a_graph_opens_what_is_pressed() {
     let down = TouchAction::Down { target: "label:Records and their links".into(), position: Some(at) };
     app.touch(&[TouchPointer::new(1, vec![down, TouchAction::Up])]).unwrap();
     app.wait_for("/app/object/t1 of 1 tabs").unwrap();
+}
+
+/// A day is narrower than most names: on any device and at any scale the name shows whole beside
+/// its bar, on what shows, and on no other bar.
+#[test]
+fn a_bar_of_a_day_says_its_name() {
+    let days = [0, 1, 4].map(|n| Some(today() + Days::days(n)));
+    for (os, wide) in [(Os::Ios, 390.0), (Os::MacOs, 1200.0)] {
+        let mut objects = due(&days);
+        for o in &mut objects {
+            let day = o.fields["due"].clone();
+            o.fields.insert("until".into(), day);
+        }
+        let changes = [Change::Layout(Layout::Timeline), Change::Date("due".into()), Change::End("until".into())];
+        let vault = vault(objects, &changes);
+        let id = format!("days-{wide}");
+        called(&vault, &id);
+        let mut app = app_on(os, (wide, 800.0), &vault, &id);
+        app.wait_for("Task 2").unwrap();
+        for scale in ["Day", "Week", "Month"] {
+            if scale != "Day" {
+                let now = if scale == "Week" { "Day" } else { "Week" };
+                app.press(&format!("text:{now}")).unwrap();
+                app.wait(Duration::from_millis(400)).unwrap();
+                app.press(&format!("text:{scale}")).unwrap();
+            }
+            app.wait(Duration::from_millis(700)).unwrap();
+            let ends = |x: Bounds<Points>| (x.origin.x.0, x.origin.x.0 + x.size.width.0);
+            for i in 0..3 {
+                let name = place(&app, &format!("text:Task {i}"));
+                let (left, right) = ends(name);
+                assert!(left >= 0.0 && right <= wide && right - left > 35.0, "{os:?} {scale} {i}: {name:?}");
+                for bar in 0..3 {
+                    let grips = ["start", "end"].map(|end| place(&app, &format!("label:Task {bar}, {end}")));
+                    let same_line = (0.0..grips[0].size.height.0).contains(&(name.origin.y.0 - grips[0].origin.y.0));
+                    assert!(same_line == (bar == i), "{os:?} {scale}: {i} is on the line of {bar}");
+                    // Its own bar ends where the name begins, or the other way round.
+                    if bar == i {
+                        let (from, to) = (ends(grips[0]).0, ends(grips[1]).1);
+                        assert!(left >= to - 30.0 || right <= from + 30.0, "{os:?} {scale}: {left}..{right} on {from}..{to}");
+                    }
+                }
+            }
+        }
+        // It is the record's as its bar is.
+        app.press("text:Task 0").unwrap();
+        app.wait_for("/app/object/t0 of 1 tabs").unwrap();
+    }
 }
 
 /// A finger that rests on `what` and then drags it `by`.

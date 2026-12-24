@@ -560,12 +560,14 @@ impl Store {
     // ---------------------------------------------------------------- queries
 
     /// `fetchQuery`: one page as the body asks.
-    pub fn query(&self, body: Json) -> Task<Result<QueryResult>> {
+    pub fn query(&self, mut body: Json) -> Task<Result<QueryResult>> {
+        crate::zone::tell(&mut body);
         self.rt.background(self.backend.query(&body))
     }
 
     /// `fetchAllQuery`: every match, a page at a time.
-    pub fn query_all(&self, body: Json) -> Task<Result<Vec<QueryRow>>> {
+    pub fn query_all(&self, mut body: Json) -> Task<Result<Vec<QueryRow>>> {
+        crate::zone::tell(&mut body);
         self.rt.background(query_all(self.backend.clone(), body))
     }
 

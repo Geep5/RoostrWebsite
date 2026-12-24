@@ -16,6 +16,7 @@ use roostr_rt::Task;
 
 use crate::board::{self, CardOrder, Group};
 use crate::config::{self, Col, FilterRule, SortRule, stored};
+use crate::known::Known;
 
 stored! {
     /// How a view shows its records.
@@ -183,17 +184,19 @@ impl View {
         self.columns.iter().filter(|c| c.visible)
     }
 
-    /// What it takes to show it as `layout`: a board also needs something to group by, a
-    /// timeline two dates.
-    pub fn as_layout(&self, layout: Layout, relations: &[RelationDef]) -> Vec<Change> {
-        let first = || layout.groupings(relations).first().map(|r| r.key.clone());
+    /// What it takes to show it as `layout`: a board also needs something to group by, a calendar
+    /// a date and a timeline two. One nobody chose is what goes with the listed records (`known`).
+    pub fn as_layout(&self, layout: Layout, relations: &[RelationDef], known: &Known) -> Vec<Change> {
+        let best = || known.best(self, layout, relations);
+        // What a view without a date has: nobody chose it.
+        let undated = self.date == "createdDate";
         let mut out = vec![Change::Layout(layout)];
         match layout {
-            Layout::Kanban if self.group.is_empty() => out.extend(first().map(Change::Group)),
+            Layout::Kanban if self.group.is_empty() => out.extend(best().map(Change::Group)),
+            Layout::Calendar if undated => out.extend(best().map(Change::Date)),
             Layout::Timeline if self.end.is_empty() => {
-                if let Some(key) = first() {
-                    // "Created" is what a view without a date has: nobody chose it.
-                    if self.date == "createdDate" {
+                if let Some(key) = best() {
+                    if undated {
                         out.push(Change::Date(key.clone()));
                     }
                     out.push(Change::End(key));
@@ -405,14 +408,14 @@ pub fn change(fields: &Fields, id: &str, changes: &[Change]) -> Writes {
 
 /// A new view after the others: like the view `like` but for its filters and sorts, as Anytype
 /// makes one. Its id, and the writes. `name` "" names it after its layout.
-pub fn add(fields: &Fields, like: &str, name: &str, layout: Layout, relations: &[RelationDef]) -> (String, Writes) {
+pub fn add(fields: &Fields, like: &str, name: &str, layout: Layout, relations: &[RelationDef], known: &Known) -> (String, Writes) {
     let mut all = entries(fields);
     let like = view(fields, like);
     let from = all.iter().find(|e| e.id == like.id).map(|e| e.settings.clone()).unwrap_or_default();
     let id = uuid::Uuid::new_v4().to_string();
     let mut new = Entry { id: id.clone(), name: name.trim().to_owned(), settings: from };
     new.settings.retain(|key, _| SETTINGS.contains(&key.as_str()) && key != "viewFilters" && key != "viewSorts");
-    like.as_layout(layout, relations).iter().for_each(|c| new.set(c));
+    like.as_layout(layout, relations, known).iter().for_each(|c| new.set(c));
     all.push(new);
     (id, writes(fields, all))
 }
@@ -623,7 +626,7 @@ mod tests {
                 Change::DefaultTemplate(n.into()),
             ]
         };
-        let (second, writes) = add(&old(), MAIN, "", Layout::Table, &relations());
+        let (second, writes) = add(&old(), MAIN, "", Layout::Table, &relations(), &Known::default());
         let mut fields = write(old(), writes);
         for (id, n) in [(MAIN, "one"), (second.as_str(), "two")] {
             fields = write(fields.clone(), change(&fields, id, &changes(n)));
@@ -667,7 +670,7 @@ mod tests {
     /// A new view starts as the open one without its filters and sorts, and leaves it alone.
     #[test]
     fn a_new_view_is_like_the_open_one() {
-        let (id, writes) = add(&old(), MAIN, "", Layout::Table, &relations());
+        let (id, writes) = add(&old(), MAIN, "", Layout::Table, &relations(), &Known::default());
         assert_eq!(writes.keys().collect::<Vec<_>>(), [VIEWS], "the first view isn't written");
         let fields = write(old(), writes);
         let new = view(&fields, &id);
@@ -675,17 +678,20 @@ mod tests {
         assert_eq!(new.columns, views(&old())[0].columns);
         assert!(new.filters.is_empty() && new.sorts.is_empty());
         // A board needs something to group by: a select before a checkbox.
-        let (id, writes) = add(&Fields::new(), MAIN, "", Layout::Kanban, &relations());
-        assert_eq!(view(&write(Fields::new(), writes), &id).group, "stage");
-        let (id, writes) = add(&Fields::new(), MAIN, "Plan", Layout::Timeline, &relations());
-        let plan = view(&write(Fields::new(), writes), &id);
+        let mut shows = Fields::new();
+        let columns = ["done", "stage", "due"].map(Col::new).to_vec();
+        shows.insert("viewRelations".into(), config::columns_value(&columns, &Col::new("name")));
+        let (id, writes) = add(&shows, MAIN, "", Layout::Kanban, &relations(), &Known::default());
+        assert_eq!(view(&write(shows.clone(), writes), &id).group, "stage");
+        let (id, writes) = add(&shows, MAIN, "Plan", Layout::Timeline, &relations(), &Known::default());
+        let plan = view(&write(shows, writes), &id);
         assert_eq!((plan.name.as_str(), plan.date.as_str(), plan.end.as_str()), ("Plan", "due", "due"));
     }
 
     /// The object's own fields are the first view's, whichever that is; ids stay with their views.
     #[test]
     fn moving_or_deleting_the_first_view_puts_the_next_in_its_place() {
-        let (second, writes) = add(&old(), MAIN, "Mine", Layout::Gallery, &relations());
+        let (second, writes) = add(&old(), MAIN, "Mine", Layout::Gallery, &relations(), &Known::default());
         let fields = write(old(), writes);
         let (third, writes) = duplicate(&fields, MAIN).unwrap();
         let fields = write(fields, writes);
@@ -716,7 +722,7 @@ mod tests {
 
     #[test]
     fn a_view_is_shown_with_its_own_settings_only() {
-        let (second, writes) = add(&old(), MAIN, "", Layout::Calendar, &relations());
+        let (second, writes) = add(&old(), MAIN, "", Layout::Calendar, &relations(), &Known::default());
         let mut fields = write(old(), writes);
         fields.insert("viewCover".into(), Value::string("none"));
         let object = Arc::new(Object { id: "q".into(), fields, ..Object::default() });

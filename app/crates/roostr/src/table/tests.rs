@@ -38,6 +38,8 @@ struct Vault {
     serving: JsonMap,
     /// Questions are never answered.
     stuck: std::sync::atomic::AtomicBool,
+    /// The property whose writes are refused.
+    refuses: Mutex<String>,
     /// It holds part of the account: the spaces and objects asked to be got.
     lite: Option<Mutex<Vec<String>>>,
     tell: Mutex<Option<UnboundedSender<Result<BackendEvent>>>>,
@@ -171,6 +173,9 @@ impl Backend for Shared {
         ready(QueryResult { total, records: rows.into_iter().skip(from as usize).take(limit as usize).collect() })
     }
     fn mutate(&self, action: &str, params: JsonMap) -> BoxFuture<Result<JsonMap>> {
+        if params.get("key").and_then(Json::as_str).is_some_and(|key| *key == *self.0.refuses.lock()) {
+            return Box::pin(std::future::ready(Err(anyhow::anyhow!("The store said no"))));
+        }
         let mut objects = self.0.objects.lock();
         let mut id = params.get("object_id").and_then(Json::as_str).unwrap_or_default().to_owned();
         let mut answer = JsonMap::new();

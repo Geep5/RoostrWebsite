@@ -111,9 +111,61 @@ fn settings_copied_to_another_view_leave_its_name_and_layout() {
     assert!(other.shown().any(|c| c.key == "due"));
 }
 
+/// Renaming starts typing over the name, whatever the menu it was asked for in.
+#[test]
+fn a_view_is_renamed_by_typing() {
+    let vault = with_views("renamed", 1, &[], &[("b", "Second", "list")]);
+    let mut app = app(&vault, "renamed");
+    app.wait_for("Second").unwrap();
+    app.right_click("role:tab[Second]").unwrap();
+    app.press("text:Rename").unwrap();
+    app.wait_for("label:View name").unwrap();
+    assert_eq!(app.screen().input_text("label:View name").unwrap(), Some("Second"));
+    // Typed without a press on the field: it has the caret, and what it said is selected.
+    app.press_keys(&["m", "i", "n", "e", "enter"]).unwrap();
+    until(&mut app, "named", |_| names(&vault, "renamed") == ["First", "mine"]);
+
+    app.set_viewport(size(px(390.0), px(800.0))).unwrap();
+    app.wait_for("label:View: mine").unwrap();
+    app.press("label:View: mine").unwrap();
+    app.press("label:More >> nth=1").unwrap();
+    app.press("text:Rename").unwrap();
+    app.wait_for("label:View name").unwrap();
+    assert!(!app.shows("Add a view"), "the settings wait until the list is gone");
+    app.press_keys(&["o", "u", "r", "s", "enter"]).unwrap();
+    until(&mut app, "named again", |_| names(&vault, "renamed") == ["First", "ours"]);
+}
+
+/// The space's first select has nothing to do with these: a board of it would be empty.
+#[test]
+fn a_new_board_and_calendar_go_by_what_the_records_have() {
+    let vault = with_views("goes", 3, &[], &[]);
+    let mut vault = Arc::into_inner(vault).unwrap();
+    vault.relations.insert(0, relation("voice", "status", "Voice"));
+    vault.relations.insert(0, relation("expires", "date", "Expires"));
+    vault.relations.push(relation("stage", "status", "Stage"));
+    for o in vault.objects.lock().iter_mut().take(2) {
+        o.fields.insert("stage".into(), words("doing"));
+        o.fields.insert("due".into(), Value::int(1_700_000_000_000));
+    }
+    let vault = Arc::new(vault);
+    let mut app = app(&vault, "goes");
+    app.wait_for("Task 0").unwrap();
+    app.press("label:Create new view").unwrap();
+    app.press("text:Kanban").unwrap();
+    until(&mut app, "made", |_| views(&vault, "goes").len() == 2);
+    assert_eq!(views(&vault, "goes")[1].group, "stage");
+    app.wait_for("label:View name").unwrap();
+    app.press("text:Layout").unwrap();
+    app.press("role:radio[Calendar]").unwrap();
+    until(&mut app, "a calendar", |_| views(&vault, "goes")[1].layout == Layout::Calendar);
+    assert_eq!(views(&vault, "goes")[1].date, "due");
+}
+
 #[test]
 fn every_layout_is_set_to_what_it_can_be() {
     let vault = with_views("set", 1, &[], &[]);
+    vault.objects.lock()[0].fields.insert("due".into(), Value::int(1_700_000_000_000));
     let mut app = app(&vault, "set");
     let now = || views(&vault, "set").remove(0);
     app.wait_for("Task 0").unwrap();
