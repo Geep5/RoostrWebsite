@@ -62,8 +62,7 @@ pub(crate) fn list_view(id: Rc<str>, kind: DataViewKind, with: Cards, more: Rc<d
     let add = move || view().mt(px(2.0)).px(|| px(margin().0 + INSET)).child(dynamic(move || Some(entry.line(tall(size.get()).min(48.0)))));
     let follow = band.clone();
     let body = view()
-        .flex_1()
-        .min_h(px(0.0))
+        .flex_grow(1.0)
         .element_ref(&band.over)
         .on_touch(move |e: &TouchEvent| follow.follow(e))
         .on_mouse_enter(move |_: &MouseEvent| over.set(true))
@@ -78,11 +77,11 @@ pub(crate) fn list_view(id: Rc<str>, kind: DataViewKind, with: Cards, more: Rc<d
                 .estimated_item_size(px(untracked(|| tall(size.get()))))
                 .header(view().h(px(8.0)))
                 .footer(when(move || !fixed.get() && shown.with(|h| h.0.asked), add))
-                .on_load_more(move || more())
-                .flex_1(),
+                .viewport(ListViewport::Parent)
+                .on_load_more(move || more()),
         )
         .child(band.shown());
-    view().flex_1().min_h(px(0.0)).child(body).child(menu.shown(id, kind == DataViewKind::Collection))
+    view().flex_grow(1.0).child(body).child(menu.shown(id, kind == DataViewKind::Collection))
 }
 
 /// A record's line: its name at the left and what the view shows of it at the right. A regular

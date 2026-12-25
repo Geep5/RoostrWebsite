@@ -129,6 +129,32 @@ fn totals_are_of_every_record_and_not_of_one_page() {
     assert!(asked.iter().filter(|l| **l == 20).count() > 5, "a page at a time: {asked:?}");
 }
 
+/// The object's name goes as the page scrolls; the views' line and the titles stay, one under the
+/// other, and still work there.
+#[test]
+fn a_tables_top_stays_as_the_page_scrolls() {
+    for (os, size) in [(Os::MacOs, (1200.0, 800.0)), (Os::Ios, (390.0, 844.0))] {
+        let vault = shaped(priced(60), &[cols(&["cost"])]);
+        let mut app = app_on(os, size, &vault, "grid");
+        app.wait_for("Task 0").unwrap();
+        let top = |app: &Headless, what: &str| app.screen().layout(what).unwrap().map(|l| l.bounds.origin.y.0);
+        let (settings, title) = ("label:View settings", "label:Cost column");
+        let (line, under) = (top(&app, settings).unwrap(), top(&app, title).unwrap());
+        app.wheel("text:Task 2", Point::new(px(0.0), px(900.0))).unwrap();
+        until(&mut app, "the rows moved", |app| app.screen().layout("text:Task 0").unwrap().is_none_or(|l| l.bounds.origin.y.0 < 0.0));
+        let (now, below) = (top(&app, settings).unwrap(), top(&app, title).unwrap());
+        assert!(now < line - 40.0 && now >= 0.0, "{os:?}: the views' line went from {line} to {now}");
+        assert_eq!(below - now, under - line, "{os:?}: the titles stay right under it");
+        if os == Os::MacOs {
+            // The wheel over them scrolls the page as well.
+            app.wheel(title, Point::new(px(0.0), px(-5000.0))).unwrap();
+            until(&mut app, "back at the top", |app| top(app, settings) == Some(line));
+        }
+        app.press(title).unwrap();
+        app.wait_for("Calculate").unwrap();
+    }
+}
+
 #[test]
 fn a_formula_is_chosen_under_a_column() {
     let vault = shaped(priced(4), &[cols(&["cost"])]);

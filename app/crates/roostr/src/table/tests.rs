@@ -488,11 +488,22 @@ fn a_column_is_added_made_and_reached_with_the_arrows() {
     app.press_key("left").unwrap();
     until(&mut app, "scrolled back", |app| x(app) == before);
 
+    // The + comes in from the right with the last column.
+    app.wheel("label:Description of Task 0", Point::new(px(5000.0), px(0.0))).unwrap();
+    until(&mut app, "scrolled to the end", |app| app.screen().layout("label:Due of Task 0").unwrap().is_none_or(|l| l.bounds.origin.x.0 < before - 600.0));
     app.press("label:Add column").unwrap();
     app.type_text("label:Search", "Done\n").unwrap();
     until(&mut app, "added", |_| roostr_views::config::visible_keys(&vault.objects.lock()[1].fields).contains(&"done".into()));
     app.press_key("escape").unwrap();
-    app.press("label:Add column").unwrap();
+    until(&mut app, "the + past the new column", |app| {
+        // Over the titles, too.
+        app.wheel("text:Done", Point::new(px(5000.0), px(0.0))).unwrap();
+        let r = app.press("label:Add column");
+        for w in ["label:Add column", "text:Done", "text:Type >> nth=0", "label:Done of Task 0", "label:Type of Task 0"] { eprintln!("ZZ {w} {:?}", app.screen().layout(w).map(|l| l.map(|l| l.bounds))); }
+        eprintln!("ZZ {:?}", r.as_ref().err().map(|e| e.chars().take(200).collect::<String>()));
+        app.wait(Duration::from_millis(200)).unwrap();
+        r.is_ok()
+    });
     app.type_text("label:Search", "Size").unwrap();
     app.press("text:New property “Size”").unwrap();
     app.press("text:Number").unwrap();

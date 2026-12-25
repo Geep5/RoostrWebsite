@@ -76,5 +76,5 @@ fn body(id: &str, kind: Kind) -> AnyElement {
 /// A page that is a table, a board, a gallery or a calendar of objects.
 fn records(id: String, kind: DataViewKind) -> impl IntoElement {
     let settings = (kind == DataViewKind::Type).then(|| type_settings(id.clone()));
-    view().flex_1().child(head(id.clone(), dismiss_keyboard)).child(settings).child(table::table(id, kind))
+    table::table(id.clone(), kind, view().child(head(id, dismiss_keyboard)).child(settings))
 }

@@ -45,6 +45,7 @@ mod notes;
 mod page;
 mod palette;
 mod phone;
+mod pinned;
 mod pictures;
 mod property;
 mod props;

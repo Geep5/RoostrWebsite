@@ -58,8 +58,6 @@ struct Start {
     /// one's end.
     row: Option<usize>,
     into: f32,
-    /// The table in the window.
-    table: Point<Points>,
     moving: bool,
 }
 
@@ -101,13 +99,22 @@ pub(crate) struct Band {
     /// The table's own view.
     pub over: ElementRef,
     start: Signal<Option<Start>>,
+    /// The press under way is on the titles.
+    skipped: Signal<bool>,
     /// What to draw, in the table.
     drawn: Signal<Option<Bounds<Points>>>,
 }
 
 impl Band {
     pub(crate) fn new(places: Places, picked: Picked, shown: Signal<Shown>, head: f32) -> Self {
-        Self { places, picked, shown, head, over: element_ref(), start: signal(None), drawn: signal(None) }
+        Self { places, picked, shown, head, over: element_ref(), start: signal(None), skipped: signal(false), drawn: signal(None) }
+    }
+
+    /// Leaves the press `e` begins alone; heard before [`Self::follow`] hears it.
+    pub(crate) fn skip(&self, e: &TouchEvent) {
+        if e.phase == TouchPhase::Start {
+            self.skipped.set(true);
+        }
     }
 
     /// Follows the mouse. A finger scrolls instead.
@@ -115,6 +122,10 @@ impl Band {
         let Some(point) = e.points.iter().find(|p| p.changed && p.pointer_type == PointerType::Mouse) else { return };
         let keys = e.modifiers;
         let band = self.clone();
+        if e.phase == TouchPhase::Start && self.skipped.get_untracked() {
+            self.skipped.set(false);
+            return self.start.set(None);
+        }
         match e.phase {
             TouchPhase::Start if !(keys.shift || keys.cmd || keys.ctrl) => {
                 self.start.set(None);
@@ -138,18 +149,13 @@ impl Band {
     }
 
     async fn begin(self, at: Point<Points>) -> Option<()> {
-        let table = self.over.measure().await?.page;
-        // Its titles are dragged to move and to widen the columns.
-        if at.y.0 < table.y.0 + self.head {
-            return None;
-        }
         let rows = self.places.drawn().await;
         let on = rows.iter().find(|p| p.top <= at.y.0 && at.y.0 < p.bottom);
         let into = at.y.0 - on.map_or_else(|| rows.last().map_or(at.y.0, |p| p.bottom), |p| p.top);
         if on.is_none() {
             self.picked.none();
         }
-        self.start.set(Some(Start { at, row: on.map(|p| p.row), into, table, moving: false }));
+        self.start.set(Some(Start { at, row: on.map(|p| p.row), into, moving: false }));
         Some(())
     }
 
@@ -165,6 +171,8 @@ impl Band {
             self.start.set(Some(start));
         }
         let rows = self.places.drawn().await;
+        // It moves with the page.
+        let table = self.over.measure().await?.page;
         // Let go meanwhile.
         self.start.get_untracked()?;
         let ids = self.shown.with_untracked(|s| match start.over(to.y.0, &rows) {
@@ -177,7 +185,7 @@ impl Band {
         });
         self.picked.boxed(ids);
         let from = start.y(&rows);
-        let origin = point(px(start.at.x.0.min(to.x.0) - start.table.x.0), px(from.min(to.y.0) - start.table.y.0));
+        let origin = point(px(start.at.x.0.min(to.x.0) - table.x.0), px(from.min(to.y.0) - table.y.0));
         let size = Size { width: px((to.x.0 - start.at.x.0).abs()), height: px((from - to.y.0).abs()) };
         self.drawn.set(Some(Bounds { origin, size }));
         Some(())
@@ -215,7 +223,7 @@ mod tests {
     fn a_box_takes_the_rows_it_touches() {
         let rows = [(3, 0.0, 48.0), (4, 48.0, 150.0), (5, 150.0, 198.0)];
         let rows = rows.map(|(row, top, bottom)| Placed { row, top, bottom });
-        let start = |row, into| Start { at: Point::default(), row, into, table: Point::default(), moving: true };
+        let start = |row, into| Start { at: Point::default(), row, into, moving: true };
         assert_eq!(start(Some(4), 80.0).over(160.0, &rows), Some((4, 5)));
         assert_eq!(start(Some(4), 80.0).over(10.0, &rows), Some((3, 4)));
         // Scrolled away since: everything between is taken too.

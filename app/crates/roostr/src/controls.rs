@@ -17,6 +17,7 @@ use roostr_views::templates::Template;
 use roostr_views::view::Layout;
 
 use crate::live::{act, computed, peek, read};
+use crate::pinned::Page;
 use crate::props::{Pick, menu_row, picks, plain, popped, popped_at};
 use crate::rows::{self, Picked, finished};
 use crate::settings::{hint, says};
@@ -49,8 +50,14 @@ pub(crate) fn prop(key: &str, relations: &[RelationDef], chosen: bool) -> Pick {
     Pick { id: key.to_owned(), icon, name: label_of(relations, key), color: None, chosen }
 }
 
-/// All that stands over the records of `id`, which `search` looks through.
-pub(crate) fn controls(id: Rc<str>, kind: DataViewKind, search: Signal<String>, picked: Picked, entry: Entry) -> impl IntoElement {
+/// How tall the line of a view's names and buttons is.
+pub(crate) fn bar_line() -> f32 {
+    if is_phone() { 52.0 } else { 58.0 }
+}
+
+/// All that stands over the records of `id`, which `search` looks through: what is listed, the
+/// line of the views' names, which stays at the top of the page, and the filters.
+pub(crate) fn controls(id: Rc<str>, kind: DataViewKind, search: Signal<String>, picked: Picked, entry: Entry, page: Page) -> [AnyElement; 3] {
     let holds = kind == DataViewKind::Collection;
     let asked = Asked::new();
     let seen = views_bar::open_view(&id);
@@ -59,21 +66,21 @@ pub(crate) fn controls(id: Rc<str>, kind: DataViewKind, search: Signal<String>, 
     let (bar, about) = (id.clone(), id.clone());
     let chosen = id.clone();
     let buttons = id.clone();
-    view()
-        .px(crate::shell::margin)
-        .child(what(about, kind, entry))
-        .child(
-            view()
-                .min_h(|| px(if is_phone() { 52.0 } else { 58.0 }))
-                .flex_row()
-                .items_center()
-                .border_b_1()
-                .border_color(move || if lined.get() { theme().border } else { theme().border.opacity(0.0) })
-                .child(when(move || picked.any(), move || rows::bar(chosen.clone(), picked, holds)).otherwise(move || {
-                    line(buttons.clone(), kind, search, entry, asked)
-                })),
-        )
-        .child(filters::bar(bar))
+    let inside = || view().px(crate::shell::margin);
+    let names = view()
+        .min_h(|| px(bar_line()))
+        .flex_row()
+        .items_center()
+        .border_b_1()
+        .border_color(move || if lined.get() { theme().border } else { theme().border.opacity(0.0) })
+        .child(when(move || picked.any(), move || rows::bar(chosen.clone(), picked, holds)).otherwise(move || {
+            line(buttons.clone(), kind, search, entry, asked)
+        }));
+    [
+        inside().child(what(about, kind, entry)).into_element(),
+        page.pin(inside().z_index(2).bg(|| theme().background).child(names), || 0.0, 0.0).into_element(),
+        inside().child(filters::bar(bar)).into_element(),
+    ]
 }
 
 /// What a query shows or a type starts from, and how many records there are.

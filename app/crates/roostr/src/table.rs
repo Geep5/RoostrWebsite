@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use nsh_base::{input, scrollbar, theme, tooltip};
+use nsh_base::{input, theme, tooltip};
 use nsh_core::element::palette::{self, Hue};
 use nsh_core::keymap::{OverFocused, When};
 use nsh_core::prelude::*;
@@ -30,8 +30,9 @@ use crate::band::{Band, Places};
 use crate::cards::{Cards, cover_keys, lead, record};
 use crate::cells::{self, On, changeable, changes_at, line_of, value};
 use crate::column::{Columns, head_line, name_property, padded, sided};
-use crate::controls::{controls, make};
+use crate::controls::{bar_line, controls, make};
 use crate::live::{act, computed, later, peek, read};
+use crate::pinned::Page;
 use crate::props::{Pick, picks, popped};
 use crate::rows::{Menu, Picked, pick_box, spot};
 use crate::settings::{hint, quiet, says};
@@ -122,7 +123,15 @@ impl PartialEq for Shown {
     }
 }
 
-pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
+/// Whether a layout's records are part of the page, which scrolls as one; the others move in a
+/// view of their own.
+fn flows(layout: Layout) -> bool {
+    matches!(layout, Layout::Table | Layout::List | Layout::Gallery)
+}
+
+/// The records of `id`, under `above`. As the page scrolls, the views' names and a table's titles
+/// stay at its top.
+pub(crate) fn table(id: String, kind: DataViewKind, above: impl IntoElement) -> impl IntoElement {
     let id: Rc<str> = id.into();
     let search = signal(String::new());
     let view_open = views_bar::open_view(&id);
@@ -238,10 +247,14 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
     });
     let editing = signal(None);
     let made = id.clone();
-    view()
-        .flex_1()
-        .min_h(px(0.0))
-        .child(controls(id.clone(), kind, search, picked, entry))
+    let pins = Page::new();
+    let flowing = computed(move || flows(layout.get()));
+    let page = view()
+        .min_h(move || px(pins.tall.get()))
+        .max_h(move || if flowing.get() { Length::Auto } else { px(pins.tall.get()).into() })
+        .on_layout(move |e: &Bounds<Points>| pins.long.set(e.size.height.0))
+        .child(above)
+        .children(controls(id.clone(), kind, search, picked, entry, pins))
         .child(view().px(margin).child(whole(id.to_string(), kind)).child(says(entry.trouble, true)).child(dynamic(move || {
             Some(view().py(px(8.0)).child(hint(empty.get()?)))
         })))
@@ -250,7 +263,7 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
             Some(untracked(|| {
                 let with = Cards { view: view_open, shown, menu: Menu::new(picked), editing, entry, trouble: entry.trouble, search };
                 match layout {
-                    Layout::Table => grid(id, kind, with, columns, counted(ask, view_open, relations), more).into_element(),
+                    Layout::Table => grid(id, kind, with, columns, counted(ask, view_open, relations), more, pins).into_element(),
                     Layout::List => crate::list::list_view(id, kind, with, more).into_element(),
                     Layout::Gallery => crate::cards::gallery(id, kind, with, more).into_element(),
                     Layout::Kanban => crate::board::board(id, kind, with).into_element(),
@@ -260,7 +273,14 @@ pub(crate) fn table(id: String, kind: DataViewKind) -> impl IntoElement {
                 }
             }))
         }))
-        .child(cells::editor(editing))
+        .child(cells::editor(editing));
+    scroll()
+        .flex_1()
+        .min_h(px(0.0))
+        .element_ref(&pins.view)
+        .on_scroll(move |e: &ScrollEvent| pins.moved.set(e.offset.y.0))
+        .on_layout(move |e: &Bounds<Points>| pins.tall.set(e.size.height.0))
+        .child(page)
 }
 
 /// What the columns that count come to, over every record of the view and not only those loaded;
@@ -502,6 +522,7 @@ fn grid(
     columns: Columns,
     totals: Signal<HashMap<String, Total>>,
     more: Rc<dyn Fn()>,
+    page: Page,
 ) -> impl IntoElement {
     let Cards { view: shape, shown, menu, entry, .. } = with;
     let places = Places::default();
@@ -556,18 +577,46 @@ fn grid(
         .key_at(move |at| shown.with(|h| h.0.loaded.rows.get(at).map(|r| r.id.clone())))
         .estimated_item_size(px(if untracked(is_phone) { 2.0 * PHONE_LINE } else { ROW }))
         .footer(under)
-        .scrollbar(false)
-        .on_load_more(move || more())
-        .flex_1();
+        .viewport(ListViewport::Parent)
+        .on_load_more(move || more());
     let wide = move || px((columns.across() + crate::column::PLUS + 2.0 * sides().0).max(entry.room.get()));
     let sheet = scroll()
         .horizontal()
         .element_ref(&entry.across)
         .scroll_value(&moved)
         .on_scroll(move |e: &ScrollEvent| far.set(e.offset.x.0))
-        .flex_1()
-        .min_h(px(0.0))
-        .child(view().w(wide).h_full().child(view().mx(sides).child(columns.head())).child(rows));
+        .flex_shrink(0.0)
+        .child(view().w(wide).child(rows));
+    // Not in what moves sideways, which would keep them from staying at the page's top: they
+    // follow it.
+    let skip = band.clone();
+    let along = view().w(wide);
+    let along = match untracked(is_phone) {
+        true => along.bind_translate_x(&moved.mul(-1.0)),
+        // Laid out where it shows: a title's menu opens at where it is laid out. (A phone's is a sheet.)
+        false => along.left(move || px(-far.get())),
+    };
+    let titles = view()
+        .z_index(1)
+        .overflow_hidden()
+        .bg(|| theme().background)
+        // Dragged, they move and widen the columns.
+        .child(view().on_touch(move |e: &TouchEvent| skip.skip(e)).child(along.child(
+            // Over the first row's own line.
+            view().mx(sides).border_b_1().border_color(|| theme().border.opacity(0.7)).child(columns.head()),
+        )));
+    // They are in neither view the wheel would move.
+    let titles = page.pin(titles, bar_line, 1.0).on_wheel(move |e: &WheelEvent| {
+        let by = e.delta.points(px(40.0));
+        if by.x.0 != 0.0 {
+            let end = untracked(|| wide().0 - entry.room.get()).max(0.0);
+            far.set((far.get_untracked() + by.x.0).clamp(0.0, end));
+            entry.across.scroll_to(point(px(far.get_untracked()), Points::ZERO), false);
+        }
+        if by.y.0 != 0.0 {
+            page.scroll_by(by.y.0);
+        }
+    });
     let over = signal(false);
     effect(move || {
         if over.get() {
@@ -576,10 +625,8 @@ fn grid(
         }
     });
     let follow = band.clone();
-    let bar = scrollbar().scroll(&entry.rows).thumb_class("w-full rounded-full bg-foreground/30");
     let body = view()
-        .flex_1()
-        .min_h(px(0.0))
+        .flex_grow(1.0)
         .element_ref(&band.over)
         .on_layout(move |e: &Bounds<Points>| entry.room.set(e.size.width.0))
         .on_touch(move |e: &TouchEvent| follow.follow(e))
@@ -588,10 +635,10 @@ fn grid(
             over.set(false);
             on.set(None);
         })
+        .child(titles)
         .child(sheet)
-        .child(view().absolute().right_0().bottom_0().top(px(head_line())).w(px(8.0)).p(px(1.0)).child(bar))
         .child(band.shown());
-    view().flex_1().min_h(px(0.0)).child(body).child(menu.shown(id, kind == DataViewKind::Collection))
+    view().flex_grow(1.0).child(body).child(menu.shown(id, kind == DataViewKind::Collection))
 }
 
 /// The left and right arrows move the columns of the table under the pointer.
@@ -624,8 +671,11 @@ pub(crate) fn steps(with: Cards, on: Signal<Option<usize>>) {
         };
         if to < len {
             on.set(Some(to));
-            // As far down the view as it is in the list: always in sight.
-            entry.rows.scroll_to_index(to as u32, Percentage(to as f32 / len as f32), Points::ZERO, false);
+            // As far down the view as it is in the list: always in sight, and under what stays at
+            // the page's top.
+            let part = to as f32 / len as f32;
+            let stays = untracked(|| bar_line() + head_line());
+            entry.rows.scroll_to_index(to as u32, Percentage(part), px(-stays * (1.0 - part)), false);
         }
     };
     let row = move || on.get_untracked().and_then(|at| shown.with_untracked(|h| h.0.loaded.rows.get(at).map(|r| r.id.clone())));

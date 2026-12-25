@@ -179,8 +179,7 @@ pub(crate) fn gallery(id: Rc<str>, kind: DataViewKind, with: Cards, more: Rc<dyn
     let count = move || shown.with(|h| if h.0.asked { h.0.loaded.rows.len() + 1 } else { 0 });
     let relations = computed(move || shown.with(|h| h.0.relations.clone()));
     view()
-        .flex_1()
-        .min_h(px(0.0))
+        .flex_grow(1.0)
         .on_layout(move |e: &Bounds<Points>| width.set(e.size.width))
         .child(
             list(move || count().div_ceil(across.get()), move |at| {
@@ -217,8 +216,8 @@ pub(crate) fn gallery(id: Rc<str>, kind: DataViewKind, with: Cards, more: Rc<dyn
                 })
             })
             .estimated_item_size(px(180.0))
-            .on_load_more(move || more())
-            .flex_1(),
+            .viewport(ListViewport::Parent)
+            .on_load_more(move || more()),
         )
         .child(menu.shown(id, kind == DataViewKind::Collection))
 }
