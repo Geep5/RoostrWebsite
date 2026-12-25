@@ -471,7 +471,7 @@ fn new_space() -> NavPage {
 }
 
 fn home(space: String) -> NavPage {
-    let (of, shared, opens) = (space.clone(), space.clone(), space);
+    let (of, shared, pictured, opens) = (space.clone(), space.clone(), space.clone(), space);
     let name = move || {
         read(|s| s.store.space(&of).map(|c| format!("{} {}", if is_picture(&c.icon) { "" } else { &c.icon }, c.name).trim().to_owned()).unwrap_or_default())
     };
@@ -482,7 +482,9 @@ fn home(space: String) -> NavPage {
             n => format!("Shared with {n} people"),
         })
     };
+    let picture = move || read(|s| s.store.space(&pictured).map(|c| (c.icon.clone(), c.name.clone())).unwrap_or_default());
     let head = view()
+        .child(view().px(px(16.0)).pt(px(14.0)).items_start().child(icon(picture, 56.0)))
         .child(text(who).text_size(px(13.0)).px(px(16.0)).py(px(8.0)).text_color(|| theme().muted_foreground))
         .child(sidebar::notice());
     let list = pulled(sidebar::contents(sidebar::FINGER, || window().width.0).header(head));
@@ -490,7 +492,8 @@ fn home(space: String) -> NavPage {
         let id = opens.clone();
         act(|s| navigate(Route::Object(id), s));
     }));
-    bar(name, tools).child(under_tabs(view().flex_1().child(list).child(below())))
+    // Darker than the cards of the list.
+    bar(name, tools).child(under_tabs(view().flex_1().bg(|| token("gutter")).child(list).child(below())))
 }
 
 fn is_picture(icon: &str) -> bool {

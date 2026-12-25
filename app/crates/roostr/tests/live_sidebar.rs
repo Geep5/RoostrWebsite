@@ -54,7 +54,7 @@ fn run(store: &Store, pin: &str, other: &str, one: &str, two: &str) {
 
     // The last pin dragged over the one before it. (Its name is on its tab and page too.)
     let last = "id:sidebar >> Sidebar other (throwaway) >> nth=0";
-    app.drag(last, Point::new(px(0.0), px(-102.0)), DragOptions::default()).unwrap();
+    app.drag(last, Point::new(px(0.0), px(-110.0)), DragOptions::default()).unwrap();
     until(&mut app, store, other, "the pins' order", |f| {
         f["pin_order"]["stringValue"].as_str().is_some_and(|k| k < "00001")
     });

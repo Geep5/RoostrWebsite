@@ -1,6 +1,7 @@
 //! What the open space holds: its pins with what is in each, then what was edited lately, the
 //! space's types and its properties. All of it is one list, so only the lines on screen are made.
-//! A wide window has it as its sidebar, a phone as the space's home.
+//! A wide window has it as its sidebar, a phone as the space's home. Each pin, and each section's
+//! objects, are on a card of their own, as Anytype's widgets.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -26,13 +27,21 @@ use roostr_views::query::{find_rel, row_icon, row_name};
 use crate::live::{act, computed, later, peek, read};
 use crate::palette::{self, Palette};
 use crate::props::{menu_row, popped};
-use crate::shell::{card, icon, listed, tool};
+use crate::shell::{icon, listed, token, tool};
+use crate::signs::{Sign, sign};
 use crate::table::follow_commits;
+use crate::tips::tip;
 use crate::{files, props};
 
 const WIDTH: &str = "sidebar-width";
 const FOLDED: &str = "section-collapsed";
+/// The pins shown to their last record on this device.
+const WHOLE: &str = "pins-whole";
 const RECENT: usize = 8;
+/// The records a pin shows until all are asked for.
+const FIRST: usize = 6;
+/// Around a card, and inside it.
+const PAD: f32 = 8.0;
 
 /// How big the lines are drawn.
 #[derive(Clone, Copy)]
@@ -43,13 +52,11 @@ pub(crate) struct Size {
     sign: f32,
     /// What is pressed inside a line: a tick, a fold, a +.
     part: f32,
-    /// How far a pin's records stand in.
-    inset: f32,
 }
 
-const POINTER: Size = Size { line: 28.0, text: 13.0, small: 12.0, sign: 14.0, part: 16.0, inset: 34.0 };
+const POINTER: Size = Size { line: 28.0, text: 14.0, small: 12.0, sign: 18.0, part: 20.0 };
 /// Lines tall enough for a finger.
-pub(crate) const FINGER: Size = Size { line: 44.0, text: 16.0, small: 13.0, sign: 18.0, part: 24.0, inset: 42.0 };
+pub(crate) const FINGER: Size = Size { line: 44.0, text: 16.0, small: 14.0, sign: 22.0, part: 28.0 };
 
 /// What the lines are drawn with.
 #[derive(Clone, Copy)]
@@ -60,6 +67,7 @@ struct Shown {
     /// Folds pressed here, shown before the store has them.
     folds: Signal<HashMap<String, bool>>,
     shut: Signal<HashMap<String, bool>>,
+    whole: Signal<Vec<String>>,
 }
 
 /// What a pin holds: its object and the records it shows.
@@ -96,6 +104,8 @@ enum Line {
     Record { pin: String, entry: Entry, moves: bool },
     /// A gallery's records with their covers, and how many it doesn't show.
     Cards { pin: String, cards: Vec<(Entry, Option<Cover>)>, more: usize },
+    /// Shows a pin's `count` records, or its first ones again when `all` are shown.
+    More { pin: String, count: usize, all: bool },
     /// A board's column and how many are in it.
     Column { pin: String, name: String, count: usize },
     Month { pin: String },
@@ -104,7 +114,9 @@ enum Line {
     Section { name: &'static str, open: bool },
     Object(Entry),
     Note(String),
-    Gap(u32),
+    /// The top of the card of a pin or a section, and its bottom.
+    Top(String),
+    Foot(String),
 }
 
 impl Line {
@@ -119,7 +131,9 @@ impl Line {
             Line::Section { name, .. } => format!("section:{name}"),
             Line::Object(entry) => format!("obj:{}", entry.id),
             Line::Note(line) => format!("note:{line}"),
-            Line::Gap(n) => format!("gap:{n}"),
+            Line::More { pin, .. } => format!("more:{pin}"),
+            Line::Top(of) => format!("top:{of}"),
+            Line::Foot(of) => format!("foot:{of}"),
         }
     }
 }
@@ -140,7 +154,7 @@ fn pinned_ids(s: &State) -> Vec<String> {
 }
 
 pub(crate) fn sidebar() -> impl IntoElement {
-    let width = signal(peek(|s| s.ui.get::<f32>(WIDTH)).unwrap_or(240.0).clamp(180.0, 460.0));
+    let width = signal(peek(|s| s.ui.get::<f32>(WIDTH)).unwrap_or(280.0).clamp(180.0, 460.0));
     let from = signal(0.0f32);
     let grip = view()
         .absolute()
@@ -156,7 +170,7 @@ pub(crate) fn sidebar() -> impl IntoElement {
             width.set((from.get_untracked() + e.gesture.delta.x.0).clamp(180.0, 460.0));
         })
         .on_responder_release(move |_: &ResponderEvent| act(|s| s.ui.set(WIDTH, &width.get_untracked())));
-    card()
+    view()
         .test_id("sidebar")
         .w(move || px(width.get()))
         .child(head())
@@ -173,12 +187,13 @@ pub(crate) fn contents(size: Size, width: impl Fn() -> f32 + 'static) -> List {
         holds: signal(HashMap::new()),
         folds: signal(HashMap::new()),
         shut: signal(peek(|s| s.ui.get(FOLDED)).unwrap_or_default()),
+        whole: signal(peek(|s| s.ui.get(WHOLE)).unwrap_or_default()),
     };
-    let Shown { holds, folds, shut, .. } = shown;
+    let Shown { holds, folds, shut, whole, .. } = shown;
     let pins = computed(|| read(pinned_ids));
     let lines = computed(move || {
-        let (holds, folds, shut) = (holds.get(), folds.get(), shut.get());
-        read(|s| lines(s, &holds, &folds, &shut))
+        let (holds, folds, shut, whole) = (holds.get(), folds.get(), shut.get(), whole.get());
+        read(|s| lines(s, &holds, &folds, &shut, &whole))
     });
     list(move || lines.with(Vec::len), move |at| {
         let line = computed(move || lines.with(|l| l.get(at.index()).cloned()));
@@ -197,26 +212,78 @@ pub(crate) fn contents(size: Size, width: impl Fn() -> f32 + 'static) -> List {
     })))
 }
 
+/// The open space as Anytype heads it: its picture, its name, and who else is in it.
 fn head() -> impl IntoElement {
-    view()
+    let space = computed(|| read(|s| s.store.space(s.nav.space()).map(|c| (c.icon.clone(), c.name.clone())).unwrap_or_default()));
+    // This person too.
+    let people = computed(|| read(|s| s.store.space(s.nav.space()).map_or(0, |c| c.members.len()) + 1));
+    let page = || go(&peek(|s| s.nav.space().to_owned()));
+    let quiet = || theme().muted_foreground;
+    let top = view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .child(pressed("Hide sidebar", crate::shell::flip_sidebar).child(sign(Sign::Lines, 20.0, quiet)))
+        .child(when(move || people.get() > 1, move || {
+            pressed("People", page)
+                .child(sign(Sign::People, 20.0, quiet))
+                .child(text(move || SharedString::from(people.get().to_string())).text_size(px(13.0)).text_color(quiet))
+        }));
+    let name = button()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(32.0))
         .flex_row()
         .items_center()
         .gap(px(2.0))
-        .pl(px(14.0))
-        .pr(px(8.0))
-        .py(px(9.0))
+        .px(px(6.0))
+        .rounded(px(6.0))
+        .hover(|s| s.bg(|| theme().accent))
+        .accessibility_label("Space settings")
+        .tooltip(tip("Space settings"))
+        .on_press(page)
+        .child(text(move || SharedString::from(space.with(|s| s.1.clone()))).text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD).number_of_lines(1).flex_shrink(1.0))
+        .child(sign(Sign::Down, 16.0, || theme().foreground));
+    let make = pressed("Create", || palette::open(Palette::Make))
+        .px(px(8.0))
+        .gap(px(4.0))
+        .rounded(px(16.0))
+        .bg(|| theme().background)
+        .child(sign(Sign::Compose, 20.0, || theme().foreground))
+        .child(sign(Sign::Down, 14.0, || theme().foreground));
+    view()
+        .px(px(PAD))
+        .pt(px(4.0))
+        .pb(px(10.0))
+        .gap(px(6.0))
+        .child(top)
+        .child(view().px(px(6.0)).items_start().child(icon(move || space.get(), 48.0)))
         .child(
-            text(|| read(|s| s.store.space(s.nav.space()).map(|c| c.name.clone()).unwrap_or_default()))
-                .font_weight(FontWeight::BOLD)
-                .number_of_lines(1)
-                .flex_1(),
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .child(name)
+                .child(pressed("Search", || palette::open(Palette::Find)).child(sign(Sign::Search, 20.0, quiet)))
+                .child(make),
         )
-        .child(tool("⋯", "Space settings", || {
-            let space = peek(|s| s.nav.space().to_owned());
-            go(&space);
-        }))
-        .child(tool("⌕", "Search", || palette::open(Palette::Find)))
-        .child(tool("+", "Create", || palette::open(Palette::Make)))
+}
+
+/// A button of the panel's head, its sign put in by the caller.
+fn pressed(name: &'static str, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    button()
+        .h(px(32.0))
+        .min_w(px(32.0))
+        .px(px(6.0))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(4.0))
+        .rounded(px(6.0))
+        .hover(|s| s.bg(|| theme().accent))
+        .accessibility_label(name)
+        .tooltip(tip(name))
+        .on_press(press)
 }
 
 /// What a device that holds only part of the account says about this space.
@@ -293,9 +360,9 @@ fn fill(object: &Object, asked: &mut Vec<String>, s: &mut State) {
     }
 }
 
-fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>, shut: &HashMap<String, bool>) -> Vec<Line> {
+fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>, shut: &HashMap<String, bool>, whole: &[String]) -> Vec<Line> {
     let mut out = Vec::new();
-    for (n, id) in pinned_ids(s).into_iter().enumerate() {
+    for id in pinned_ids(s) {
         let held = holds.get(&id);
         let calendar = |h: &Held| is_set(&h.object) && config::view_type(&h.object.fields) == "calendar";
         let partial = held.and_then(|h| partly(s, &h.object));
@@ -303,23 +370,27 @@ fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>
         let folded = folds.get(&id).copied().unwrap_or_else(|| {
             s.store.object(&id).is_none_or(|o| pins::collapsed(&o.fields).unwrap_or(false))
         });
-        if n > 0 && matches!(out.last(), Some(Line::Record { .. } | Line::Cards { .. } | Line::Column { .. } | Line::Month { .. } | Line::Partial { .. })) {
-            out.push(Line::Gap(n as u32));
-        }
+        let foot = Line::Foot(id.clone());
+        out.push(Line::Top(id.clone()));
         let cover = held.and_then(|h| covered(&h.object.fields));
         out.push(Line::Pin { id: id.clone(), open: holds_any.then_some(!folded), cover });
         match (held.filter(|_| holds_any && !folded), partial) {
             (Some(_), Some(space)) => out.push(Line::Partial { pin: id, space }),
-            (Some(held), None) => records(s, &id, held, &mut out),
+            (Some(held), None) => records(s, &id, held, whole.contains(&id), &mut out),
             (None, _) => {}
         }
+        out.push(foot);
     }
     let space = s.nav.space();
     let section = |name: &'static str, out: &mut Vec<Line>| {
         let open = !shut.get(name).copied().unwrap_or(false);
         out.push(Line::Section { name, open });
+        if open {
+            out.push(Line::Top(name.to_owned()));
+        }
         open
     };
+    let end = |name: &str, out: &mut Vec<Line>| out.push(Line::Foot(name.to_owned()));
     if section("recent", &mut out) {
         let pins = s.store.space(space).map(|c| c.pinned_ids.as_slice()).unwrap_or_default();
         let from = out.len();
@@ -337,6 +408,7 @@ fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>
         if out.len() == from {
             out.push(Line::Note("Nothing yet".to_owned()));
         }
+        end("recent", &mut out);
     }
     if section("types", &mut out) {
         out.extend(s.store.types.iter().filter(|t| t.space == space).map(|t| {
@@ -347,6 +419,7 @@ fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>
                 done: None,
             })
         }));
+        end("types", &mut out);
     }
     if section("props", &mut out) {
         let mut found: Vec<Entry> = space_relations(&s.store.relations, space)
@@ -361,6 +434,7 @@ fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>
             .collect();
         found.sort_by_key(|e| e.name.to_lowercase());
         out.extend(found.into_iter().map(Line::Object));
+        end("props", &mut out);
     }
     out
 }
@@ -383,7 +457,7 @@ fn or_untitled(name: &str) -> String {
 }
 
 /// The lines of what a pin holds, as its object's view shows it.
-fn records(s: &State, pin: &str, held: &Held, out: &mut Vec<Line>) {
+fn records(s: &State, pin: &str, held: &Held, all: bool, out: &mut Vec<Line>) {
     let fields = &held.object.fields;
     let entry = |r: &QueryRow| Entry {
         id: r.id.clone(),
@@ -408,18 +482,33 @@ fn records(s: &State, pin: &str, held: &Held, out: &mut Vec<Line>) {
         }
         _ => {
             let moves = manual_order(&held.object).is_some();
-            out.extend(held.rows.iter().map(|r| Line::Record { pin: pin.to_owned(), entry: entry(r), moves }));
+            let (count, shown) = (held.rows.len(), if all { usize::MAX } else { FIRST });
+            out.extend(held.rows.iter().take(shown).map(|r| Line::Record { pin: pin.to_owned(), entry: entry(r), moves }));
+            if count > FIRST {
+                out.push(Line::More { pin: pin.to_owned(), count, all });
+            }
         }
     }
 }
 
 fn draw(line: Line, shown: Shown) -> AnyElement {
-    let Shown { size, holds, shut, .. } = shown;
+    let piece = || view().mx(px(PAD)).bg(|| theme().background);
+    match line {
+        Line::Section { name, open } => section(name, open, shown.shut, shown.size).into_element(),
+        Line::Top(_) => piece().h(px(PAD)).rounded_t(px(12.0)).into_element(),
+        Line::Foot(_) => piece().h(px(PAD)).mb(px(PAD)).rounded_b(px(12.0)).into_element(),
+        line => piece().child(inside(line, shown)).into_element(),
+    }
+}
+
+/// A line of a card.
+fn inside(line: Line, shown: Shown) -> AnyElement {
+    let Shown { size, holds, whole, .. } = shown;
     match line {
         Line::Pin { id, open, cover } => pin(id, open, cover, shown).into_element(),
         Line::Record { pin, entry, moves } => {
             let id = entry.id.clone();
-            let row = object_row(entry.clone(), size.inset, size);
+            let row = object_row(entry.clone(), size);
             if !moves {
                 return row.into_element();
             }
@@ -436,30 +525,55 @@ fn draw(line: Line, shown: Shown) -> AnyElement {
             .into_element()
         }
         Line::Cards { pin, cards, more } => gallery(pin, cards, more, shown).into_element(),
-        Line::Column { pin, name, count } => press_row(pin, size.inset + 10.0, size)
+        Line::Column { pin, name, count } => press_row(pin, size)
+            .pl(px(PAD + size.sign + 8.0))
             .child(text(name).text_size(px(size.text - 0.5)).number_of_lines(1).flex_1().text_color(|| theme().muted_foreground))
             .child(small(count.to_string()))
             .into_element(),
         Line::Month { pin } => calendar(pin, holds).into_element(),
-        Line::Partial { space, .. } => partial(space, size).into_element(),
-        Line::Section { name, open } => section(name, open, shut, size).into_element(),
+        Line::Partial { space, .. } => partial(space).into_element(),
+        Line::More { pin, count, all } => more(pin, count, all, whole, size).into_element(),
         Line::Object(entry) => {
             let lock = crate::property::lock(&entry.id);
-            object_row(entry, 8.0, size).child(lock).into_element()
+            object_row(entry, size).child(lock).into_element()
         }
-        Line::Note(line) => view().px(px(16.0)).py(px(4.0)).child(small(line)).into_element(),
-        Line::Gap(_) => view().h(px(6.0)).into_element(),
+        Line::Note(line) => view().px(px(2.0 * PAD)).py(px(4.0)).child(small(line)).into_element(),
+        Line::Section { .. } | Line::Top(_) | Line::Foot(_) => unreachable!("drawn by draw"),
     }
 }
 
+/// The last line of a pin with more records than it shows at first.
+fn more(pin: String, count: usize, all: bool, whole: Signal<Vec<String>>, size: Size) -> impl IntoElement {
+    let label = if all { "See less".to_owned() } else { format!("See all {count}") };
+    button()
+        .flex_row()
+        .items_center()
+        .self_start()
+        .h(px(size.line))
+        .mx(px(PAD))
+        .px(px(PAD))
+        .gap(px(2.0))
+        .rounded(px(6.0))
+        .hover(|s| s.bg(|| theme().accent))
+        .on_press(move || {
+            whole.update(|w| match all {
+                true => w.retain(|id| *id != pin),
+                false => w.push(pin.clone()),
+            });
+            act(|s| s.ui.set(WHOLE, &whole.get_untracked()));
+        })
+        .child(text(label).text_size(px(size.small)).font_weight(FontWeight::MEDIUM))
+        .child(sign(if all { Sign::Ascending } else { Sign::Right }, size.small + 2.0, || theme().foreground))
+}
+
 /// How far the space a query needs has come, over bars where its records will be.
-fn partial(space: String, size: Size) -> impl IntoElement {
+fn partial(space: String) -> impl IntoElement {
     let line = computed({
         let space = space.clone();
         move || read(|s| lite_ui::loading_line(&space, s))
     });
     let bar = |part: f32| view().h(px(9.0)).w(relative(part)).rounded(px(5.0)).bg(|| theme().muted).animate_pulse();
-    view().pl(px(size.inset - 14.0)).py(px(4.0)).child(dynamic(move || {
+    view().px(px(2.0)).py(px(4.0)).child(dynamic(move || {
         Some(match line.get() {
             Some(line) => view()
                 .role(AccessibilityRole::Status)
@@ -489,29 +603,28 @@ fn is_open(id: &str) -> impl Fn() -> bool + Clone + 'static {
 }
 
 /// A line that opens `id`, marked while it is the page shown.
-fn press_row(id: String, inset: f32, size: Size) -> View {
+fn press_row(id: String, size: Size) -> View {
     let open = is_open(&id);
     view()
         .flex_row()
         .items_center()
-        .gap(px(7.0))
+        .gap(px(6.0))
         .h(px(size.line))
-        .mx(px(8.0))
-        .pl(px(inset))
-        .pr(px(8.0))
-        .rounded(px(7.0))
+        .mx(px(PAD))
+        .px(px(PAD))
+        .rounded(px(6.0))
         .bg(move || if open() { crate::shell::here_fill() } else { theme().background })
         .hover(|s| s.bg(|| theme().accent))
         .on_press(move || go(&id))
 }
 
-fn object_row(entry: Entry, inset: f32, size: Size) -> View {
+fn object_row(entry: Entry, size: Size) -> View {
     let shown = (entry.icon, entry.name.clone());
     let mark = match entry.done {
         Some(done) => tick(entry.id.clone(), &entry.name, done, size).into_element(),
-        None => view().w(px(size.sign + 3.0)).items_center().child(icon(move || shown.clone(), size.sign)).into_element(),
+        None => view().w(px(size.sign + 2.0)).items_center().child(icon(move || shown.clone(), size.sign)).into_element(),
     };
-    press_row(entry.id, inset, size)
+    press_row(entry.id, size)
         .child(mark)
         .child(text(entry.name).text_size(px(size.text)).number_of_lines(1).flex_1())
 }
@@ -525,13 +638,14 @@ fn tick(id: String, name: &str, done: bool, size: Size) -> impl IntoElement {
             act(|s| api::note::set_field(&id, "done", Value::bool(*on), s).detach_and_log_err(&s.rt));
         })
         .accessibility_label(format!("{name} is done"))
-        .size(px(size.part - 1.0))
+        .size(px(size.sign - 2.0))
+        .mx(px(2.0))
         .items_center()
         .justify_center()
-        .rounded(px(size.part / 4.0))
+        .rounded(px(size.sign / 4.0))
         .border_1()
         .border_color(|| theme().muted_foreground)
-        .child(when(move || ticked.get(), move || text("✓").text_size(px(size.part * 0.62)).text_color(|| theme().primary)))
+        .child(when(move || ticked.get(), move || text("✓").text_size(px(size.sign * 0.62)).text_color(|| theme().primary)))
 }
 
 pub(crate) fn ghost(sign: String, name: String) -> impl IntoElement {
@@ -603,8 +717,11 @@ fn pin(id: String, open: Option<bool>, cover: Option<Cover>, Shown { size, folds
     let (of, held, target) = (id.clone(), id.clone(), id.clone());
     let shown = computed(move || read(|s| listed(&of, s)));
     let name = move || shown.with(|s| s.1.clone());
-    let arrow = match open {
-        Some(open) => button()
+    // The fold takes the icon's place under a pointer; a finger has it at the end of the line.
+    let finger = crate::shell::touch();
+    let over = signal(false);
+    let arrow = open.map(|open| {
+        button()
             .size(px(size.part))
             .items_center()
             .justify_center()
@@ -619,17 +736,27 @@ fn pin(id: String, open: Option<bool>, cover: Option<Cover>, Shown { size, folds
                     api::note::set_field(&held, pins::COLLAPSED_KEY, Value::bool(open), s).detach_and_log_err(&s.rt);
                 });
             })
-            .child(text("›").text_size(px(size.sign + 1.0)).rotate(Radians(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })).text_color(|| theme().muted_foreground))
-            .into_element(),
-        None => view().w(px(size.part)).into_element(),
-    };
+            .child(sign(if open { Sign::Down } else { Sign::Right }, size.part, || theme().muted_foreground))
+    });
+    let folds_here = !finger && open.is_some();
+    let picture = view()
+        .w(px(size.sign + 2.0))
+        .items_center()
+        .opacity(move || if folds_here && over.get() { 0.0_f32 } else { 1.0 })
+        .child(icon(move || shown.get(), size.sign));
+    let (first, last) = if finger { (None, arrow) } else { (arrow, None) };
+    let front = view().justify_center().child(picture).child(first.map(|arrow| {
+        view().absolute().left(px(0.0)).opacity(move || if over.get() { 1.0_f32 } else { 0.0 }).child(arrow)
+    }));
     let (sign, called) = shown.get_untracked();
-    let row = press_row(id.clone(), 0.0, size)
+    let row = press_row(id.clone(), size)
         .overflow_hidden()
+        .on_mouse_enter(move |_: &MouseEvent| over.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| over.set(false))
         .child(cover.map(|cover| behind(cover).left(px(0.0)).right(px(0.0)).opacity(0.35)))
-        .child(arrow)
-        .child(icon(move || shown.get(), size.sign + 1.0))
-        .child(text(name).text_size(px(size.text)).font_weight(FontWeight::MEDIUM).number_of_lines(1).flex_1())
+        .child(front)
+        .child(text(name).text_size(px(size.text)).font_weight(FontWeight::SEMIBOLD).number_of_lines(1).flex_1())
+        .child(last)
         .drag_value(DragValue::new(Carried::Pin(id)))
         .drag_preview(ghost(sign, called));
     dropping(row, |c: &Carried| matches!(c, Carried::Pin(_)), move |c, below| {
@@ -669,7 +796,7 @@ fn behind((file, y): Cover) -> View {
     }))
 }
 
-/// A pinned gallery: its records as cards, as many side by side as their names leave room for,
+/// A pinned gallery: its records as cards, two side by side or three where their names have room,
 /// and a last card counting the rest.
 fn gallery(pin: String, cards: Vec<(Entry, Option<Cover>)>, more: usize, Shown { size, width, .. }: Shown) -> impl IntoElement {
     let needs: Vec<f32> = cards
@@ -680,15 +807,15 @@ fn gallery(pin: String, cards: Vec<(Entry, Option<Cover>)>, more: usize, Shown {
             size.sign + 26.0 + if cover.is_some() { name / 2.0 } else { name }
         })
         .collect();
-    let columns = computed(move || gallery_columns(width.get() - size.inset - 6.0, &needs));
-    view().pl(px(size.inset - 2.0)).pr(px(8.0)).pb(px(6.0)).child(dynamic(move || {
+    let columns = computed(move || gallery_columns(width.get() - 6.0 * PAD, &needs).max(2));
+    view().px(px(2.0 * PAD)).py(px(PAD)).child(dynamic(move || {
         let columns = columns.get();
         let mut made: Vec<AnyElement> =
             cards.iter().cloned().map(|(entry, cover)| small_card(entry, cover, size).into_element()).collect();
         if more > 0 {
             let pin = pin.clone();
             made.push(
-                card_shape(34.0, size)
+                card_shape(40.0, size)
                     .items_center()
                     .border_color(|| theme().border)
                     .on_press(move || go(&pin))
@@ -718,7 +845,8 @@ fn card_shape(tall: f32, size: Size) -> View {
         .justify_center()
         .rounded(px(8.0))
         .overflow_hidden()
-        .bg(|| theme().muted)
+        .bg(|| token("gutter"))
+        .hover(|s| s.bg(|| theme().accent))
         .border_1()
 }
 
@@ -728,7 +856,7 @@ fn small_card(entry: Entry, cover: Option<Cover>, size: Size) -> impl IntoElemen
     let tall = cover.is_some();
     let shown = (entry.icon, entry.name.clone());
     let id = entry.id;
-    card_shape(if tall { 56.0 } else { 34.0 }, size)
+    card_shape(if tall { 56.0 } else { 40.0 }, size)
         .border_color(move || if open() { crate::shell::mine() } else { theme().border })
         .on_press(move || go(&id))
         .child(cover.map(|cover| behind(cover).right(px(0.0)).w(relative(0.5)).opacity(0.7)))
@@ -739,7 +867,7 @@ fn small_card(entry: Entry, cover: Option<Cover>, size: Size) -> impl IntoElemen
                 .gap(px(6.0))
                 .px(px(8.0))
                 .child(icon(move || shown.clone(), size.sign))
-                .child(text(entry.name).text_size(px(size.small)).number_of_lines(if tall { 2 } else { 1 }).flex_1()),
+                .child(text(entry.name).text_size(px(size.small)).number_of_lines(2).flex_1()),
         )
 }
 
@@ -783,9 +911,7 @@ fn calendar(pin: String, holds: Holds) -> impl IntoElement {
         let names: Vec<AnyElement> = DAYS.iter().map(|d| small_day((*d).to_owned(), true, false, false)).collect();
         Some(
             view()
-                .pl(px(20.0))
-                .pr(px(10.0))
-                .pb(px(4.0))
+                .px(px(PAD))
                 .child(
                     view()
                         .flex_row()
@@ -821,17 +947,20 @@ fn section(key: &'static str, open: bool, shut: Signal<HashMap<String, bool>>, s
     view()
         .flex_row()
         .items_center()
-        .pt(px(14.0))
-        .pb(px(3.0))
-        .pl(px(16.0))
-        .pr(px(10.0))
+        .pt(px(6.0))
+        .pb(px(4.0))
+        .pl(px(1.5 * PAD))
+        .pr(px(1.5 * PAD))
         .child(
             button()
                 .flex_1()
                 .accessibility_state(AccessibilityState { expanded: Some(open), ..Default::default() })
                 .min_h(px(size.part))
-                .justify_center()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
                 .on_press(fold)
+                .child(sign(if open { Sign::Down } else { Sign::Right }, size.small + 2.0, || theme().muted_foreground))
                 .child(text(name).text_size(px(size.small)).font_weight(FontWeight::MEDIUM).text_color(|| theme().muted_foreground)),
         )
         .child(match key {
@@ -849,7 +978,7 @@ fn plus(label: &'static str, size: Size) -> impl IntoElement {
         .justify_center()
         .rounded(px(5.0))
         .hover(|s| s.bg(|| theme().accent))
-        .tooltip(crate::tips::tip(label))
+        .tooltip(tip(label))
         .child(text("+").text_size(px(size.sign)).text_color(|| theme().muted_foreground))
 }
 
@@ -937,13 +1066,28 @@ mod tests {
     fn a_gallery_counts_what_it_does_not_show() {
         let (s, holds) = space();
         let open = HashMap::from([("pin".to_owned(), false)]);
-        let lines = lines(&s, &holds, &open, &HashMap::new());
+        let lines = lines(&s, &holds, &open, &HashMap::new(), &[]);
         let gallery = lines.iter().find_map(|l| match l {
             Line::Cards { cards, more, .. } => Some((cards.len(), *more)),
             _ => None,
         });
         assert_eq!(gallery, Some((8, 2)));
-        assert!(matches!(&lines[0], Line::Pin { cover: Some((file, _)), .. } if file == "file"));
+        assert!(matches!(&lines[1], Line::Pin { cover: Some((file, _)), .. } if file == "file"));
+    }
+
+    #[test]
+    fn a_long_pin_shows_its_first_records_until_all_are_asked_for() {
+        let (s, mut holds) = space();
+        let held = holds.get_mut("pin").unwrap();
+        Arc::make_mut(&mut held.object).fields.insert("viewType".into(), Value::string("list"));
+        let open = HashMap::from([("pin".to_owned(), false)]);
+        let shown = |whole: &[String]| {
+            let lines = lines(&s, &holds, &open, &HashMap::new(), whole);
+            let more = lines.iter().find_map(|l| if let Line::More { count, all, .. } = l { Some((*count, *all)) } else { None });
+            (lines.iter().filter(|l| matches!(l, Line::Record { .. })).count(), more)
+        };
+        assert_eq!(shown(&[]), (6, Some((10, false))));
+        assert_eq!(shown(&["pin".to_owned()]), (10, Some((10, true))));
     }
 
     #[test]
@@ -951,10 +1095,10 @@ mod tests {
         let (mut s, holds) = space();
         let open = HashMap::from([("pin".to_owned(), false)]);
         s.store.status.lite = Some(LiteStatus::default());
-        let partly = lines(&s, &holds, &open, &HashMap::new());
+        let partly = lines(&s, &holds, &open, &HashMap::new(), &[]);
         assert!(partly.contains(&Line::Partial { pin: "pin".into(), space: "space".into() }));
         assert!(!partly.iter().any(|l| matches!(l, Line::Cards { .. })));
         s.store.status.lite = Some(LiteStatus { full_spaces: vec!["space".into()], ..LiteStatus::default() });
-        assert!(lines(&s, &holds, &open, &HashMap::new()).iter().any(|l| matches!(l, Line::Cards { .. })));
+        assert!(lines(&s, &holds, &open, &HashMap::new(), &[]).iter().any(|l| matches!(l, Line::Cards { .. })));
     }
 }
