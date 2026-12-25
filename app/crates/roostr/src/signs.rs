@@ -35,7 +35,6 @@ pub(crate) enum Sign {
     /// A new page.
     Compose,
     People,
-    Lines,
     AtLeft,
     AtCenter,
     AtRight,
@@ -77,7 +76,6 @@ impl Sign {
             Self::Sum => ("M14.5 6.5 V4.5 H5.5 L10.5 10 L5.5 15.5 H14.5 V13.5", NONE),
             Self::Compose => ("M10.5 4.5 H4.5 V15.5 H15.5 V9.5 M9 11 L9.5 8.7 L15 3.2 L16.8 5 L11.3 10.5 Z", NONE),
             Self::People => ("M12.8 6.8 a2.8 2.8 0 1 1 -5.6 0 a2.8 2.8 0 1 1 5.6 0 M4.5 16.2 C4.5 10.6 15.5 10.6 15.5 16.2 Z", NONE),
-            Self::Lines => ("M3.5 5.5 H16.5 M3.5 10 H16.5 M3.5 14.5 H16.5", NONE),
             Self::AtLeft => ("M4 5.5 H16 M4 10 H11 M4 14.5 H14", NONE),
             Self::AtCenter => ("M4 5.5 H16 M6.5 10 H13.5 M5 14.5 H15", NONE),
             Self::AtRight => ("M4 5.5 H16 M9 10 H16 M6 14.5 H16", NONE),

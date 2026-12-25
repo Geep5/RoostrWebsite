@@ -221,9 +221,10 @@ fn head() -> impl IntoElement {
     let quiet = || theme().muted_foreground;
     let top = view()
         .flex_row()
-        .items_center()
+        .items_start()
         .justify_between()
-        .child(pressed("Hide sidebar", crate::shell::flip_sidebar).child(sign(Sign::Lines, 20.0, quiet)))
+        .pl(px(6.0))
+        .child(icon(move || space.get(), 48.0))
         .child(when(move || people.get() > 1, move || {
             pressed("People", page)
                 .child(sign(Sign::People, 20.0, quiet))
@@ -253,11 +254,10 @@ fn head() -> impl IntoElement {
         .child(sign(Sign::Down, 14.0, || theme().foreground));
     view()
         .px(px(PAD))
-        .pt(px(4.0))
+        .pt(px(8.0))
         .pb(px(10.0))
         .gap(px(6.0))
         .child(top)
-        .child(view().px(px(6.0)).items_start().child(icon(move || space.get(), 48.0)))
         .child(
             view()
                 .flex_row()
