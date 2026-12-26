@@ -55,7 +55,10 @@ pub(crate) fn list_view(id: Rc<str>, kind: DataViewKind, with: Cards, more: Rc<d
             // Its room hangs on the window's.
             let phone = is_phone();
             Some(untracked(|| {
-                shown.with(|h| one(&h.0, &row, &shape, phone, with, move || on.get() == Some(index)).element_ref(&places.mark(index)))
+                shown.with(|h| {
+                    let line = one(&h.0, &row, &shape, phone, with, move || on.get() == Some(index)).element_ref(&places.mark(index));
+                    with.coming(&row.id, line)
+                })
             }))
         })
     };

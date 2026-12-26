@@ -15,6 +15,7 @@ use roostr_views::view::{Change, View as Shape};
 use crate::cards::{Cards, card, face, quiet, record, title};
 use crate::controls::make_with;
 use crate::live::{act, computed, read};
+use crate::motion::{Met, curtain, risen};
 use crate::props::{menu_row, plain, popped};
 use crate::rows::{finished, spot};
 use crate::shell::{is_phone, listed, margin, touch, words};
@@ -181,6 +182,7 @@ impl Board {
             let next = now.iter().position(|id| id == card).and_then(|at| now.get(at + 1));
             // Not where it was already.
             if before.as_ref() != Some(card) && before.as_ref() != next {
+                curtain();
                 self.place(column, card, before.as_deref())();
             }
             return;
@@ -373,6 +375,19 @@ fn lane(column: ReadSignal<Column>, board: Board) -> impl IntoElement {
         ids.extend(rest.into_iter().filter(|id| fresh.with(|f| f.as_ref().is_some_and(|f| f.record == *id))));
         ids
     });
+    // A card that comes from elsewhere rises into its place.
+    let met = stored(Met::default());
+    let had = stored(Vec::<String>::new());
+    effect(move || {
+        let now = seen.get();
+        let gone: Vec<String> = had.replace(now.clone()).into_iter().filter(|id| !now.contains(id)).collect();
+        spawn(async move {
+            met.try_with(|m| {
+                m.with(now);
+                m.gone(gone.iter());
+            });
+        });
+    });
     // A card is over it but over none of its cards; a column, over its right half or its left.
     let (over, side) = (signal(false), signal(None::<bool>));
     let fill = move || match shape.with(|v| v.group_colors) {
@@ -425,7 +440,11 @@ fn lane(column: ReadSignal<Column>, board: Board) -> impl IntoElement {
                         let board = item.clone();
                         dynamic(move || {
                             let id = id.get()?;
-                            Some(untracked(|| slot(id, column, cards, board.clone())))
+                            let since = met.with(|m| m.since(&id, false, false, roostr_views::config::now_ms()));
+                            Some(untracked(|| {
+                                let card = view().child(slot(id, column, cards, board.clone()));
+                                since.map_or_else(view, |since| risen(view(), since)).child(card)
+                            }))
                         })
                     })
                     .keys(move || seen.get())

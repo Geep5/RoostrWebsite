@@ -205,6 +205,22 @@ impl Met {
         self.ids.borrow_mut().get_or_insert_with(|| ids.into_iter().map(|id| (id, None)).collect());
     }
 
+    /// `ids` are there now: those not met yet came `at` then, or with what was asked for.
+    pub(crate) fn come<'a>(&self, ids: impl Iterator<Item = &'a String>, at: Option<i64>) {
+        let mut met = self.ids.borrow_mut();
+        let met = met.get_or_insert_default();
+        for id in ids {
+            met.entry(id.clone()).or_insert(at);
+        }
+    }
+
+    /// `ids` went: one that comes back is new.
+    pub(crate) fn gone<'a>(&self, ids: impl Iterator<Item = &'a String>) {
+        if let Some(met) = self.ids.borrow_mut().as_mut() {
+            ids.for_each(|id| drop(met.remove(id)));
+        }
+    }
+
     /// How long ago the line `id` began to come in, for one that still does. Yours comes in as it
     /// is `sending`; once it landed it is another, which goes on from there.
     pub(crate) fn since(&self, id: &str, yours: bool, sending: bool, now: i64) -> Option<i64> {

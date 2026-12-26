@@ -131,6 +131,15 @@ fn totals_are_of_every_record_and_not_of_one_page() {
     assert!(asked.iter().filter(|l| **l == 20).count() > 5, "a page at a time: {asked:?}");
 }
 
+#[test]
+fn rows_slide_when_some_change_and_not_for_others_altogether() {
+    let ids = |names: &str| names.chars().map(String::from).collect::<Vec<_>>();
+    let slides = |old: &str, new: &str| crate::table::slides(&ids(old), &ids(new));
+    assert!(slides("abcd", "dabc") && slides("abcd", "abd") && slides("abcd", "xabcd"));
+    assert!(slides("abcdefgh", "bg"), "searched down to two");
+    assert!(!slides("", "abc") && !slides("abc", "abc") && !slides("abcd", "wxyz") && !slides("abcdef", "awxyzv"));
+}
+
 /// The object's name goes as the page scrolls; the views' line and the titles stay, one under the
 /// other, and still work there.
 #[test]

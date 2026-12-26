@@ -16,7 +16,7 @@ use crate::live::{computed, peek};
 use crate::rows::Menu;
 use crate::shell::{is_phone, margin, touch, words};
 use crate::signs::{Sign, sign};
-use crate::motion::Moves;
+use crate::motion::{Met, Moves, risen};
 use crate::table::{Entry, Held, Shown, mark_of, open_tab, tick_of};
 
 /// What a view's records are drawn from, whatever the layout, and what a press on one does.
@@ -32,6 +32,18 @@ pub(crate) struct Cards {
     pub trouble: Signal<String>,
     /// What the records are searched for.
     pub search: Signal<String>,
+    /// The records that just came.
+    pub met: Stored<Met>,
+}
+
+impl Cards {
+    /// `row`, the record `id`: it rises into place when it just came.
+    pub(crate) fn coming(&self, id: &str, row: View) -> View {
+        match self.met.with(|m| m.since(id, false, false, roostr_views::config::now_ms())) {
+            Some(since) => risen(row, since),
+            None => row,
+        }
+    }
 }
 
 /// `el` as a record: a press opens it or, with Command or Shift, picks it; the middle button opens

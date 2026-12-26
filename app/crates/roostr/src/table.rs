@@ -32,7 +32,7 @@ use crate::cells::{self, On, changeable, changes_at, line_of, value};
 use crate::column::{Columns, head_line, name_property, padded, sided};
 use crate::controls::{bar_line, controls, make};
 use crate::live::{act, computed, later, peek, read};
-use crate::motion::{springs, tap, tick_mark};
+use crate::motion::{Met, curtain, springs, tap, tick_mark};
 use crate::pinned::Page;
 use crate::props::{Pick, picks, popped};
 use crate::rows::{Menu, Picked, pick_box, spot};
@@ -153,6 +153,7 @@ pub(crate) fn table(id: String, kind: DataViewKind, above: impl IntoElement) -> 
     let shown = signal(Shown::default());
     let entry = Entry::new(id.clone(), kind, layout, shown);
     let loading = signal(false);
+    let met = stored(Met::default());
     // Only the answer to the last question counts.
     let turn = Rc::new(Cell::new(0u64));
     // What asks runs again and again; an answer on its way outlives that, not the table.
@@ -210,6 +211,23 @@ pub(crate) fn table(id: String, kind: DataViewKind, above: impl IntoElement) -> 
             let held = Held { loaded, asked: true, relations: relations.get_untracked() };
             // Most commits change nothing here: the cells stay as they are drawn.
             if shown.with_untracked(|r| *r.0 != held) {
+                let ids = |h: &Held| h.loaded.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+                let (old, new) = (shown.with_untracked(|r| ids(&r.0)), ids(&held));
+                let slides = !more
+                    && match layout.get_untracked() {
+                        Layout::Table | Layout::List => slides(&old, &new),
+                        // A card can go to another column and stay where it is among all.
+                        Layout::Kanban => !old.is_empty() && old == new || slides(&old, &new),
+                        _ => false,
+                    };
+                let gone = old.iter().filter(|id| !new.contains(id));
+                met.with(|m| {
+                    m.gone(gone);
+                    m.come(new.iter(), slides.then(roostr_views::config::now_ms));
+                });
+                if slides {
+                    curtain();
+                }
                 shown.set(Shown(Rc::new(held)));
             }
         };
@@ -262,7 +280,7 @@ pub(crate) fn table(id: String, kind: DataViewKind, above: impl IntoElement) -> 
         .child(dynamic(move || {
             let (id, more, layout) = (made.clone(), more.clone(), layout.get());
             Some(untracked(|| {
-                let with = Cards { view: view_open, shown, menu: Menu::new(picked), editing, entry, trouble: entry.trouble, search };
+                let with = Cards { view: view_open, shown, menu: Menu::new(picked), editing, entry, trouble: entry.trouble, search, met };
                 match layout {
                     Layout::Table => grid(id, kind, with, columns, counted(ask, view_open, relations), more, pins).into_element(),
                     Layout::List => crate::list::list_view(id, kind, with, more).into_element(),
@@ -321,6 +339,14 @@ fn counted(ask: Memo<Option<(Ask, usize)>>, view: Memo<Shape>, relations: Memo<V
     });
     follow_commits(move || count());
     totals
+}
+
+/// Whether the rows went from `old` to `new` by some of them coming, going or moving, and are not
+/// others altogether.
+fn slides(old: &[String], new: &[String]) -> bool {
+    let had: HashSet<&String> = old.iter().collect();
+    let kept = new.iter().filter(|id| had.contains(id)).count();
+    old != new && kept > 0 && kept * 2 >= old.len().min(new.len())
 }
 
 /// What a view without rows says.
@@ -559,7 +585,7 @@ fn grid(
                         true => phone_row(&h.0, &row, &lines, with, columns, &moved),
                         false => desk_row(&h.0, &row, &lines, with, columns, on, index),
                     };
-                    line.element_ref(&places.mark(index))
+                    with.coming(&row.id, line.element_ref(&places.mark(index)))
                 })
             }))
         })
