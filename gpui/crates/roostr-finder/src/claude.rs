@@ -18,7 +18,7 @@ pub const URL: &str = if cfg!(target_family = "wasm") {
 };
 
 /// The model a Finder runs on when its agent names none.
-const DEFAULT_MODEL: &str = "claude-opus-5-5";
+const DEFAULT_MODEL: &str = "claude-opus-5-6";
 
 /// The model an agent names in its Model property.
 pub fn model_of(agent: &Fields) -> String {
@@ -107,7 +107,7 @@ fn tools() -> Json {
 }
 
 /// A plan login must look like Claude Code (glonOdin harness llm.ts).
-const CLAUDE_CODE_VERSION: &str = "2.1.302";
+const CLAUDE_CODE_VERSION: &str = "2.1.358";
 const CLAUDE_CODE_SYSTEM: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 const CLAUDE_CODE_TOOL_PREFIX: &str = "proxy_";
 const CLAUDE_CODE_BETAS: &str = "claude-code-20250219,oauth-2025-04-20";

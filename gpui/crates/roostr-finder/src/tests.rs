@@ -176,7 +176,7 @@ fn claude_searches_makes_a_page_and_hands_over_once_confirmed() {
 
     let asked = claude.asked();
     assert_eq!(asked.len(), 4, "the presses on Pick and Writer need no model");
-    assert_eq!((&asked[0]["key"], &asked[0]["model"]), (&json!("sk-test"), &json!("claude-opus-5-5")));
+    assert_eq!((&asked[0]["key"], &asked[0]["model"]), (&json!("sk-test"), &json!("claude-opus-5-6")));
     assert_eq!(asked[0]["messages"], json!([{ "role": "user", "content": "note this about pvp" }]));
     let found: Json = serde_json::from_str(asked[1]["messages"][2]["content"][0]["content"].as_str().unwrap()).unwrap();
     assert_eq!(found, json!([{ "id": "hunt", "name": "Hunter Overview", "type": "page" }]));

@@ -1,10 +1,10 @@
 {
   "abiVersion": 2,
-  "compiler": "/opt/homebrew/bin/odin version dev-2026-07:819fdc7a8",
+  "compiler": "/opt/homebrew/bin/odin version dev-2026-08:8412dc37a",
   "target": "js_wasm32",
   "artifact": "engine.wasm",
-  "sha256": "38be9b95cba593b8761116e5f481c7355b4c1d388da9a1301572adb59222b009",
-  "sourceFingerprint": "d90e99c8741cf8223c1be79c3d653f2aba85f691df08aaad06da5a2d913b2a00",
+  "sha256": "0e5714b3479d138e44989a50b1ec90921588118f97243d0c56ed80bb59d3028b",
+  "sourceFingerprint": "460e32c7df60d333780df646c0106c8eedb72b499b056938f716e4daa9483a47",
   "sourceFiles": {
     "abi/abi.odin": "34d035764a9dabadcd1a6ad474a36c27ba2a3a39d32273375af93e2d316b3507",
     "core/agent_message.odin": "3289c9ad8c81b522ee543bae2242f283110a941a7c617632c589bf3ad241d0ba",
@@ -21,7 +21,7 @@
     "core/dispatch.odin": "6a1db0d86b44b20eea896d2ae1cb47dca32de98c16b2dd828e84f43b3f87d68c",
     "core/jsonx.odin": "58b9c65c7641bad9a81cf1db0c6494abe9ab2f0434264346d2c798072cfc8285",
     "core/live.odin": "342485f6f76430854d150fdf8afd167c5d172d049af83e0d20fd6783cbf55e0c",
-    "core/mutate.odin": "befd637cedb378d6776ab7a76ec5389fbc9ae4abdc0a633459dc0feae6934ce4",
+    "core/mutate.odin": "b0b53ad76366bb7c5350adba6c94e0eac10aef47961b6be9aa771d5938f3407e",
     "core/nip44.odin": "71412d79e95596ecf93c1ffb11909824bb6b44c1bd3fea3ca9c351a46fed9e82",
     "core/pack.odin": "aa94ecabe4b492a623c65845e8d27548d7a0894af7f5d3e978d7e039e245236e",
     "core/pins.odin": "f1fa8a1ac7828f157b531f5c61e7cfa78e2863dba8108c2d4335bd0e88cd9b6d",
