@@ -555,7 +555,7 @@ fn set_open(tab: PaneTab, open: bool) {
     act(|s| s.pane.set_open(tab, open, &mut s.ui));
 }
 
-/// The chat and the properties beside the page, each as wide as it was dragged and each folded
+/// The properties and, at the far right, the chat beside the page, each as wide as it was dragged and each folded
 /// on its own; an object whose page is its chat has no second one. `room` is what they share
 /// with the page.
 fn columns(id: String, room: Signal<f32>) -> impl IntoElement {
@@ -628,8 +628,8 @@ fn columns(id: String, room: Signal<f32>) -> impl IntoElement {
             }
         })
     };
-    let (talk, about) = (column(PaneTab::Chat, id.clone()), column(PaneTab::Properties, id));
-    view().flex_row().gap(px(GAP)).child(talk).child(about)
+    let (about, talk) = (column(PaneTab::Properties, id.clone()), column(PaneTab::Chat, id));
+    view().flex_row().gap(px(GAP)).child(about).child(talk)
 }
 
 /// A column's name, the way back for the other when that is folded, and the button that folds it.
