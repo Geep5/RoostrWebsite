@@ -318,6 +318,7 @@ fn pill(tab: ReadSignal<Tab>) -> impl IntoElement {
         .items_center()
         .rounded(px(8.0))
         .bg(move || if shown() { theme().accent } else { theme().muted })
+        .soft()
         .child(
             view()
                 .flex_row()

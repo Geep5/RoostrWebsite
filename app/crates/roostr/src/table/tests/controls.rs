@@ -90,6 +90,11 @@ fn views_are_put_in_order_by_dragging_and_by_keys() {
         names(&vault, "order") != ["Third", "First", "Second"]
     });
     assert_eq!(names(&vault, "order"), ["First", "Third", "Second"]);
+    // The one looked at stays open though another is first now.
+    app.drag("role:tab[First]", Point::new(px(400.0), px(0.0)), DragOptions::default()).unwrap();
+    app.wait(Duration::from_secs(1)).unwrap();
+    let picked = |app: &Headless| app.screen().accessibility_state("role:tab[First]").unwrap().selected;
+    assert!(picked(&app), "still the one shown");
 }
 
 #[test]

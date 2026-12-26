@@ -60,6 +60,7 @@ mod slash;
 mod sorts;
 mod space;
 mod status;
+mod strip;
 mod sync_dot;
 mod table;
 mod tabs;

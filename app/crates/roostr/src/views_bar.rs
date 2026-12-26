@@ -24,6 +24,7 @@ use crate::props::{menu_row, pick_line, plain, popped};
 use crate::shell::{is_phone, touch, words};
 use crate::sidebar::{ghost, landing};
 use crate::signs::{Sign, sign};
+use crate::strip::Strip;
 use crate::tips::tip;
 
 /// Where this device keeps which view of the object `id` is open.
@@ -288,11 +289,11 @@ struct Moving {
 }
 
 /// `item`, the view `view`, to be dragged among the others and to take one of them.
-fn movable(item: View, id: &Rc<str>, view: &str, name: String, across: bool) -> View {
+fn movable(item: View, id: &Rc<str>, view: &str, name: String) -> View {
     let (of, to, target) = (id.clone(), id.clone(), view.to_owned());
     let moving = Moving { id: id.to_string(), view: view.to_owned() };
     let item = item.drag_value(DragValue::new(moving)).drag_preview(ghost(" ".into(), name));
-    landing(item, across, move |m: &Moving| *m.id == *of, move |m: Moving, after| move_beside(&to, &m.view, &target, after))
+    landing(item, false, move |m: &Moving| *m.id == *of, move |m: Moving, after| move_beside(&to, &m.view, &target, after))
 }
 
 /// How wide and tall a button over a view is.
@@ -352,9 +353,11 @@ pub(crate) fn names(id: Rc<str>, asked: Asked) -> impl IntoElement {
         .child(when(move || narrow.get(), move || select(one.clone(), now, asked)).otherwise(move || {
             let id = line.clone();
             let plus = line.clone();
+            let strip = Strip::new(computed(move || all.with(|all| all.iter().map(|v| v.id.clone()).collect::<Vec<_>>())), 0, 16.0, || theme().background);
             let tabs = each(move || all.get(), |v| v.id.clone(), move |v, _| {
                 let name = computed(move || v.with(|v| v.name.clone()));
-                tab(&id, v.with_untracked(|v| v.id.clone()), name, here, fixed, acting)
+                let view = v.with_untracked(|v| v.id.clone());
+                strip.name(view.clone(), tab(&id, view, name, here, fixed, acting, strip))
             });
             view()
                 .group()
@@ -390,6 +393,7 @@ fn tab(
     here: Memo<String>,
     fixed: Memo<bool>,
     acting: Signal<Option<(String, Point<Points>)>>,
+    strip: Strip<String>,
 ) -> View {
     let (mine, me) = (view_id.clone(), view_id.clone());
     let on = computed(move || here.with(|h| *h == mine));
@@ -430,13 +434,22 @@ fn tab(
                 .text_size(px(18.0))
                 .font_weight(FontWeight::BOLD)
                 .number_of_lines(1)
+                .transition_colors()
+                .duration(180.0)
                 .text_color(move || if on.get() { theme().foreground } else { theme().muted_foreground })
                 .group_hover(|s| s.text_color(|| theme().foreground)),
         );
     // A finger held on it opens its menu; it moves in the list of views.
     match untracked(|| touch() || fixed.get()) {
         true => item,
-        false => movable(item, id, &me, name.get_untracked(), true),
+        false => {
+            let to = id.clone();
+            strip.pulled(me, item, move |view, at| {
+                // The one shown stays so: until one is chosen that is whichever comes first.
+                open(&to, &here.get_untracked());
+                edit(&to, move |fields| model::move_to(fields, &view, at));
+            })
+        }
     }
 }
 
@@ -501,7 +514,7 @@ fn list(id: Rc<str>, listing: Signal<bool>, asked: Asked) -> impl IntoElement {
             .child(when(move || on.get(), || sign(Sign::Check, 20.0, || theme().primary)));
             let line = match fixed.get_untracked() {
                 true => line,
-                false => movable(line, &id, &view_id, name.get_untracked(), false).flex_1().min_w(px(0.0)),
+                false => movable(line, &id, &view_id, name.get_untracked()).flex_1().min_w(px(0.0)),
             };
             let (id, more) = (id.clone(), signal(false));
             view().flex_row().items_center().child(line).child(when(move || !fixed.get(), move || {

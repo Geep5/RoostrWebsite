@@ -22,7 +22,7 @@ use roostr_core::store::ObjectSlot;
 use roostr_core::types::{AgentMessage, Object};
 use roostr_core::{State, StoreEvent, api, guest_agents};
 
-use crate::motion::{Met, Moves, arrow, dots, grown, risen, unfold};
+use crate::motion::{Met, Moves, arrow, dots, grown, pops, risen, unfold};
 use crate::composer::composer;
 use crate::live::{act, computed, later, peek, read};
 use crate::props::{menu_row, plain, popped};
@@ -326,7 +326,7 @@ fn thread(chat: Chat, asks: &'static str, between: impl IntoElement) -> impl Int
     effect(move || {
         // Whatever comes after what it opened with is new.
         if held.with(|o| o.0.is_some()) {
-            met.with(messages.with(|m| m.iter().map(|m| m.id.clone()).collect::<Vec<_>>()));
+            met.with(messages.with(|m| m.iter().flat_map(|m| m.reactions.iter().map(|r| chip_id(m, &r.emoji)).chain([m.id.clone()])).collect::<Vec<_>>()));
         }
     });
     let drop = chat.clone();
@@ -669,6 +669,10 @@ fn message(chat: Chat, m: ChatMessage, leads: bool, opened: Signal<HashSet<Strin
         .child(sent.then(|| actions(chat, m, menu)))
 }
 
+fn chip_id(m: &ChatMessage, emoji: &str) -> String {
+    format!("{} {emoji}", m.id)
+}
+
 /// The reactions under a message; a press puts yours on or takes it back.
 fn chips(chat: &Chat, m: &ChatMessage) -> Option<impl IntoElement + use<>> {
     let me = peek(|s| s.store.author_id().to_owned());
@@ -679,7 +683,8 @@ fn chips(chat: &Chat, m: &ChatMessage) -> Option<impl IntoElement + use<>> {
             let mine = r.authors.contains(&me);
             let (chat, id, emoji) = (chat.clone(), m.id.clone(), r.emoji.clone());
             let names = peek(|s| r.authors.iter().map(|a| who(a, None, s)).collect::<Vec<_>>().join(", "));
-            button()
+            let since = chat.met.since(&chip_id(m, &r.emoji), false, false, live::now_ms());
+            let chip = button()
                 .flex_row()
                 .gap(px(4.0))
                 .px(px(7.0))
@@ -693,8 +698,8 @@ fn chips(chat: &Chat, m: &ChatMessage) -> Option<impl IntoElement + use<>> {
                 .tooltip(crate::tips::says(move || names.clone()))
                 .on_press(move || chat.react(&id, &emoji))
                 .child(text(r.emoji.clone()).text_size(px(12.0)))
-                .child(quiet(r.authors.len().to_string()))
-                .into_element()
+                .child(quiet(r.authors.len().to_string()));
+            pops(view().child(chip), since).into_element()
         })
         .collect();
     (!chips.is_empty()).then(|| view().flex_row().flex_wrap().gap(px(4.0)).pt(px(3.0)).child(chips))

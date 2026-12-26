@@ -25,6 +25,7 @@ use roostr_rt::Task;
 use crate::chat::{Chat, Place, ink, panel, quiet, who};
 use crate::files::{self, Attached};
 use crate::live::{act, computed, peek, read};
+use crate::motion::Moves;
 use crate::props::{menu_row, plain, popped};
 use crate::table::{getting, tick_box};
 
@@ -353,6 +354,7 @@ pub(crate) fn composer(chat: Chat, asks: &'static str, attached: Signal<Vec<Atta
     let of = draft.clone();
     let offers = computed(move || of.offers());
     let (typed, sent, pasted, press, ready) = (draft.clone(), draft.clone(), chat.clone(), draft.clone(), draft.clone());
+    let lit = { let ready = ready.clone(); computed(move || ready.can_send()) };
     let menu = draft.clone();
     let height = signal(px(20.0));
     let anchor = element_ref();
@@ -441,6 +443,10 @@ pub(crate) fn composer(chat: Chat, asks: &'static str, attached: Signal<Vec<Atta
                 )
                 .child(
                     button()
+                        .soft()
+                        .opacity(move || if lit.get() { 1.0_f32 } else { 0.35 })
+                        .scale(move || if lit.get() { 1.0_f32 } else { 0.85 })
+                        .active(|s| s.scale(0.8))
                         .accessibility_label("Send")
                         .tooltip(crate::tips::tip("Send"))
                         .disabled(move || !ready.can_send())

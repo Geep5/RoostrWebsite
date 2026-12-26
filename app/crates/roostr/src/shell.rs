@@ -16,7 +16,7 @@ use roostr_core::{Connection, State};
 
 use crate::boot::Stage;
 use crate::live::{act, computed, later, peek, read};
-use crate::motion::Moves;
+use crate::motion::{Moves, curtain};
 use crate::palette::{self, Palette};
 use crate::sidebar::{Carried, dropping, ghost};
 use crate::tips::{self, tip};
@@ -224,6 +224,7 @@ fn sidebar_hidden(s: &State) -> bool {
 
 /// Hides the spaces and the sidebar, or shows them again; kept on this device.
 pub(crate) fn flip_sidebar() {
+    curtain();
     act(|s| {
         let hide = !sidebar_hidden(s);
         s.ui.set(HIDDEN, &if hide { "1" } else { "0" });
@@ -239,6 +240,7 @@ fn crowded() -> bool {
 /// Hides the chat and the properties, or shows both.
 pub(crate) fn flip_columns() {
     let away = untracked(crowded);
+    curtain();
     make_room();
     act(|s| {
         let open = away || !s.pane.any_open();
@@ -555,6 +557,7 @@ pub(crate) fn tool(sign: &'static str, name: &'static str, press: impl Fn() + 's
 }
 
 fn set_open(tab: PaneTab, open: bool) {
+    curtain();
     act(|s| s.pane.set_open(tab, open, &mut s.ui));
 }
 

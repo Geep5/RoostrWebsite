@@ -2,7 +2,7 @@
 //! asks for less motion.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -128,8 +128,13 @@ pub(crate) fn arrow(size: f32, was: Option<bool>, open: impl Fn() -> bool + 'sta
 
 /// What follows slides off what the next change adds, or over what it takes away.
 pub(crate) fn curtain() {
-    let update = Some(LayoutTransition::spring(Spring::new(180.0)));
+    let update = Some(glide());
     animate_layout(LayoutAnimation { create: None, update, delete: None });
+}
+
+/// What is picked moves to the next one.
+pub(crate) fn glide() -> LayoutTransition {
+    LayoutTransition::spring(Spring::new(180.0))
 }
 
 /// Stands in for the `tall` points of a card just folded, under what slides over them, then goes.
@@ -147,7 +152,7 @@ pub(crate) fn folded(tall: f32, inset: f32) -> impl IntoElement {
 
 /// What the next change adds fades in, and what follows it slides to its place.
 pub(crate) fn unfold() {
-    let slide = LayoutTransition::spring(Spring::new(180.0));
+    let slide = glide();
     animate_layout(LayoutAnimation { create: Some(LayoutTransition { delay_ms: 40.0, ..LayoutTransition::new(slide.curve, 160.0) }), update: Some(slide), delete: None });
 }
 
@@ -188,7 +193,8 @@ pub(crate) fn dots() -> impl IntoElement {
 /// The lines a chat has shown, so that only one that comes while it is open moves.
 #[derive(Clone, Default)]
 pub(crate) struct Met {
-    ids: Rc<RefCell<Option<HashSet<String>>>>,
+    /// When each came; those it opened with, never.
+    ids: Rc<RefCell<Option<HashMap<String, Option<i64>>>>>,
     /// When your last line was sent.
     sent: Rc<Cell<i64>>,
 }
@@ -196,19 +202,31 @@ pub(crate) struct Met {
 impl Met {
     /// The chat opened with these lines.
     pub(crate) fn with(&self, ids: impl IntoIterator<Item = String>) {
-        self.ids.borrow_mut().get_or_insert_with(|| ids.into_iter().collect());
+        self.ids.borrow_mut().get_or_insert_with(|| ids.into_iter().map(|id| (id, None)).collect());
     }
 
     /// How long ago the line `id` began to come in, for one that still does. Yours comes in as it
     /// is `sending`; once it landed it is another, which goes on from there.
     pub(crate) fn since(&self, id: &str, yours: bool, sending: bool, now: i64) -> Option<i64> {
-        let new = self.ids.borrow_mut().as_mut().is_some_and(|met| met.insert(id.to_owned()));
-        if sending && new {
-            self.sent.set(now);
-        }
-        let since = if yours { now - self.sent.get() } else { 0 };
-        (new && since < RISE as i64).then_some(since)
+        let mut ids = self.ids.borrow_mut();
+        let began = *ids.as_mut()?.entry(id.to_owned()).or_insert_with(|| {
+            if sending {
+                self.sent.set(now);
+            }
+            Some(if yours { self.sent.get() } else { now })
+        });
+        began.map(|at| now - at).filter(|since| *since < RISE as i64)
     }
+}
+
+/// Something small that is new pops in; it began `since` milliseconds ago.
+pub(crate) fn pops(el: View, since: Option<i64>) -> View {
+    let Some(since) = since else { return el };
+    let gone = (since as f32 / RISE).clamp(0.0, 1.0);
+    let [x1, y1, x2, y2] = OVER;
+    let timing = KeyframeTiming::new(RISE * (1.0 - gone)).easing(Easing::Bezier(x1, y1, x2, y2));
+    let pop = MotionSpec::new(timing).track(MotionChannel::Scale, [Keyframe::new(1.0 - 0.6 * (1.0 - gone).powi(3)), Keyframe::new(1.0)]);
+    el.bind_motion(&motion().entering(pop))
 }
 
 #[cfg(test)]
@@ -222,7 +240,8 @@ mod tests {
         met.with(["a".to_owned(), "b".to_owned()]);
         assert_eq!(met.since("b", false, false, 1_000), None);
         assert_eq!(met.since("c", false, false, 1_000), Some(0));
-        assert_eq!(met.since("c", false, false, 1_050), None, "drawn again, it stays put");
+        assert_eq!(met.since("c", false, false, 1_050), Some(50), "drawn again, it goes on");
+        assert_eq!(met.since("c", false, false, 2_000), None);
         // Yours, then the same one landed; and one you wrote on another device.
         assert_eq!(met.since("mine", true, true, 2_000), Some(0));
         assert_eq!(met.since("landed", true, false, 2_040), Some(40));
