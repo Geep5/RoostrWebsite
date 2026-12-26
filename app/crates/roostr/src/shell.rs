@@ -16,6 +16,7 @@ use roostr_core::{Connection, State};
 
 use crate::boot::Stage;
 use crate::live::{act, computed, later, peek, read};
+use crate::motion::Moves;
 use crate::palette::{self, Palette};
 use crate::sidebar::{Carried, dropping, ghost};
 use crate::tips::{self, tip};
@@ -431,6 +432,7 @@ fn rail() -> impl IntoElement {
             .justify_center()
             .rounded(px(10.0))
             .hover(|s| s.bg(|| theme().accent))
+            .gives()
     };
     let called = move |name: Memo<String>| {
         when(move || wide.get(), move || {
@@ -545,6 +547,7 @@ pub(crate) fn tool(sign: &'static str, name: &'static str, press: impl Fn() + 's
         .justify_center()
         .rounded(px(7.0))
         .hover(|s| s.bg(|| theme().accent))
+        .gives()
         .accessibility_label(name)
         .tooltip(tip(name))
         .on_press(press)

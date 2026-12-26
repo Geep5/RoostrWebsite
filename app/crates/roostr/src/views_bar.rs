@@ -16,6 +16,7 @@ use roostr_views::known::{Known, known};
 use roostr_views::query::scoped_relations;
 use roostr_views::view::{self as model, Change, Layout, View as Shown, Writes};
 
+use crate::motion::Moves;
 use crate::chat::panel;
 use crate::filters::wide;
 use crate::live::{act, computed, peek, read};
@@ -312,6 +313,7 @@ pub(crate) fn look(mark: Sign, lit: impl Fn() -> bool + 'static) -> View {
         .justify_center()
         .rounded(px(6.0))
         .hover(|s| s.bg(|| theme().accent))
+        .gives()
         .child(sign(mark, 20.0, move || if lit() { theme().primary } else { theme().muted_foreground }))
 }
 

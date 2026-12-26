@@ -12,6 +12,7 @@ use roostr_rt::Task;
 use roostr_views::bulk;
 use roostr_views::query::{row_icon, row_name};
 
+use crate::motion::{AWAY, MENU};
 use crate::live::{act, computed, peek, read};
 use crate::property::delete_property;
 use crate::props::{Pick, picks, popped, types_of};
@@ -109,7 +110,9 @@ pub(crate) fn more(id: String) -> impl IntoElement {
     let (graph, cover) = (id.clone(), id.clone());
     let menu = menu()
         .offset(px(4.0))
-        .popup_class("min-w-52 rounded-lg border border-border bg-popover p-1 shadow-lg")
+        .popup_class(format!("{MENU} min-w-52 origin-top-right"))
+        .popup_starting_class(AWAY)
+        .popup_ending_class(AWAY)
         .accessibility_label("More")
         .trigger(
             view()

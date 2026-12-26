@@ -41,7 +41,7 @@ fn a_line_addresses_an_agent_and_answers_arrive() {
         let sent = lines(&mut app, 1);
         assert_eq!(text(&sent[0]), "hi 🐓 @Zed Throwaway look");
         // The agent addressed is typing, and the next line starts addressed to it.
-        app.wait_for_within("is typing…", SOON).unwrap();
+        app.wait_for_within("label:is typing…", SOON).unwrap();
 
         store.mutate(json!({ "action": "chat_post", "object_id": page, "author": agent, "text": "Looked **twice**." }));
         app.wait_for_within("Looked twice.", SOON).unwrap();

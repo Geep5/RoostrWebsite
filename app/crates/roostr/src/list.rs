@@ -6,12 +6,12 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 use nsh_core::{MouseEvent, TouchEvent};
 use roostr_core::page_find;
-use roostr_core::types::{QueryRow, Value};
+use roostr_core::types::QueryRow;
 use roostr_views::query::{DataViewKind, row_name};
 use roostr_views::view::{ListSize, View as Shape};
 
 use crate::band::{Band, Places};
-use crate::cards::{Cards, lead, quiet, record};
+use crate::cards::{Cards, is_done, lead_on, quiet, record};
 use crate::cells::{On, fact, line_of};
 use crate::live::{computed, peek};
 use crate::rows::pick_box;
@@ -90,7 +90,8 @@ pub(crate) fn list_view(id: Rc<str>, kind: DataViewKind, with: Cards, more: Rc<d
 fn one(held: &Held, row: &QueryRow, shape: &Shape, phone: bool, with: Cards, on: impl Fn() -> bool + 'static) -> View {
     let regular = shape.list_size == ListSize::Regular;
     let icon = !shape.hide_icon;
-    let done = row.fields.get("done").and_then(|v: &Value| v.bool_value) == Some(true);
+    // Grey as soon as it is ticked, not once that is saved.
+    let done = signal(is_done(row));
     let name = text(row_name(row))
         .text_size(px(if phone { 15.0 } else { 14.0 }))
         .line_height(px(24.0))
@@ -98,7 +99,9 @@ fn one(held: &Held, row: &QueryRow, shape: &Shape, phone: bool, with: Cards, on:
         .number_of_lines(1)
         .flex_shrink(1.0)
         .min_w(px(0.0))
-        .text_color(move || if done { theme().muted_foreground } else { theme().foreground });
+        .transition_colors()
+        .duration(250.0)
+        .text_color(move || if done.get() { theme().muted_foreground } else { theme().foreground });
     let left = view()
         .flex_row()
         .items_center()
@@ -107,7 +110,7 @@ fn one(held: &Held, row: &QueryRow, shape: &Shape, phone: bool, with: Cards, on:
         .flex_shrink(1.0)
         .min_w(relative(0.4))
         .bg(crate::find::wash(page_find::cell(&row.id, "name")))
-        .child((icon && !regular).then(|| lead(row, 20.0, with)))
+        .child((icon && !regular).then(|| lead_on(row, 20.0, with, done)))
         .child(name);
     // In a regular list the description has its own line.
     let keys = shape.shown().map(|c| c.key.as_str()).filter(|k| !regular || *k != "description");
@@ -132,7 +135,7 @@ fn one(held: &Held, row: &QueryRow, shape: &Shape, phone: bool, with: Cards, on:
     let big = (icon && regular).then(|| {
         let task = peek(|s| s.store.layout_of(&row.type_key)) == "task";
         let square = view().size(px(32.0)).flex_shrink(0.0).items_center().justify_center().rounded(px(6.0));
-        square.bg(move || theme().muted.opacity(if task { 0.0 } else { 1.0 })).child(lead(row, 20.0, with))
+        square.bg(move || theme().muted.opacity(if task { 0.0 } else { 1.0 })).child(lead_on(row, 20.0, with, done))
     });
     let line = record(view().flex_row().items_center(), &row.id, with)
         .gap(px(12.0))

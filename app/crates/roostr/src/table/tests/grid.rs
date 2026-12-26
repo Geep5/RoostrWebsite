@@ -59,12 +59,14 @@ fn a_title_s_menu_sorts_hides_lines_up_and_puts_a_column_beside() {
     until(&mut app, "sorted", |_| stored(&vault).sorts == sorted);
     until(&mut app, "asked so", |_| vault.queries.lock().iter().any(|q| q["sorts"][0]["key"] == "description" && q["sorts"][0]["type"] == "desc"));
 
+    app.wait_for_gone("text:Insert left", Duration::from_secs(2)).unwrap();
     app.press("label:Due column").unwrap();
     app.press("text:Insert left").unwrap();
     app.wait_for("Done").unwrap();
     app.press("text:Done").unwrap();
     until(&mut app, "between them", |_| shown(&vault) == ["description", "done", "due"]);
 
+    app.wait_for_gone("text:Insert left", Duration::from_secs(2)).unwrap();
     app.press("label:Due column").unwrap();
     app.press("text:Align").unwrap();
     app.press("text:Right").unwrap();

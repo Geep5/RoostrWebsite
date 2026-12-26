@@ -15,6 +15,7 @@ use roostr_core::objects::object_icon;
 use roostr_core::sync_status::first_load;
 use roostr_core::types::SyncPhase;
 
+use crate::motion::Moves;
 use crate::live::{act, computed, peek, read};
 use crate::palette::{self, Palette};
 use crate::shell::{icon, listed, token};
@@ -535,7 +536,8 @@ fn round(sign: &'static str, name: &'static str, press: impl Fn() + 'static) -> 
         .justify_center()
         .rounded(px(23.0))
         .bg(|| theme().muted)
-        .active(|s| s.bg(|| theme().accent))
+        .soft()
+        .active(|s| s.bg(|| theme().accent).scale(0.93))
         .accessibility_label(name)
         .on_press(press)
         .child(text(sign).text_size(px(22.0)))

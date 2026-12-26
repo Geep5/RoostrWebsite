@@ -22,6 +22,7 @@ use roostr_core::store::ObjectSlot;
 use roostr_core::types::{AgentMessage, Object};
 use roostr_core::{State, StoreEvent, api, guest_agents};
 
+use crate::motion::{Met, Moves, arrow, dots, grown, risen, unfold};
 use crate::composer::composer;
 use crate::live::{act, computed, later, peek, read};
 use crate::props::{menu_row, plain, popped};
@@ -97,6 +98,8 @@ pub(crate) struct Chat {
     /// What went wrong last, shown over the composer.
     pub error: Signal<String>,
     presence: Signal<Vec<AgentPresence>>,
+    /// The lines shown so far.
+    met: Met,
 }
 
 impl Chat {
@@ -147,6 +150,7 @@ impl Chat {
             replying: signal(replying),
             error: signal(String::new()),
             presence: signal(Vec::new()),
+            met: Met::default(),
         }
     }
 
@@ -318,6 +322,13 @@ fn thread(chat: Chat, asks: &'static str, between: impl IntoElement) -> impl Int
     let messages = chat.messages;
     let rows = chat.clone();
     let opened = signal(HashSet::<String>::new());
+    let (met, held) = (chat.met.clone(), chat.object);
+    effect(move || {
+        // Whatever comes after what it opened with is new.
+        if held.with(|o| o.0.is_some()) {
+            met.with(messages.with(|m| m.iter().map(|m| m.id.clone()).collect::<Vec<_>>()));
+        }
+    });
     let drop = chat.clone();
     let attached = signal(Vec::new());
     let about = chat.about;
@@ -610,6 +621,8 @@ fn message(chat: Chat, m: ChatMessage, leads: bool, opened: Signal<HashSet<Strin
         Some(name) => format!("[{}](/app/object/{})\n\n{body}", name.replace(['[', ']'], ""), m.origin),
         None => body,
     };
+    let yours = peek(|s| s.store.author_id() == m.author);
+    let since = chat.met.since(&m.id, yours, on_its_way, live::now_ms());
     let time = if on_its_way { "Sending…".to_owned() } else { when_sent(m.ts) };
     let author = m.author.clone();
     let head = leads.then(|| {
@@ -628,7 +641,10 @@ fn message(chat: Chat, m: ChatMessage, leads: bool, opened: Signal<HashSet<Strin
     let pictures: Vec<AnyElement> = m.files.iter().map(|id| files::shown(id).into_element()).collect();
     let menu = signal(false);
     let (sent, id) = (!on_its_way, m.id.clone());
-    view()
+    match since {
+        Some(since) => risen(view(), since),
+        None => view(),
+    }
         .group()
         .flex_row()
         .items_start()
@@ -672,6 +688,7 @@ fn chips(chat: &Chat, m: &ChatMessage) -> Option<impl IntoElement + use<>> {
                 .border_1()
                 .border_color(move || if mine { theme().primary } else { theme().border })
                 .bg(move || if mine { theme().primary.opacity(0.15) } else { theme().card })
+                .gives()
                 .accessibility_label(format!("{emoji} from {names}"))
                 .tooltip(crate::tips::says(move || names.clone()))
                 .on_press(move || chat.react(&id, &emoji))
@@ -698,6 +715,7 @@ fn actions(chat: Chat, m: ChatMessage, open: Signal<bool>) -> impl IntoElement {
             .justify_center()
             .rounded(px(6.0))
             .hover(|s| s.bg(|| theme().accent))
+            .gives()
             .accessibility_label(name)
             .tooltip(crate::tips::tip(name))
             .child(text(label).text_size(px(13.0)).text_color(|| theme().muted_foreground))
@@ -845,14 +863,18 @@ fn record(id: String, thought: Thought, opened: Signal<HashSet<String>>) -> impl
         .gap(px(4.0))
         .child(
             button()
+                .flex_row()
+                .items_center()
                 .on_press(move || {
+                    unfold();
                     opened.update(|o| {
                         if !o.remove(&id) {
                             o.insert(id.clone());
                         }
                     });
                 })
-                .child(quiet(move || SharedString::from(format!("{summary} {}", if open.get() { "▾" } else { "▸" })))),
+                .child(quiet(summary))
+                .child(arrow(14.0, None, move || open.get())),
         )
         .child(when(open, move || {
             let entries = entries.clone();
@@ -914,7 +936,7 @@ fn at_work(chat: Chat) -> impl IntoElement {
                     .pt(px(12.0))
                     .child(face(&agent, None, s))
                     .child(text(who(&agent, None, s)).text_size(px(12.0)).text_color(move || color))
-                    .child(quiet("is typing…"))
+                    .child(view().role(AccessibilityRole::Status).label("is typing…").child(dots()))
             }))
         }))
         .child(dynamic(move || {
@@ -1070,6 +1092,11 @@ pub(crate) fn picture(id: &str, data: SharedString, name: String) -> impl IntoEl
 
 /// The panel under everything a chat opens at its edge: a menu of agents, of objects.
 pub(crate) fn panel() -> View {
+    grown(plain_panel())
+}
+
+/// [`panel`], in something that moves by itself.
+pub(crate) fn plain_panel() -> View {
     view().rounded(px(10.0)).bg(|| token("popover")).border_1().border_color(|| theme().border).shadow_lg().p(px(5.0))
 }
 

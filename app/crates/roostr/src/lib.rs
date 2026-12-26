@@ -39,6 +39,7 @@ mod linked;
 pub mod live;
 mod menu;
 mod more;
+mod motion;
 mod moves;
 mod net;
 mod notes;

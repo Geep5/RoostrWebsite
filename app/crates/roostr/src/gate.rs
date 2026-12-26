@@ -10,6 +10,7 @@ use roostr_core::{State, api};
 use roostr_nostr::Keys;
 
 use crate::live::{act, read};
+use crate::motion::{springs, tick_mark};
 
 /// Whether the store has no account yet.
 pub(crate) fn no_account(s: &State) -> bool {
@@ -257,17 +258,11 @@ fn keep(key: String, made: Signal<Option<String>>, busy: Signal<bool>, why: Sign
                 .items_center()
                 .gap(px(8.0))
                 .child(
-                    checkbox()
+                    springs(checkbox())
                         .checked(move || kept.get())
                         .on_change(move |on: &bool| kept.set(*on))
                         .accessibility_label("I saved my key")
-                        .size(px(17.0))
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(|| theme().muted_foreground)
-                        .child(when(move || kept.get(), || text("✓").text_size(px(11.0)))),
+                        .child(tick_mark(17.0, move || kept.get())),
                 )
                 .child(text("I saved my key").text_size(px(14.0))),
         )

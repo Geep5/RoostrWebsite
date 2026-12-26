@@ -63,6 +63,8 @@ fn what_links_here_and_what_the_menu_does() {
         app.press_keys(&["enter"]).unwrap();
         until(&mut app, "a page now", || object(&page)["typeKey"] == "page");
 
+        // The list that was shut fades out first.
+        app.wait(Duration::from_millis(300)).unwrap();
         // The shelf holds it too now.
         app.wait_for_within("2 backlinks", SOON).unwrap();
         app.press("text:2 backlinks").unwrap();

@@ -16,6 +16,7 @@ use roostr_views::query::{DataViewKind, addable, type_name};
 use roostr_views::templates::Template;
 use roostr_views::view::Layout;
 
+use crate::motion::Moves;
 use crate::live::{act, computed, peek, read};
 use crate::pinned::Page;
 use crate::props::{Pick, menu_row, picks, plain, popped, popped_at};
@@ -223,7 +224,7 @@ fn start(id: Rc<str>, kind: DataViewKind, entry: Entry) -> impl IntoElement {
         .items_center()
         .ml(px(6.0))
         .child(
-            button().h(side).justify_center().on_press(move || entry.begin()).child(
+            button().h(side).justify_center().gives().on_press(move || entry.begin()).child(
                 half().pl(px(12.0)).pr(px(8.0)).rounded_l(px(14.0)).child(
                     text("New").text_size(px(14.0)).font_weight(FontWeight::MEDIUM).text_color(|| theme().primary_foreground),
                 ),

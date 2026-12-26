@@ -6,6 +6,7 @@ use nsh_core::prelude::*;
 use roostr_core::State;
 use roostr_core::nav::Route;
 
+use crate::motion::{AWAY, MENU, Moves};
 use crate::live::{act, computed, read};
 use crate::more::item;
 use crate::shell::{here_fill, icon, listed, token, tool};
@@ -104,13 +105,16 @@ fn one(tab: ReadSignal<Tab>) -> impl IntoElement {
     let preview = tab.with_untracked(|t| t.label.clone());
     let named = preview.1.clone();
     context_menu()
-        .popup_class("min-w-40 rounded-lg border border-border bg-popover p-1 shadow-lg")
+        .popup_class(MENU)
+        .popup_starting_class(AWAY)
+        .popup_ending_class(AWAY)
         .trigger(
             shape()
                 .bg(move || if tab.with(|t| t.shown) { here_fill() } else { token("gutter") })
                 .role(AccessibilityRole::Tab)
                 .accessibility_state(move || AccessibilityState { selected: tab.with(|t| t.shown), ..Default::default() })
                 .hover(|s| s.bg(|| theme().accent))
+                .yields()
                 .on_press(move || at(uid, |s, at| s.nav.activate(at, &mut s.ui)))
                 .on_mouse_up(move |e: &MouseEvent| {
                     if e.button == Some(MouseButton::Middle) {

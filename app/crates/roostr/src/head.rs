@@ -15,6 +15,7 @@ use crate::about::about;
 use crate::cover::{cover, run};
 use crate::live::{Typed, act, computed, read};
 use crate::more::more;
+use crate::motion::{springs, tap};
 use crate::props::popped;
 use crate::settings::{hint, says};
 use crate::shell::icon;
@@ -103,12 +104,13 @@ fn title(id: String, enter: impl Fn() + 'static, trouble: Signal<String>) -> imp
 /// The box that says a task is done.
 fn tick(id: String, shown: Memo<Shown>, trouble: Signal<String>) -> impl IntoElement {
     let done = computed(move || shown.with(|h| h.task == Some(true)));
-    button()
+    springs(button())
         .h(px(LINE))
         .w(px(24.0))
         .justify_center()
         .accessibility_label(move || Some(SharedString::from(if done.get() { "Mark as not done" } else { "Mark as done" })))
         .on_press(move || {
+            tap(!done.get_untracked());
             let set = act(|s| api::note::set_field(&id, "done", Value::bool(!done.get_untracked()), s));
             run(set, trouble);
         })

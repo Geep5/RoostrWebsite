@@ -32,6 +32,7 @@ use crate::cells::{self, On, changeable, changes_at, line_of, value};
 use crate::column::{Columns, head_line, name_property, padded, sided};
 use crate::controls::{bar_line, controls, make};
 use crate::live::{act, computed, later, peek, read};
+use crate::motion::{springs, tap, tick_mark};
 use crate::pinned::Page;
 use crate::props::{Pick, picks, popped};
 use crate::rows::{Menu, Picked, pick_box, spot};
@@ -990,8 +991,23 @@ pub(crate) fn hue(hue: options::Hue) -> Hue {
 /// A checkbox as tall as its place, `size` points big: a press flips it.
 pub(crate) fn tick(row: &QueryRow, key: &str, label: String, editable: bool, size: f32, picked: Picked, shown: Signal<Shown>) -> View {
     let on = signal(row.fields.get(key).and_then(|v| v.bool_value) == Some(true));
+    tick_of(row, key, on, label, editable, size, picked, shown)
+}
+
+/// [`tick`], `on` said here before the row says so.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tick_of(
+    row: &QueryRow,
+    key: &str,
+    on: Signal<bool>,
+    label: String,
+    editable: bool,
+    size: f32,
+    picked: Picked,
+    shown: Signal<Shown>,
+) -> View {
     let (id, key) = (row.id.clone(), key.to_owned());
-    view()
+    springs(view())
         .justify_center()
         .role(AccessibilityRole::Checkbox)
         .label(label)
@@ -1002,28 +1018,16 @@ pub(crate) fn tick(row: &QueryRow, key: &str, label: String, editable: bool, siz
                 return;
             }
             on.set(!on.get_untracked());
+            tap(on.get_untracked());
             let value = Value::bool(on.get_untracked());
             act(|s| api::note::set_field(&id, &key, value, s).detach_and_log_err(&s.rt));
         })
-        .child(tick_sized(size, move || on.get()))
+        .child(tick_mark(size, move || on.get()))
 }
 
 /// A checkbox, as it looks.
 pub(crate) fn tick_box(on: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
-    tick_sized(16.0, on)
-}
-
-fn tick_sized(size: f32, on: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
-    view()
-        .size(px(size))
-        .flex_shrink(0.0)
-        .rounded(px(size / 4.0))
-        .border_1()
-        .items_center()
-        .justify_center()
-        .border_color(move || if on() { theme().primary } else { theme().muted_foreground })
-        .bg(move || if on() { theme().primary } else { theme().background })
-        .child(when(on, move || text("✓").text_size(px(size * 0.7)).text_color(|| theme().primary_foreground)))
+    tick_mark(16.0, on)
 }
 
 #[cfg(test)]

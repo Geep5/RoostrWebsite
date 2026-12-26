@@ -404,11 +404,13 @@ fn a_task_is_ticked_before_its_name_and_a_locked_tool_is_only_read() {
     app.wait_for("Shell").unwrap();
     app.press("label:Task 0 is done").unwrap();
     until(&mut app, "ticked", |_| vault.field("t0", "done") == Some(Value::bool(true)));
+    assert_eq!(app.screen().accessibility_state("label:Task 0 is done").unwrap().checked, Some(nsh_core::Checked::True));
     // Another device unticks it.
     vault.objects.lock()[0].fields.remove("done");
     vault.objects.lock()[0].updated_at += 1;
     vault.tell.lock().as_ref().unwrap().unbounded_send(Ok(BackendEvent::Committed("t0".into()))).unwrap();
-    until(&mut app, "unticked", |app| !app.shows("✓"));
+    let checked = |app: &mut Headless| app.screen().accessibility_state("label:Task 0 is done").unwrap().checked;
+    until(&mut app, "unticked", |app| checked(app) == Some(nsh_core::Checked::False));
     app.press("label:Description of Mine").unwrap();
     assert!(app.press("label:Description of Shell").is_err(), "a locked tool's cells are not editable");
 }
@@ -495,14 +497,11 @@ fn a_column_is_added_made_and_reached_with_the_arrows() {
     app.type_text("label:Search", "Done\n").unwrap();
     until(&mut app, "added", |_| roostr_views::config::visible_keys(&vault.objects.lock()[1].fields).contains(&"done".into()));
     app.press_key("escape").unwrap();
+    app.wait_for_gone("label:Search", Duration::from_secs(2)).unwrap();
     until(&mut app, "the + past the new column", |app| {
         // Over the titles, too.
         app.wheel("text:Done", Point::new(px(5000.0), px(0.0))).unwrap();
-        let r = app.press("label:Add column");
-        for w in ["label:Add column", "text:Done", "text:Type >> nth=0", "label:Done of Task 0", "label:Type of Task 0"] { eprintln!("ZZ {w} {:?}", app.screen().layout(w).map(|l| l.map(|l| l.bounds))); }
-        eprintln!("ZZ {:?}", r.as_ref().err().map(|e| e.chars().take(200).collect::<String>()));
-        app.wait(Duration::from_millis(200)).unwrap();
-        r.is_ok()
+        app.press("label:Add column").is_ok()
     });
     app.type_text("label:Search", "Size").unwrap();
     app.press("text:New property “Size”").unwrap();

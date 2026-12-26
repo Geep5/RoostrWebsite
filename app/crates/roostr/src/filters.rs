@@ -18,6 +18,7 @@ use roostr_views::config::{
 use roostr_views::query::link_name;
 use roostr_views::view::{Change, View as Shown};
 
+use crate::motion::{AWAY, MENU};
 use crate::controls::{prop, types_named};
 use crate::live::{Typed, act, computed, read};
 use crate::more::item;
@@ -564,7 +565,9 @@ fn chip(of: Of, at: usize, listed: bool, busy: Signal<Option<usize>>) -> impl In
         let (of, path) = (of.clone(), path.clone());
         let (clear, gone) = ((of.clone(), path.clone()), (of.clone(), path.clone()));
         let chip = context_menu()
-            .popup_class("min-w-40 rounded-lg border border-border bg-popover p-1 shadow-lg")
+            .popup_class(MENU)
+        .popup_starting_class(AWAY)
+        .popup_ending_class(AWAY)
             .trigger(finger(look()))
             .child(item("Clear", move || cleared(&clear.0, &clear.1)))
             .child(item("Delete", move || gone.0.take(&gone.1)));

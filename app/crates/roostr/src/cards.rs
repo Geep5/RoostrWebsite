@@ -16,7 +16,8 @@ use crate::live::{computed, peek};
 use crate::rows::Menu;
 use crate::shell::{is_phone, margin, touch, words};
 use crate::signs::{Sign, sign};
-use crate::table::{Entry, Held, Shown, mark_of, open_tab, tick};
+use crate::motion::Moves;
+use crate::table::{Entry, Held, Shown, mark_of, open_tab, tick_of};
 
 /// What a view's records are drawn from, whatever the layout, and what a press on one does.
 #[derive(Clone, Copy)]
@@ -58,13 +59,23 @@ pub(crate) fn card() -> View {
         .border_1()
         .border_color(|| theme().border.opacity(0.7))
         .hover(|s| s.border_color(|| theme().muted_foreground.opacity(0.6)))
+        .yields()
 }
 
 /// A record's icon, or its tick for what is done or not.
 pub(crate) fn lead(row: &QueryRow, size: f32, with: Cards) -> AnyElement {
+    lead_on(row, size, with, signal(is_done(row)))
+}
+
+pub(crate) fn is_done(row: &QueryRow) -> bool {
+    row.fields.get("done").and_then(|v| v.bool_value) == Some(true)
+}
+
+/// [`lead`], `done` following its tick.
+pub(crate) fn lead_on(row: &QueryRow, size: f32, with: Cards, done: Signal<bool>) -> AnyElement {
     if peek(|s| s.store.layout_of(&row.type_key)) == "task" {
         let label = format!("{} is done", row_name(row));
-        return tick(row, "done", label, true, size.min(20.0), with.menu.picked, with.shown).into_element();
+        return tick_of(row, "done", done, label, true, size.min(20.0), with.menu.picked, with.shown).into_element();
     }
     mark_of(&peek(|s| row_icon(s, row)), size)
 }

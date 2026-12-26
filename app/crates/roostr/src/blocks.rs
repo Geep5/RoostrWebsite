@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use crate::editor::change;
 use crate::live::{act, computed, peek, read};
+use crate::motion::{arrow, springs, tap, tick_mark, unfold};
 use crate::notes::problems;
 use crate::pictures::{picture, player};
 use crate::shell::icon;
@@ -278,24 +279,18 @@ impl NodeView for Line {
                     )
                 }
                 style::CHECKBOX => Some(
-                    checkbox()
+                    springs(checkbox())
                         .checked(move || ticked.get())
                         .on_change(move |on: &bool| {
+                            tap(*on);
                             let Some(at) = pos() else { return };
                             change(&session, |tr| tr.set_node_attribute(at, "checked", json!(on)).is_ok());
                         })
                         .accessibility_label("Done")
-                        .size(px(16.0))
+                        .self_start()
                         .mr(px(8.0))
                         .mt(px(3.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(|| theme().muted_foreground)
-                        .items_center()
-                        .justify_center()
-                        .child(when(ticked, || {
-                            text("✓").text_size(px(12.0)).text_color(|| theme().primary)
-                        }))
+                        .child(tick_mark(16.0, move || ticked.get()))
                         .into_element(),
                 ),
                 style::TOGGLE => {
@@ -311,10 +306,11 @@ impl NodeView for Line {
                             .w(px(24.0))
                             .accessibility_label("Show or hide")
                             .on_press(move || {
+                                unfold();
                                 toggles.flip(&id);
                                 redraw(&session);
                             })
-                            .child(text(move || if open.get() { "▾" } else { "▸" }))
+                            .child(arrow(20.0, None, move || open.get()))
                             .into_element(),
                     )
                 }

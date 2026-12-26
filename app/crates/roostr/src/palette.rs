@@ -155,6 +155,7 @@ fn shown(what: Palette) -> impl IntoElement {
     dialog()
         .presentation(if phone { ModalPresentation::PageSheet } else { ModalPresentation::FullScreen })
         .label(if what == Palette::Make { "Create" } else { "Search" })
+        .animation(if phone { ModalAnimation::Slide } else { ModalAnimation::Fade })
         .on_cancel(shut)
         .flex_1()
         .items_center()

@@ -47,6 +47,10 @@ pub(crate) fn says(line: impl Fn() -> String + 'static) -> TooltipElement {
         .px(px(8.0))
         .py(px(4.0))
         .max_w(px(320.0))
+        .transition_opacity()
+        .duration(100.0)
+        .starting_class("opacity-0")
+        .ending_class("opacity-0")
         .child(text(move || SharedString::from(line())).text_size(px(12.0)).text_color(|| theme().popover_foreground))
 }
 

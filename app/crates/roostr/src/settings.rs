@@ -23,6 +23,7 @@ use roostr_core::{Backend as _, State, api, io, lite_ui, profile};
 use roostr_replica::remote::{FIND_TIMEOUT, Remote};
 use serde_json::{Value as Json, json};
 
+use crate::motion::Moves;
 use crate::files::{self, Want};
 use crate::fonts::{self, FONTS};
 use crate::live::{Typed, act, computed, peek, read};
@@ -139,6 +140,7 @@ fn panel(phone: bool) -> impl IntoElement {
     };
     dialog()
         .presentation(if phone { ModalPresentation::PageSheet } else { ModalPresentation::FullScreen })
+        .animation(if phone { ModalAnimation::Slide } else { ModalAnimation::Fade })
         .label("Settings")
         .on_cancel(close)
         .flex_1()
@@ -202,6 +204,7 @@ pub(crate) fn quiet(name: impl IntoReactive<SharedString>, press: impl Fn() + 's
         .rounded(px(7.0))
         .bg(|| theme().muted)
         .hover(|s| s.bg(|| theme().accent))
+        .gives()
         .on_press(press)
         .child(text(name).text_size(px(13.0)))
 }

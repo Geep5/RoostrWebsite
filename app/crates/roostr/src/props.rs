@@ -33,7 +33,8 @@ use roostr_props::rows::{
 use roostr_rt::Task;
 use roostr_views::query::string_items;
 
-use crate::chat::panel;
+use crate::chat::plain_panel;
+use crate::motion::{AWAY, Moves};
 use crate::linked::{label, links, machine, project_folder};
 use crate::live::{Typed, act, computed, later, peek, read};
 use crate::settings::{hint, line, quiet, says, sure};
@@ -639,6 +640,14 @@ pub(crate) fn popped_at<C: IntoElement>(
 ) -> impl IntoElement {
     let menu = Rc::new(menu);
     let under = menu.clone();
+    // Opened again while it still goes, it starts afresh.
+    let times = std::cell::Cell::new(0u32);
+    let opening = computed(move || {
+        if open.get() {
+            times.set(times.get() + 1);
+        }
+        times.get()
+    });
     let popover = popover()
         .open(move || Some(open.get() && !is_phone()))
         .on_open_change(move |e: &PopoverEvent| {
@@ -650,8 +659,18 @@ pub(crate) fn popped_at<C: IntoElement>(
         .align(align)
         .offset(px(4.0))
         .margin(px(8.0))
+        .popup_class(match align {
+            Align::Start => "transition duration-150 ease-out origin-top-left",
+            Align::End => "transition duration-150 ease-out origin-top-right",
+            _ => "transition duration-150 ease-out origin-top",
+        })
+        .popup_starting_class(AWAY)
+        .popup_ending_class(AWAY)
         .trigger(view().min_h(px(22.0)).justify_center().child(shown))
-        .child(dynamic(move || Some(panel().min_w(px(230.0)).child(untracked(&*under)))));
+        .child(dynamic(move || {
+            opening.with(|_| ());
+            Some(plain_panel().min_w(px(230.0)).child(untracked(&*under)))
+        }));
     view().child(popover).child(when(is_phone, move || {
         let menu = menu.clone();
         sheet()
@@ -850,6 +869,7 @@ pub(crate) fn menu_row(press: impl Fn() + 'static) -> nsh_base::ButtonElement {
         .px(px(8.0))
         .rounded(px(6.0))
         .hover(|s| s.bg(|| theme().accent))
+        .yields()
         .on_press(press)
 }
 

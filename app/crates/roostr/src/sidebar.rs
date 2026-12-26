@@ -25,6 +25,7 @@ use roostr_views::pinned::{
 use roostr_views::query::{find_rel, row_icon, row_name};
 
 use crate::live::{act, computed, later, peek, read};
+use crate::motion::{Moves, arrow, curtain, folded, springs, tap, tick_mark};
 use crate::palette::{self, Palette};
 use crate::props::{menu_row, popped};
 use crate::shell::{icon, listed, token, tool};
@@ -68,6 +69,48 @@ struct Shown {
     folds: Signal<HashMap<String, bool>>,
     shut: Signal<HashMap<String, bool>>,
     whole: Signal<Vec<String>>,
+    /// What was just folded or unfolded here, until it is drawn so.
+    turned: Stored<Option<Turned>>,
+    /// Where the cards on screen end.
+    feet: Stored<HashMap<String, ElementRef>>,
+}
+
+/// A card folded or unfolded, and how tall what it held was.
+#[derive(Clone)]
+struct Turned {
+    id: String,
+    held: f32,
+}
+
+impl Shown {
+    /// Runs `flip`, which folds or unfolds the card `id` under the line `head`: what is below
+    /// slides to its place.
+    fn turn(self, id: String, open: bool, head: ElementRef, flip: impl FnOnce() + 'static) {
+        let foot = self.feet.with(|f| f.get(&id).copied());
+        spawn(async move {
+            let mut held = 0.0;
+            if open && let Some(head) = head.measure().await {
+                let under = head.page.y.0 + head.frame.size.height.0;
+                // Its end may be further down than what is drawn.
+                held = match foot {
+                    Some(foot) => foot.measure().await.map(|f| f.page.y.0),
+                    None => None,
+                }
+                .unwrap_or_else(|| untracked(|| window().height.0))
+                    - under;
+            }
+            curtain();
+            self.turned.replace(Some(Turned { id, held: held.max(0.0) }));
+            flip();
+        });
+    }
+
+    /// Whether `id` was just turned, the first time it is drawn after that.
+    fn just(self, id: &str) -> Option<Turned> {
+        let turned = self.turned.with(|t| t.clone()).filter(|t| t.id == id)?;
+        self.turned.replace(None);
+        Some(turned)
+    }
 }
 
 /// What a pin holds: its object and the records it shows.
@@ -188,6 +231,8 @@ pub(crate) fn contents(size: Size, width: impl Fn() -> f32 + 'static) -> List {
         folds: signal(HashMap::new()),
         shut: signal(peek(|s| s.ui.get(FOLDED)).unwrap_or_default()),
         whole: signal(peek(|s| s.ui.get(WHOLE)).unwrap_or_default()),
+        turned: stored(None),
+        feet: stored(HashMap::new()),
     };
     let Shown { holds, folds, shut, whole, .. } = shown;
     let pins = computed(|| read(pinned_ids));
@@ -240,6 +285,7 @@ fn head() -> impl IntoElement {
         .px(px(6.0))
         .rounded(px(6.0))
         .hover(|s| s.bg(|| theme().accent))
+        .yields()
         .accessibility_label("Space settings")
         .tooltip(tip("Space settings"))
         .on_press(page)
@@ -281,6 +327,7 @@ fn pressed(name: &'static str, press: impl Fn() + 'static) -> nsh_base::ButtonEl
         .gap(px(4.0))
         .rounded(px(6.0))
         .hover(|s| s.bg(|| theme().accent))
+        .gives()
         .accessibility_label(name)
         .tooltip(tip(name))
         .on_press(press)
@@ -493,12 +540,26 @@ fn records(s: &State, pin: &str, held: &Held, all: bool, out: &mut Vec<Line>) {
 
 fn draw(line: Line, shown: Shown) -> AnyElement {
     let piece = || view().mx(px(PAD)).bg(|| theme().background);
-    match line {
-        Line::Section { name, open } => section(name, open, shown.shut, shown.size).into_element(),
+    let line = match line {
+        Line::Section { name, open } => section(name, open, shown).into_element(),
         Line::Top(_) => piece().h(px(PAD)).rounded_t(px(12.0)).into_element(),
-        Line::Foot(_) => piece().h(px(PAD)).mb(px(PAD)).rounded_b(px(12.0)).into_element(),
+        Line::Foot(of) => {
+            let foot = element_ref();
+            shown.feet.with(|f| f.insert(of.clone(), foot));
+            // The list may go first.
+            cleanup(move || {
+                shown.feet.try_with(|f| {
+                    if f.get(&of) == Some(&foot) {
+                        f.remove(&of);
+                    }
+                });
+            });
+            piece().h(px(PAD)).mb(px(PAD)).rounded_b(px(12.0)).element_ref(&foot).into_element()
+        }
         line => piece().child(inside(line, shown)).into_element(),
-    }
+    };
+    // Nothing shows through it as it slides over what is folded.
+    view().bg(|| token("gutter")).child(line).into_element()
 }
 
 /// A line of a card.
@@ -555,7 +616,11 @@ fn more(pin: String, count: usize, all: bool, whole: Signal<Vec<String>>, size: 
         .gap(px(2.0))
         .rounded(px(6.0))
         .hover(|s| s.bg(|| theme().accent))
+        .gives()
         .on_press(move || {
+            if !all {
+                curtain();
+            }
             whole.update(|w| match all {
                 true => w.retain(|id| *id != pin),
                 false => w.push(pin.clone()),
@@ -615,6 +680,7 @@ fn press_row(id: String, size: Size) -> View {
         .rounded(px(6.0))
         .bg(move || if open() { crate::shell::here_fill() } else { theme().background })
         .hover(|s| s.bg(|| theme().accent))
+        .yields()
         .on_press(move || go(&id))
 }
 
@@ -631,21 +697,16 @@ fn object_row(entry: Entry, size: Size) -> View {
 
 fn tick(id: String, name: &str, done: bool, size: Size) -> impl IntoElement {
     let ticked = signal(done);
-    checkbox()
+    springs(checkbox())
         .checked(move || ticked.get())
         .on_change(move |on: &bool| {
             ticked.set(*on);
+            tap(*on);
             act(|s| api::note::set_field(&id, "done", Value::bool(*on), s).detach_and_log_err(&s.rt));
         })
         .accessibility_label(format!("{name} is done"))
-        .size(px(size.sign - 2.0))
         .mx(px(2.0))
-        .items_center()
-        .justify_center()
-        .rounded(px(size.sign / 4.0))
-        .border_1()
-        .border_color(|| theme().muted_foreground)
-        .child(when(move || ticked.get(), move || text("✓").text_size(px(size.sign * 0.62)).text_color(|| theme().primary)))
+        .child(tick_mark(size.sign - 2.0, move || ticked.get()))
 }
 
 pub(crate) fn ghost(sign: String, name: String) -> impl IntoElement {
@@ -713,14 +774,19 @@ pub(crate) fn landing<T: Clone + 'static>(
         .child(mark(true))
 }
 
-fn pin(id: String, open: Option<bool>, cover: Option<Cover>, Shown { size, folds, .. }: Shown) -> impl IntoElement {
+fn pin(id: String, open: Option<bool>, cover: Option<Cover>, look: Shown) -> impl IntoElement {
+    let Shown { size, folds, .. } = look;
+    let head = element_ref();
     let (of, held, target) = (id.clone(), id.clone(), id.clone());
     let shown = computed(move || read(|s| listed(&of, s)));
     let name = move || shown.with(|s| s.1.clone());
     // The fold takes the icon's place under a pointer; a finger has it at the end of the line.
     let finger = crate::shell::touch();
-    let over = signal(false);
-    let arrow = open.map(|open| {
+    let turned = look.just(&id);
+    let was = turned.as_ref().map(|_| open != Some(true));
+    // Pressed a moment ago, the pointer is still on it.
+    let over = signal(was.is_some() && !finger);
+    let fold = open.map(|open| {
         button()
             .size(px(size.part))
             .items_center()
@@ -729,27 +795,33 @@ fn pin(id: String, open: Option<bool>, cover: Option<Cover>, Shown { size, folds
             .hover(|s| s.bg(|| theme().muted))
             .accessibility_label(if open { "Fold" } else { "Unfold" })
             .on_press(move || {
-                folds.update(|f| {
-                    f.insert(held.clone(), open);
-                });
-                act(|s| {
-                    api::note::set_field(&held, pins::COLLAPSED_KEY, Value::bool(open), s).detach_and_log_err(&s.rt);
+                let held = held.clone();
+                look.turn(held.clone(), open, head, move || {
+                    folds.update(|f| {
+                        f.insert(held.clone(), open);
+                    });
+                    act(|s| {
+                        api::note::set_field(&held, pins::COLLAPSED_KEY, Value::bool(open), s).detach_and_log_err(&s.rt);
+                    });
                 });
             })
-            .child(sign(if open { Sign::Down } else { Sign::Right }, size.part, || theme().muted_foreground))
+            .child(arrow(size.part, was, move || open))
     });
     let folds_here = !finger && open.is_some();
     let picture = view()
         .w(px(size.sign + 2.0))
         .items_center()
+        .transition_opacity()
+        .duration(120.0)
         .opacity(move || if folds_here && over.get() { 0.0_f32 } else { 1.0 })
         .child(icon(move || shown.get(), size.sign));
-    let (first, last) = if finger { (None, arrow) } else { (arrow, None) };
-    let front = view().justify_center().child(picture).child(first.map(|arrow| {
-        view().absolute().left(px(0.0)).opacity(move || if over.get() { 1.0_f32 } else { 0.0 }).child(arrow)
+    let (first, last) = if finger { (None, fold) } else { (fold, None) };
+    let front = view().justify_center().child(picture).child(first.map(|fold| {
+        view().absolute().left(px(0.0)).transition_opacity().duration(120.0).opacity(move || if over.get() { 1.0_f32 } else { 0.0 }).child(fold)
     }));
     let (sign, called) = shown.get_untracked();
     let row = press_row(id.clone(), size)
+        .element_ref(&head)
         .overflow_hidden()
         .on_mouse_enter(move |_: &MouseEvent| over.set(true))
         .on_mouse_leave(move |_: &MouseEvent| over.set(false))
@@ -759,7 +831,7 @@ fn pin(id: String, open: Option<bool>, cover: Option<Cover>, Shown { size, folds
         .child(last)
         .drag_value(DragValue::new(Carried::Pin(id)))
         .drag_preview(ghost(sign, called));
-    dropping(row, |c: &Carried| matches!(c, Carried::Pin(_)), move |c, below| {
+    let line = dropping(row, |c: &Carried| matches!(c, Carried::Pin(_)), move |c, below| {
         if let Carried::Pin(moved) = c {
             act(|s| {
                 if let Some(space) = s.store.space(s.nav.space()).cloned() {
@@ -767,7 +839,9 @@ fn pin(id: String, open: Option<bool>, cover: Option<Cover>, Shown { size, folds
                 }
             });
         }
-    })
+    });
+    let under = turned.filter(|_| open == Some(false)).map(|t| folded(t.held, 0.0));
+    view().child(under).child(line)
 }
 
 /// A collection's record let go beside another: shown there at once, and written to its members.
@@ -847,6 +921,7 @@ fn card_shape(tall: f32, size: Size) -> View {
         .overflow_hidden()
         .bg(|| token("gutter"))
         .hover(|s| s.bg(|| theme().accent))
+        .yields()
         .border_1()
 }
 
@@ -932,19 +1007,26 @@ fn calendar(pin: String, holds: Holds) -> impl IntoElement {
     })
 }
 
-fn section(key: &'static str, open: bool, shut: Signal<HashMap<String, bool>>, size: Size) -> impl IntoElement {
+fn section(key: &'static str, open: bool, look: Shown) -> impl IntoElement {
+    let Shown { shut, size, .. } = look;
+    let (turned, head) = (look.just(key), element_ref());
+    let was = turned.as_ref().map(|_| !open);
     let name = match key {
         "recent" => "Recently edited",
         "types" => "Types",
         _ => "Properties",
     };
     let fold = move || {
-        shut.update(|f| {
-            f.insert(key.to_owned(), open);
+        look.turn(key.to_owned(), open, head, move || {
+            shut.update(|f| {
+                f.insert(key.to_owned(), open);
+            });
+            act(|s| s.ui.set(FOLDED, &shut.get_untracked()));
         });
-        act(|s| s.ui.set(FOLDED, &shut.get_untracked()));
     };
-    view()
+    let under = turned.filter(|_| !open).map(|t| folded(t.held, PAD));
+    let line = view()
+        .element_ref(&head)
         .flex_row()
         .items_center()
         .pt(px(6.0))
@@ -960,14 +1042,15 @@ fn section(key: &'static str, open: bool, shut: Signal<HashMap<String, bool>>, s
                 .items_center()
                 .gap(px(4.0))
                 .on_press(fold)
-                .child(sign(if open { Sign::Down } else { Sign::Right }, size.small + 2.0, || theme().muted_foreground))
+                .child(arrow(size.small + 2.0, was, move || open))
                 .child(text(name).text_size(px(size.small)).font_weight(FontWeight::MEDIUM).text_color(|| theme().muted_foreground)),
         )
         .child(match key {
             "types" => add("New type", "Type name", |name, s| create::new_type(&name, &s.nav.space().to_owned(), s), size).into_element(),
             "props" => new_property(size).into_element(),
             _ => view().into_element(),
-        })
+        });
+    view().child(under).child(line)
 }
 
 fn plus(label: &'static str, size: Size) -> impl IntoElement {
@@ -978,6 +1061,7 @@ fn plus(label: &'static str, size: Size) -> impl IntoElement {
         .justify_center()
         .rounded(px(5.0))
         .hover(|s| s.bg(|| theme().accent))
+        .gives()
         .tooltip(tip(label))
         .child(text("+").text_size(px(size.sign)).text_color(|| theme().muted_foreground))
 }
