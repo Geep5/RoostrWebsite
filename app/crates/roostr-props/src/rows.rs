@@ -336,7 +336,7 @@ pub fn is_set(fields: &Fields, key: &str) -> bool {
 /// credential's / capability's own rows are its Setup). State and Details rows show only
 /// once set (Add property offers the rest); Who and When keep offering theirs empty. Within
 /// a section the system properties come first; within a rank they keep the space's
-/// relation order (the backend's list order), as GPUI's pane did.
+/// relation order (the backend's list order).
 pub fn sections(
     own: &[RelationDef],
     shown: &[RelationDef],

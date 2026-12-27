@@ -1,4 +1,4 @@
-//! Chat drafts that outlive the composer (`src/lib/drafts.ts`): switching the
+//! Chat drafts that outlive the composer: switching the
 //! pane to Properties (or to another object) drops the chat's state, and a
 //! half-typed message must be there when you come back. Kept per object +
 //! conversation thread for the life of the app (the web's sessionStorage

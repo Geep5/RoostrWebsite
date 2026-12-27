@@ -156,7 +156,7 @@ pub async fn blossom_server(relays: &[String]) -> String {
 
 /// PUT `blob` (sha256 hex `sha256`) to `server`'s `/upload` with a BUD-11
 /// `authorization`; resolves to the descriptor's URL once the server
-/// stored exactly these bytes (blossom.ts `uploadBlob`).
+/// stored exactly these bytes.
 pub async fn upload_blob(
     server: &str,
     blob: &[u8],
@@ -308,8 +308,8 @@ mod tests {
         assert_eq!(relay_origin("not a url"), None);
     }
 
-    // The Svelte site's scripts/blossom.test.ts: frames are opened with
-    // AES-GCM directly, so the format - not just a round trip - is pinned.
+    // Frames are opened with AES-GCM directly, so the format - not just a
+    // round trip - is pinned.
 
     fn pattern(size: usize) -> Vec<u8> {
         (0..size).map(|i| (i * 31 + 7) as u8).collect()

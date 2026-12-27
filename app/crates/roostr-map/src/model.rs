@@ -1,4 +1,4 @@
-//! The space's schema graph (`src/lib/graph.ts`): types on an outer ring (each
+//! The space's schema graph: types on an outer ring (each
 //! a cluster of its objects, sized by count), the properties those objects
 //! use on an inner ring, and a curve from each type to each property its
 //! objects hold, weighted by how many of them do. Object-format properties

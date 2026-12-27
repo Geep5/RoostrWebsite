@@ -1,5 +1,5 @@
-//! Embed processor detection + URL transforms (`src/lib/embed.ts`, from
-//! Anytype's lib/util/embed.ts): domain patterns, youtube path extraction
+//! Embed processor detection + URL transforms (from Anytype's
+//! lib/util/embed.ts): domain patterns, youtube path extraction
 //! incl. shorts and `?t=` start offsets, youtube-nocookie embed host.
 
 use std::sync::LazyLock;

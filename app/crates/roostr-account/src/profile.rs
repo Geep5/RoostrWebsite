@@ -1,5 +1,5 @@
-//! `imageToAvatar` (engine/profile.ts): the avatar a profile picture upload
-//! saves. The profile itself is `roostr_core::profile`.
+//! The avatar a profile picture upload saves. The profile itself is
+//! `roostr_core::profile`.
 
 use anyhow::{Result, anyhow};
 use base64::Engine as _;
