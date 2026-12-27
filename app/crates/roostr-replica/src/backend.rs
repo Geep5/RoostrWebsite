@@ -593,6 +593,7 @@ impl Inner {
                     "Unpublished changes remain on this device. Connect to a relay or explicitly export them before logging out."
                 );
             }
+            self.refuse_losing_old().await?;
             self.stop();
             self.store.clear().await?;
             for key in [SPACE_KEYS, PROFILE] {
@@ -611,6 +612,29 @@ impl Inner {
         .await;
         self.state.lock().logging_out = false;
         result
+    }
+
+    /// Fails while this device has the only copy of something from before
+    /// records (`records/upgrade.rs`).
+    async fn refuse_losing_old(self: &Arc<Self>) -> Result<()> {
+        let mut only = self.records.only_here().await?;
+        if only.is_empty() {
+            return Ok(());
+        }
+        let gone = Host(Arc::downgrade(self)).vanished(only.clone()).await?;
+        only.retain(|id| !gone.contains(id));
+        let Some(first) = only.first() else {
+            return Ok(());
+        };
+        let view = self.records.view(first).await?;
+        let name = view.as_ref().map(|view| fstr(view, "name")).filter(|name| !name.is_empty()).unwrap_or(first);
+        let rest = match only.len() - 1 {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        bail!(
+            "Unpublished changes remain on this device: no relay has “{name}”{rest}, written before an update. Logging out would erase the only copy."
+        );
     }
 
     // ---------------------------------------------------------------- states

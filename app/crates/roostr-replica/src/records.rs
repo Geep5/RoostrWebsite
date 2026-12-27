@@ -555,6 +555,7 @@ impl Records {
         let _one = self.lock.lock().await;
         let mut touched: BTreeMap<String, Option<Record>> = BTreeMap::new();
         let mut vanished: HashSet<String> = HashSet::new();
+        let mut whole: HashSet<String> = HashSet::new();
         for item in items {
             match item {
                 Incoming::Vanish(id) => {
@@ -584,6 +585,9 @@ impl Records {
                     });
                     match record_apply_patch(&start, &patch) {
                         Ok(merged) => {
+                            if upgrade::creates(&patch) {
+                                whole.insert(patch.object_id.clone());
+                            }
                             touched.insert(patch.object_id.clone(), Some(merged));
                         }
                         Err(error) => {
@@ -606,6 +610,9 @@ impl Records {
                     batch.meta.push((format!("{META_VANISHED}{id}"), Some(now_ms().to_string())));
                 }
             }
+        }
+        if !whole.is_empty() {
+            batch.meta.extend(self.arrived(whole.iter().map(String::as_str)).await?);
         }
         if let Some(cursor) = cursor {
             batch.meta.push((stream.cursor_key(), Some(cursor.to_string())));
@@ -635,6 +642,9 @@ impl Records {
                     batch.remove.push(id.clone());
                 }
             }
+        }
+        if mine.is_some() {
+            batch.meta.extend(self.arrived(records.iter().map(|r| r.object_id.as_str())).await?);
         }
         {
             let mut clock = self.hlc.lock();
@@ -826,6 +836,8 @@ impl RecordSync {
             }
             self.inner.up_to_date();
             self.inner.clone().subscribe(false);
+            // What the upgrade queued for them.
+            self.spawn_publish();
         }
         Ok(())
     }
@@ -1126,9 +1138,83 @@ impl SyncInner {
                 if cursor.is_none() || cursor != Some(after) {
                     self.records.apply(stream, Vec::new(), Some(after)).await?;
                 }
-                return Ok(());
+                return self.settle_old(stream).await;
             }
         }
+    }
+
+    /// Decides, once, what becomes of the objects of `stream` only the old
+    /// sync knew (`records/upgrade.rs`): they go out when every relay says it
+    /// holds no record of the stream, and stay as they are when one does.
+    /// Without an answer from the first relay the catch-up has failed; one
+    /// missing from another leaves it open.
+    async fn settle_old(&self, stream: &StreamKey) -> Result<()> {
+        let ids = self.old_of(stream).await?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let Some(mut none) = self.records.asked(stream).await? else {
+            return Ok(());
+        };
+        if stream.owner.as_deref().is_some_and(|owner| owner != self.keys.pubkey()) {
+            return self.records.keep_old(stream).await;
+        }
+        for (i, relay) in self.relays.iter().enumerate() {
+            if none.contains(relay.url()) {
+                continue;
+            }
+            match self.holds_records(relay, stream).await {
+                Ok(true) => return self.records.keep_old(stream).await,
+                Ok(false) => {
+                    none.insert(relay.url().to_string());
+                    self.records.remember_asked(stream, &none).await?;
+                }
+                Err(error) if i == 0 => return Err(error),
+                Err(error) => log::warn!("[records] {} does not say whether it has {}: {error:#}", relay.url(), stream.label()),
+            }
+        }
+        if self.relays.iter().all(|relay| none.contains(relay.url())) {
+            self.records.queue_old(stream, ids).await?;
+        }
+        Ok(())
+    }
+
+    /// The objects of `stream` held only as the old sync left them.
+    async fn old_of(&self, stream: &StreamKey) -> Result<Vec<String>> {
+        let old = self.records.old().await?;
+        Ok(old.into_iter().filter(|id| self.host.space_of(id) == stream.space_id).collect())
+    }
+
+    /// Whether `relay` has a pack or any patch of `stream`, what devices write
+    /// about themselves aside. Only its EOSE says no; what cannot be read, and
+    /// a page that may go on, say yes.
+    async fn holds_records(&self, relay: &Relay, stream: &StreamKey) -> Result<bool> {
+        let pack = Filter::new().kinds([PACK_KIND]).tag('d', [stream.d.clone()]).limit(1);
+        if !relay.query(vec![pack], QUERY_TIMEOUT).await?.is_empty() {
+            return Ok(true);
+        }
+        let patches = stream.after(self.keys.pubkey(), 0).limit(PAGE);
+        let events = relay.query(vec![patches], QUERY_TIMEOUT).await?;
+        let mut parts = Parts::default();
+        let someones = events.iter().filter(|event| event.kind == PATCH_KIND && stream.holds(event)).any(|event| {
+            !matches!(parts.open(stream, event), Ok(Some(Incoming::Patch(patch))) if upgrade::is_bookkeeping(&patch.object_id))
+        });
+        Ok(someones || events.len() as u64 >= PAGE)
+    }
+
+    /// The streams not asked about yet ([`Self::settle_old`]): an edit sent
+    /// first would read as the account's records.
+    async fn unasked(&self) -> Result<HashSet<String>> {
+        let mut unasked = HashSet::new();
+        let first = self.relays.first().map(Relay::url).unwrap_or_default();
+        for stream in self.streams() {
+            if !self.old_of(&stream).await?.is_empty()
+                && self.records.asked(&stream).await?.is_some_and(|none| !none.contains(first))
+            {
+                unasked.insert(stream.stream);
+            }
+        }
+        Ok(unasked)
     }
 
     /// Downloads, checks and merges the announced pack.
@@ -1182,6 +1268,7 @@ impl SyncInner {
         }
         let release = self.caught_up.load(Ordering::Relaxed);
         let gone = if release { self.gone(&journal).await? } else { HashSet::new() };
+        let unasked = self.unasked().await?;
         let mut sent = 0;
         for item in journal {
             if upgrade::is_held(&item.key) {
@@ -1204,6 +1291,9 @@ impl SyncInner {
                 continue;
             };
             let stream = self.stream_of(&item.object_id);
+            if unasked.contains(&stream.stream) {
+                continue;
+            }
             for event in seal_patch(&self.keys, &stream, &patch, roostr_nostr::now_s())? {
                 // A relay takes so many events a second (a new space is more); then it waits.
                 while let Err(error) = roostr_nostr::relay::publish_any(&self.relays, &event, PUBLISH_TIMEOUT).await {

@@ -40,8 +40,30 @@ export function openOlder(name) {
 		r.onsuccess = () => { r.result.close(); resolve(); };
 	});
 }
+
+// Every store and index of database `name`, as text.
+export function layout(name) {
+	return new Promise((resolve, reject) => {
+		const r = indexedDB.open(name);
+		r.onerror = () => reject(r.error);
+		r.onsuccess = () => {
+			const db = r.result;
+			const stores = [...db.objectStoreNames];
+			const tx = db.transaction(stores);
+			const said = stores.map((store) => {
+				const s = tx.objectStore(store);
+				return [store, s.keyPath, s.autoIncrement, [...s.indexNames].map((i) => [i, s.index(i).keyPath, s.index(i).unique])];
+			});
+			const version = db.version;
+			db.close();
+			resolve(JSON.stringify([version, said]));
+		};
+	});
+}
 "#)]
 extern "C" {
+    #[wasm_bindgen(catch)]
+    async fn layout(name: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = openOlder, catch)]
     async fn open_older(name: &str) -> Result<JsValue, JsValue>;
 }
@@ -112,5 +134,24 @@ async fn an_older_apps_database_is_read_and_then_emptied() {
     assert!(store.legacy_unsent().await.unwrap().is_empty());
     assert_eq!(store.records().await.unwrap().len(), 2, "the records stay");
     store.close().await.unwrap();
+    IdbStore::destroy(NAME).await.unwrap();
+}
+
+/// Going back to a build before this one must not break a browser that first
+/// signed in here: they share version 2, whose stores they expect.
+#[wasm_bindgen_test]
+async fn a_new_database_has_the_stores_earlier_builds_expect() {
+    const NAME: &str = "store-layout";
+    IdbStore::destroy(NAME).await.unwrap();
+    IdbStore::open(NAME).await.unwrap().close().await.unwrap();
+    let expected = concat!(
+        r#"[2,[["base-current",null,false,[]],["bases",["objectId","hash"],false,[]],"#,
+        r#"["changes",null,false,[["objectId","objectId",false],["objectSeq",["objectId","seq"],false],["seq","seq",false]]],"#,
+        r#"["checkpoints",null,false,[]],["journal",null,false,[]],["meta",null,false,[]],["record-meta",null,false,[]],"#,
+        r#"["records",null,false,[]],"#,
+        r#"["relay-events",["scope","id"],false,[["scopeB",["scope","b"],false],["scopeKind",["scope","kind"],false]]],"#,
+        r#"["states",null,false,[]]]]"#,
+    );
+    assert_eq!(layout(NAME).await.unwrap().as_string().unwrap(), expected);
     IdbStore::destroy(NAME).await.unwrap();
 }

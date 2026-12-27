@@ -2,8 +2,13 @@
 //! it still holds as a change DAG ([`LegacyStore`]) becomes a record.
 //!
 //! What was sent before is only a starting point to show until the relay's
-//! records arrive: it is never published, and on a stream's first pack the
-//! relay's record replaces it ([`Records::merge_pack`]). What no relay ever
+//! records arrive: on a stream's first pack the relay's record replaces it
+//! ([`Records::merge_pack`]), and what the relay does not have stays on this
+//! device, unpublished. Unless no relay holds any record of the stream: then
+//! no computer ever converted the account, this device is the one that knows
+//! it, and every object goes out whole, once ([`Records::queue_old`]). A
+//! member never does that for a space someone else owns. While an object is
+//! only here, logging out is refused ([`Records::only_here`]). What no relay ever
 //! took goes out as patches, each stamped with the time its edit was made,
 //! so a field written since in a newer record wins. One exception: a base
 //! folds an object's fields under one time, which is not when each was
@@ -17,23 +22,37 @@
 //! starts over, one after it never converts again. The old rows go at the
 //! first start that finds every held patch acknowledged.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::atomic::Ordering;
 
 use anyhow::{Result, anyhow};
 use roostr_engine::record::{
-    EntryBody, Patch, Record, Stamp, Value, from_object_state, patch_canonical, patch_decode, record_apply_patch,
-    record_canonical, record_merge,
+    Entry, EntryBody, Patch, Record, Stamp, Value, from_object_state, patch_canonical, patch_decode, record_apply_patch,
+    entry_canonical, record_canonical, record_merge,
 };
 use roostr_engine::{Change, Engine, StateInputs};
 use roostr_nostr::Keys;
 use roostr_replica_store::{JournalItem, LegacyBase, LegacyObject, LegacyStore, RecordBatch, StoreError};
 
-use super::{META_VANISHED, Records, StreamKey, device_index, now_ms};
+use super::{CHUNK_CHARS, MAX_CHUNKS, META_VANISHED, Records, StreamKey, device_index, now_ms};
 
 /// Journal key prefix of an old edit's patch; sorts after every other key.
 const HELD: char = '~';
 /// Record meta: the objects held only as the old protocol left them (JSON ids).
 const OLD: &str = "upgrade-old";
+/// Record meta: the objects that could not be converted (JSON, by id), and
+/// whether one held an edit never sent.
+const FAILED: &str = "upgrade-failed";
+/// Record meta prefix, by stream: the relays that said they hold no record of
+/// it (JSON urls), or [`SETTLED`] once decided what becomes of its old objects.
+const ASKED: &str = "upgrade-asked:";
+const SETTLED: &str = "settled";
+/// The key [`with_created`] writes; never a property of its own.
+const CREATED: &str = "createdAt";
+/// Bytes of entries per patch of an object sent whole; a patch's limit is
+/// `CHUNK_CHARS * MAX_CHUNKS` base64 characters.
+const PATCH_BYTES: usize = 1 << 20;
+const MOST_BYTES: usize = CHUNK_CHARS * MAX_CHUNKS / 4 * 3 - 1024;
 /// A [`Source`]'s mark once converted, and once its rows are dropped too.
 const CONVERTED: &str = "converted";
 const DONE: &str = "done";
@@ -62,6 +81,12 @@ impl Source {
 
 pub(super) fn is_held(key: &str) -> bool {
     key.starts_with(HELD)
+}
+
+/// Objects devices keep about themselves and the account, not a person's:
+/// `__device__:…`, `__directory__…`, `__vanished__`, `__user_prefs__`.
+pub(super) fn is_bookkeeping(id: &str) -> bool {
+    id.starts_with("__")
 }
 
 /// An object as records say it: `synced` from what was sent before, `edits`
@@ -129,8 +154,8 @@ impl Records {
         let unsent = from.legacy_unsent().await?;
         let device = device_index(keys.pubkey());
         let mut batch = RecordBatch::default();
-        let (mut old, mut failed, mut newest) = (self.old().await?, 0usize, 0u64);
-        let total = ids.len();
+        let (mut old, mut failed, mut newest) = (self.old().await?, self.failed().await?, 0u64);
+        let (total, mut failures) = (ids.len(), 0usize);
         let mut rendered = now_ms();
         for (done, id) in ids.into_iter().enumerate() {
             if now_ms() - rendered > 50 {
@@ -142,13 +167,19 @@ impl Records {
                 continue;
             }
             // One malformed object never keeps the vault shut; its rows stay.
+            let mut unsent_here = true;
             let converted = match from.legacy_object(id.clone()).await {
-                Ok(object) => convert(engine, object, &unsent, &keys.author_id(), device).await,
+                Ok(object) => {
+                    unsent_here = object.changes.iter().any(|change| unsent.contains(&change.id));
+                    convert(engine, object, &unsent, &keys.author_id(), device).await
+                }
                 Err(error @ (StoreError::Unavailable(_) | StoreError::Closed)) => return Err(error.into()),
                 Err(error) => Err(error.into()),
             };
             let held = self.get(&id).await?;
             let from_relay = held.is_some();
+            // An object never sent at all is whole in the journal.
+            let sent_before = converted.as_ref().is_ok_and(|converted| converted.synced.is_some());
             let built = converted.and_then(|Converted { synced, edits }| {
                 if loaded && edits.is_empty() {
                     return Ok(None);
@@ -177,7 +208,8 @@ impl Records {
                 Ok(None) => continue,
                 Err(error) => {
                     log::error!("[records] upgrade of {id}: {error:#}");
-                    failed += 1;
+                    failed.insert(id, unsent_here);
+                    failures += 1;
                     continue;
                 }
             };
@@ -190,7 +222,7 @@ impl Records {
                 object_id: id.clone(),
                 patch: patch_canonical(&patch),
             }));
-            if !from_relay {
+            if !from_relay && sent_before {
                 old.insert(id);
             }
         }
@@ -199,20 +231,111 @@ impl Records {
             clock.last = clock.last.max(newest);
         }
         log::info!(
-            "[records] upgraded {} of {total} object(s), {} edit(s) never sent, {failed} failed",
+            "[records] upgraded {} of {total} object(s), {} edit(s) never sent, {failures} failed",
             batch.put.len(),
             batch.journal.len()
         );
         batch.meta = vec![
             self.clock_meta(),
             (OLD.into(), Some(serde_json::to_string(&old)?)),
-            (source.mark(), Some(if failed > 0 { KEPT } else { CONVERTED }.into())),
+            (source.mark(), Some(if failures == 0 { CONVERTED } else { KEPT }.into())),
+            (FAILED.into(), (!failed.is_empty()).then(|| serde_json::to_string(&failed)).transpose()?),
         ];
         Ok(self.store.write_records(batch).await?)
     }
 
+    async fn failed(&self) -> Result<BTreeMap<String, bool>> {
+        Ok(match self.store.record_meta(FAILED.into()).await? {
+            Some(text) => serde_json::from_str(&text)?,
+            None => BTreeMap::new(),
+        })
+    }
+
+    /// The relays that said they hold no record of `stream`; `None` once
+    /// decided what becomes of its old objects.
+    pub(super) async fn asked(&self, stream: &StreamKey) -> Result<Option<BTreeSet<String>>> {
+        Ok(match self.store.record_meta(format!("{ASKED}{}", stream.stream)).await? {
+            Some(text) if text == SETTLED => None,
+            Some(text) => Some(serde_json::from_str(&text)?),
+            None => Some(BTreeSet::new()),
+        })
+    }
+
+    pub(super) async fn remember_asked(&self, stream: &StreamKey, none: &BTreeSet<String>) -> Result<()> {
+        self.settle(stream, serde_json::to_string(none)?, RecordBatch::default()).await
+    }
+
+    /// `stream`'s old objects stay what they are: the relay has the account's.
+    pub(super) async fn keep_old(&self, stream: &StreamKey) -> Result<()> {
+        self.settle(stream, SETTLED.into(), RecordBatch::default()).await
+    }
+
+    async fn settle(&self, stream: &StreamKey, value: String, mut batch: RecordBatch) -> Result<()> {
+        batch.meta.push((format!("{ASKED}{}", stream.stream), Some(value)));
+        Ok(self.store.write_records(batch).await?)
+    }
+
+    /// No relay has a record of `stream`: its old objects `ids` are journaled
+    /// whole, with the stamps they have, in the one write that settles it.
+    pub(super) async fn queue_old(&self, stream: &StreamKey, ids: Vec<String>) -> Result<()> {
+        let _one = self.lock.lock().await;
+        let mut old = self.old().await?;
+        let mut batch = RecordBatch::default();
+        for id in ids {
+            // Vanished meanwhile.
+            let Some(record) = self.get(&id).await? else {
+                old.remove(&id);
+                continue;
+            };
+            let record = with_created(record, self.device.load(Ordering::Relaxed) as u32);
+            let Some(patches) = whole(&record) else {
+                log::error!("[records] {id} is too large to send; it stays on this device");
+                continue;
+            };
+            old.remove(&id);
+            batch.put.push((id.clone(), record_canonical(&record)));
+            // Sorted before the edits never sent, an object's parts in order.
+            batch.journal.extend(patches.iter().enumerate().map(|(part, patch)| JournalItem {
+                key: format!("{HELD}!{part:04x}-{id}"),
+                object_id: id.clone(),
+                patch: patch_canonical(patch),
+            }));
+        }
+        log::info!("[records] no relay has {}: {} patch(es) of old objects to send", stream.label(), batch.journal.len());
+        batch.meta.push(old_meta(&old)?);
+        self.settle(stream, SETTLED.into(), batch).await
+    }
+
+    /// The objects `ids` came from a relay: no longer only here.
+    pub(super) async fn arrived<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Result<Option<(String, Option<String>)>> {
+        let mut old = self.old().await?;
+        let before = old.len();
+        for id in ids {
+            old.remove(id);
+        }
+        (old.len() != before).then(|| old_meta(&old)).transpose()
+    }
+
+    /// Objects (bookkeeping aside) that logging out would erase the only copy
+    /// of: held as the old sync left them, neither on a relay nor journaled,
+    /// or not converted.
+    pub async fn only_here(&self) -> Result<Vec<String>> {
+        let mut ids = Vec::new();
+        for id in self.old().await? {
+            if !is_bookkeeping(&id) && self.get(&id).await?.is_some() {
+                ids.push(id);
+            }
+        }
+        for (id, unsent) in self.failed().await? {
+            if !is_bookkeeping(&id) && (unsent || self.get(&id).await?.is_none()) {
+                ids.push(id);
+            }
+        }
+        Ok(ids)
+    }
+
     /// The objects held only as the old protocol left them.
-    async fn old(&self) -> Result<BTreeSet<String>> {
+    pub(super) async fn old(&self) -> Result<BTreeSet<String>> {
         Ok(match self.store.record_meta(OLD.into()).await? {
             Some(text) => serde_json::from_str(&text)?,
             None => BTreeSet::new(),
@@ -273,12 +396,56 @@ impl OldCopies {
     }
 
     pub(super) fn meta(&self) -> Result<(String, Option<String>)> {
-        let left = (!self.ids.is_empty()).then(|| serde_json::to_string(&self.ids)).transpose()?;
-        Ok((OLD.into(), left))
+        old_meta(&self.ids)
     }
 }
 
-fn entries(record: &Record) -> impl Iterator<Item = &roostr_engine::record::Entry> {
+fn old_meta(old: &BTreeSet<String>) -> Result<(String, Option<String>)> {
+    let left = (!old.is_empty()).then(|| serde_json::to_string(old)).transpose()?;
+    Ok((OLD.into(), left))
+}
+
+/// A record's creation time is no entry, so no patch carries it: without one
+/// it reads as the oldest stamp, which for an object folded into a base is the
+/// base's. A removed field stamped with it says it everywhere.
+fn with_created(mut record: Record, device: u32) -> Record {
+    let oldest = entries(&record).map(|entry| entry.stamp.millis()).min().unwrap_or(0);
+    let created = record.created_at.max(0) as u64;
+    if created > 0 && created < oldest && !record.fields.iter().any(|entry| entry.key == CREATED) {
+        record.fields.push(Entry {
+            key: CREATED.into(),
+            stamp: Stamp { time: created << 16, device },
+            gone: true,
+            body: EntryBody::Value(Value::default()),
+        });
+    }
+    record
+}
+
+/// `record` as patches a relay takes. The type comes last: whoever has it has
+/// the whole object. `None` when one entry is more than a patch holds.
+fn whole(record: &Record) -> Option<Vec<Patch>> {
+    let kind = record.kind.iter();
+    let rest = record.deleted.iter().chain(&record.fields).chain(&record.blocks).chain(&record.messages);
+    let mut parts: Vec<Vec<Entry>> = vec![Vec::new()];
+    let mut size = 0;
+    for entry in rest.chain(kind) {
+        let bytes = entry_canonical(entry).len();
+        if bytes > MOST_BYTES {
+            return None;
+        }
+        if size > 0 && size + bytes > PATCH_BYTES {
+            parts.push(Vec::new());
+            size = 0;
+        }
+        size += bytes;
+        parts.last_mut()?.push(entry.clone());
+    }
+    let patch = |entries| Patch { object_id: record.object_id.clone(), entries };
+    Some(parts.into_iter().map(patch).collect())
+}
+
+fn entries(record: &Record) -> impl Iterator<Item = &Entry> {
     record
         .kind
         .iter()
@@ -288,7 +455,7 @@ fn entries(record: &Record) -> impl Iterator<Item = &roostr_engine::record::Entr
         .chain(&record.messages)
 }
 
-fn creates(patch: &Patch) -> bool {
+pub(super) fn creates(patch: &Patch) -> bool {
     patch
         .entries
         .iter()
@@ -297,7 +464,7 @@ fn creates(patch: &Patch) -> bool {
 
 /// The space an object is in: a channel is its own, else its `channel` field.
 fn space_of(record: &Record) -> Option<&str> {
-    let text = |entry: &roostr_engine::record::Entry| matches!(&entry.body, EntryBody::Value(Value::String(text)) if text == "channel");
+    let text = |entry: &Entry| matches!(&entry.body, EntryBody::Value(Value::String(text)) if text == "channel");
     if record.kind.as_ref().is_some_and(text) {
         return Some(&record.object_id);
     }

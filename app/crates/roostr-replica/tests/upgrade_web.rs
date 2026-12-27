@@ -5,7 +5,9 @@
 //!
 //! Needs the site's engine at `ROOSTR_ENGINE_TEST_BASE` (build time; default
 //! `http://127.0.0.1:8787/`: RoostrWebsite `static/` served with CORS) and a
-//! wasm32 test runner driving a browser (`wasm-bindgen-test-runner`).
+//! wasm32 test runner driving a browser (`wasm-bindgen-test-runner`), and for
+//! the one that syncs an empty local RoostrRelay at `ROOSTR_RELAY_TEST_URL`
+//! (build time; default `ws://127.0.0.1:7447`; never the production one).
 
 #![cfg(target_family = "wasm")]
 
@@ -215,8 +217,22 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn sign_in(keys: &Keys) {
+    sign_in_to(keys, UNREACHABLE_RELAYS);
+}
+
+fn sign_in_to(keys: &Keys, relays: &str) {
     BrowserLocalKv.set("roostr-key", Some(&keys.secret_hex()));
-    BrowserLocalKv.set("roostr-relays", Some(UNREACHABLE_RELAYS));
+    BrowserLocalKv.set("roostr-relays", Some(relays));
+}
+
+async fn eventually(mut check: impl AsyncFnMut() -> bool) -> bool {
+    for _ in 0..200 {
+        if check().await {
+            return true;
+        }
+        roostr_nostr::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    false
 }
 
 /// A change creating `object_id` named `name`: the codec's decoded change
@@ -312,6 +328,50 @@ async fn the_svelte_apps_vault_shows_and_only_its_unsent_edit_waits_to_go_out() 
     let backend = ReplicaBackend::open_browser(&source()).await.unwrap();
     backend.start().await.unwrap();
     assert!(backend.object("svelte-page").await.is_err());
+    backend.stop();
+}
+
+/// The account lived in this browser alone: what the old app had sent is on no
+/// relay as records, and nobody else will put it there.
+#[wasm_bindgen_test]
+async fn a_vault_nobody_converted_goes_out_whole_before_logging_out() {
+    reset_origin().await;
+    let keys = Keys::generate();
+    let engine = Engine::load(&source()).await.unwrap();
+    let sent = change(&engine, &keys.author_id(), "svelte-note", "Synced note", 1_000).await;
+    let unsent = change(&engine, &keys.author_id(), "svelte-page", "Unpublished page", 2_000).await;
+    seed(&[row(&sent)], &[&sent.0.id], &[row(&unsent)]).await;
+    // Offline: only the unsent page is owed, but the note is only here too.
+    sign_in(&keys);
+    let backend = ReplicaBackend::open_browser(&source()).await.unwrap();
+    backend.start().await.unwrap();
+    let store = IdbStore::open(IdbStore::DEFAULT_NAME).await.unwrap();
+    let owed = store.journal().await.unwrap().into_iter().map(|item| item.key).collect::<Vec<_>>();
+    assert_eq!(owed.len(), 1);
+    assert_eq!(backend.records().only_here().await.unwrap(), ["svelte-note"]);
+    let refused = backend.account().unwrap().logout().await.unwrap_err().to_string();
+    assert!(refused.contains("Unpublished changes"), "{refused}");
+    backend.stop();
+
+    let relay = option_env!("ROOSTR_RELAY_TEST_URL").unwrap_or("ws://127.0.0.1:7447");
+    sign_in_to(&keys, &json!([relay]).to_string());
+    let backend = ReplicaBackend::open_browser(&source()).await.unwrap();
+    backend.start().await.unwrap();
+    assert!(eventually(async || backend.status().bootstrapped && store.journal().await.unwrap().is_empty()).await);
+    assert!(backend.records().only_here().await.unwrap().is_empty());
+    store.close().await.unwrap();
+    let account = backend.account().unwrap();
+    assert!(eventually(async || account.logout().await.is_ok()).await);
+
+    // Signed in again with nothing local, both come from the relay.
+    IdbStore::destroy(IdbStore::DEFAULT_NAME).await.unwrap();
+    reset_origin().await;
+    sign_in_to(&keys, &json!([relay]).to_string());
+    let backend = ReplicaBackend::open_browser(&source()).await.unwrap();
+    backend.start().await.unwrap();
+    for (id, name) in [("svelte-note", "Synced note"), ("svelte-page", "Unpublished page")] {
+        assert!(eventually(async || backend.object(id).await.is_ok_and(|o| o.name() == name)).await, "{id}");
+    }
     backend.stop();
 }
 

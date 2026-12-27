@@ -14,7 +14,7 @@
 mod record_world;
 mod support;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -120,19 +120,21 @@ async fn record_events(relay: &str) -> Vec<Event> {
         .unwrap()
 }
 
+/// In the ledger: shown nowhere, though a device may still hold the record.
+fn vanished(expected: &Expected) -> [&str; 2] {
+    [expected.id("vanished"), expected.id("vanish_unsent")]
+}
+
 /// What the old build showed plus what it had yet to put on the newer base.
 async fn assert_whole(backend: &ReplicaBackend, expected: &Expected) {
     let on_newer_base = [expected.id("orphaned"), expected.id("orphan_renamed")];
+    let skipped = [&on_newer_base[..], &vanished(expected)[..]].concat();
     for (id, state) in expected.0["states"].as_object().unwrap() {
         // The directory also gets this device's own line.
-        if id == "__directory__" || on_newer_base.contains(&id.as_str()) {
+        if id == "__directory__" || skipped.contains(&id.as_str()) {
             continue;
         }
-        // Its vanish sent, nothing of it is left.
         let here = backend.records().view(id).await.unwrap();
-        if id == expected.id("vanish_unsent") && here.is_none() {
-            continue;
-        }
         assert_eq!(shown(&here.unwrap_or_else(|| panic!("no record of {id}"))), shown(state), "{id}");
     }
     let orphaned = view(backend, expected.id("orphaned")).await;
@@ -223,6 +225,13 @@ fn unsent_edits_reach_the_relay_once_and_sent_ones_never_again() {
         let owed: Vec<JournalItem> = store.journal().await.unwrap();
         backend.stop();
         drop(backend);
+        // The account is on records already: another device wrote a page.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let (other, other_store) = record_replica(elsewhere.path(), &[relay.url.as_str()], &keys()).await;
+        other.mutate("create", params(json!({ "name": "Written elsewhere" }))).await.unwrap();
+        assert!(journal_drains(&other_store).await);
+        other.stop();
+        drop(other);
 
         let (backend, store) = record_replica(dir.path(), &[relay.url.as_str()], &keys()).await;
         assert!(journal_drains(&store).await);
@@ -243,6 +252,8 @@ fn unsent_edits_reach_the_relay_once_and_sent_ones_never_again() {
         for sent_before in ["untouched", "binned", "vanished"] {
             assert_eq!(on(expected.id(sent_before)), 0, "{sent_before} was published again");
         }
+        // What no relay has is only here now: signing out would erase it.
+        assert!(refuses_to_log_out(&backend).await.contains("no relay has"));
         assert!(tables(dir.path()).contains(&"changes".to_string()), "kept until the next start");
         backend.stop();
         drop(backend);
@@ -270,6 +281,261 @@ fn unsent_edits_reach_the_relay_once_and_sent_ones_never_again() {
     });
 }
 
+/// Why logging out is refused once nothing is saving.
+async fn refuses_to_log_out(backend: &ReplicaBackend) -> String {
+    let account = backend.account().unwrap();
+    let mut why = String::new();
+    let settled = eventually(T, async || {
+        why = account.logout().await.expect_err("logged out").to_string();
+        !why.contains("Wait for")
+    });
+    assert!(settled.await);
+    why
+}
+
+/// Every record as it shows (creation date and all) and its entries, but what
+/// devices write about themselves and what is in the ledger.
+async fn held(records: &Records, expected: &Expected) -> BTreeMap<String, Value> {
+    let all = records.all().await.unwrap().into_iter();
+    let kept = all.filter(|r| !r.object_id.starts_with("__") && !vanished(expected).contains(&r.object_id.as_str()));
+    kept.map(|mut r| {
+        let view = record_view(&r);
+        r.created_at = 0;
+        (r.object_id.clone(), json!([view, r.to_json()]))
+    })
+    .collect()
+}
+
+/// Panics naming the first object two devices hold differently.
+async fn assert_same(a: &Records, b: &Records, expected: &Expected) {
+    let (a, b) = (held(a, expected).await, held(b, expected).await);
+    assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
+    for (id, record) in &a {
+        assert_eq!(record, &b[id], "{id}");
+    }
+}
+
+fn queued(journal: &[JournalItem]) -> usize {
+    journal.iter().filter(|item| item.key.starts_with("~!")).count()
+}
+
+/// The fixture's space is shared, under a key `owner` administers.
+fn share(dir: &Path, expected: &Expected, owner: &str) {
+    let file = json!({ "version": 1, "channels": { expected.space(): {
+        "key": "5a".repeat(32), "keyId": 1, "createdAt": 0, "owner": owner
+    } } });
+    FileLocalKv::open(dir.join("local.json")).unwrap().set(SPACE_KEYS, Some(&file.to_string()));
+}
+
+/// No computer ever ran this account on records: nobody else will send it.
+#[test]
+fn an_account_nobody_converted_goes_out_whole_and_once() {
+    let _turn = ENGINE_TURN.lock();
+    block_on(async {
+        let expected = Expected::read();
+        let mut relay = LocalRelay::start();
+        let url = relay.url.clone();
+        // A phone signed in first: only its own line is on the relay.
+        let phone = tempfile::tempdir().unwrap();
+        let (backend, store) = record_replica(phone.path(), &[&url], &keys()).await;
+        assert!(eventually(WAIT, async || !record_events(&url).await.is_empty()).await);
+        assert!(journal_drains(&store).await);
+        backend.stop();
+        drop(backend);
+
+        let dir = device();
+        let (backend, store) = record_replica(dir.path(), &[&url], &keys()).await;
+        assert!(eventually(WAIT, async || queued(&store.journal().await.unwrap()) > 0).await, "queued");
+        // Cut off while sending, and the app closed.
+        relay.down();
+        backend.stop();
+        drop(backend);
+        let left = store.journal().await.unwrap();
+        assert!(queued(&left) > 0, "cut off half way");
+        drop(store);
+
+        relay.up();
+        let (backend, store) = record_replica(dir.path(), &[&url], &keys()).await;
+        assert!(journal_drains(&store).await);
+        assert_whole(&backend, &expected).await;
+        let sent = record_events(&url).await;
+        let tag = StreamKey::personal(&keys()).unwrap().tag_of(expected.id("untouched"));
+        let of = |events: &[Event]| events.iter().filter(|e| e.tag("h") == Some(tag.as_str())).count();
+        assert_eq!(of(&sent), 1);
+        backend.stop();
+        drop(backend);
+        drop(store);
+
+        // The next start sends nothing more.
+        let (backend, store) = record_replica(dir.path(), &[&url], &keys()).await;
+        assert!(eventually(WAIT, async || backend.status().bootstrapped).await);
+        roostr_nostr::sleep(std::time::Duration::from_millis(500)).await;
+        assert_eq!(queued(&store.journal().await.unwrap()), 0);
+        assert_eq!(of(&record_events(&url).await), 1);
+
+        // Another device has all of it, what vanished stays gone, and this one may log out.
+        let other = bare_sync(&keys(), &url).await;
+        other.start().await.unwrap();
+        assert_same(other.records(), &backend.records(), &expected).await;
+        for (key, there) in [("untouched", true), ("binned", true), ("vanished", false), ("vanish_unsent", false)] {
+            assert_eq!(other.records().get(expected.id(key)).await.unwrap().is_some(), there, "{key}");
+        }
+        other.stop();
+        let account = backend.account().unwrap();
+        assert!(eventually(WAIT, async || account.logout().await.is_ok()).await);
+        backend.stop();
+    });
+}
+
+#[test]
+fn two_devices_upgrading_an_account_nobody_converted_end_up_the_same() {
+    let _turn = ENGINE_TURN.lock();
+    block_on(async {
+        let expected = Expected::read();
+        let relay = LocalRelay::start();
+        let url = relay.url.as_str();
+        // One of them wrote offline since.
+        let (a_dir, b_dir) = (device(), computer(&expected));
+        let (relays, me) = ([url], keys());
+        let ((a, a_store), (b, b_store)) =
+            futures::join!(record_replica(a_dir.path(), &relays, &me), record_replica(b_dir.path(), &relays, &me));
+        assert!(journal_drains(&a_store).await && journal_drains(&b_store).await);
+        eventually(T, async || held(&a.records(), &expected).await == held(&b.records(), &expected).await).await;
+        assert_same(&a.records(), &b.records(), &expected).await;
+        assert_whole(&a, &expected).await;
+        assert_whole(&b, &expected).await;
+        let third = bare_sync(&keys(), url).await;
+        third.start().await.unwrap();
+        assert_same(third.records(), &a.records(), &expected).await;
+        third.stop();
+        a.stop();
+        b.stop();
+    });
+}
+
+#[test]
+fn a_relay_that_does_not_answer_is_not_one_that_holds_nothing() {
+    let _turn = ENGINE_TURN.lock();
+    block_on(async {
+        let expected = Expected::read();
+        let relay = LocalRelay::start();
+        let url = relay.url.as_str();
+        let mut away = LocalRelay::start();
+        away.down();
+        let dir = device();
+        let (backend, store) = record_replica(dir.path(), &[url, &away.url], &keys()).await;
+        assert!(eventually(WAIT, async || backend.status().bootstrapped).await);
+        assert!(journal_drains(&store).await, "the unsent edits go to the relay that is there");
+        assert!(refuses_to_log_out(&backend).await.contains("no relay has"));
+        backend.stop();
+        drop(backend);
+        drop(store);
+
+        // It answers: only now nobody has it. The edits sent meanwhile change nothing about that.
+        away.up();
+        let (backend, store) = record_replica(dir.path(), &[url, &away.url], &keys()).await;
+        assert!(eventually(WAIT, async || backend.status().bootstrapped).await);
+        assert!(journal_drains(&store).await);
+        assert_whole(&backend, &expected).await;
+        let other = bare_sync(&keys(), url).await;
+        other.start().await.unwrap();
+        assert_same(other.records(), &backend.records(), &expected).await;
+        other.stop();
+        backend.stop();
+    });
+}
+
+/// A shared space nobody converted goes out in its own stream from its
+/// owner's device, and never from a member's.
+#[test]
+fn only_a_spaces_owner_sends_it_whole() {
+    let _turn = ENGINE_TURN.lock();
+    let expected = Expected::read();
+    for owned in [true, false] {
+        block_on(async {
+            let relay = LocalRelay::start();
+            let url = relay.url.as_str();
+            let dir = device();
+            let me = keys();
+            let someone = Keys::generate();
+            share(dir.path(), &expected, if owned { me.pubkey() } else { someone.pubkey() });
+            let (backend, store) = record_replica(dir.path(), &[url], &me).await;
+            assert!(eventually(WAIT, async || backend.status().bootstrapped).await);
+            assert!(journal_drains(&store).await);
+            let streams = backend.record_sync().unwrap().streams();
+            let space = streams.iter().find(|s| s.space_id.is_some()).expect("the space's stream");
+            let (id, events) = (expected.id("untouched"), record_events(url).await);
+            let sent = |stream: &StreamKey| {
+                let tag = stream.tag_of(id);
+                events.iter().filter(|e| e.tag("h") == Some(tag.as_str())).count()
+            };
+            assert_eq!(sent(space), usize::from(owned));
+            assert_eq!(sent(&streams[0]), 0, "never in the personal stream");
+            if !owned {
+                assert!(refuses_to_log_out(&backend).await.contains("no relay has"));
+            }
+            backend.stop();
+        });
+    }
+}
+
+#[test]
+fn an_object_that_could_not_be_converted_keeps_the_account_here() {
+    let _turn = ENGINE_TURN.lock();
+    block_on(async {
+        let expected = Expected::read();
+        let relay = LocalRelay::start();
+        let dir = device();
+        let id = expected.id("untouched");
+        let db = rusqlite::Connection::open(dir.path().join("replica.sqlite")).unwrap();
+        db.execute("UPDATE changes SET json = '{' WHERE object_id = ?", [id]).unwrap();
+        drop(db);
+        let (backend, store) = record_replica(dir.path(), &[&relay.url], &keys()).await;
+        assert!(eventually(WAIT, async || queued(&store.journal().await.unwrap()) > 0).await);
+        assert!(journal_drains(&store).await);
+        let why = refuses_to_log_out(&backend).await;
+        assert!(why.contains("Unpublished changes") && why.contains(id), "{why}");
+        backend.stop();
+    });
+}
+
+/// An object larger than a patch goes out in several, its type last.
+#[test]
+fn a_large_old_object_goes_out_in_parts() {
+    let _turn = ENGINE_TURN.lock();
+    block_on(async {
+        let expected = Expected::read();
+        let relay = LocalRelay::start();
+        let dir = device();
+        let (id, author) = (expected.id("untouched"), keys().author_id());
+        let db = rusqlite::Connection::open(dir.path().join("replica.sqlite")).unwrap();
+        for i in 0..3 {
+            let text = format!("{i}{}", "long ".repeat(80_000));
+            let change = json!({
+                "id": format!("{:064x}", 0xabc0 + i), "objectId": id, "parentIds": [], "timestamp": 1_798_359_414_500i64 + i,
+                "author": author, "ops": [{ "blockAdd": { "parentId": "", "afterId": "", "targetId": "", "position": 0,
+                    "block": { "id": format!("large-{i}"), "childrenIds": [], "content": { "text": { "text": text } } } } }],
+            });
+            db.execute(
+                "INSERT INTO changes (id, object_id, seq, bytes, json) VALUES (?, ?, ?, x'', ?)",
+                rusqlite::params![change["id"].as_str().unwrap(), id, 100_000 + i, change.to_string()],
+            )
+            .unwrap();
+        }
+        drop(db);
+        let (backend, store) = record_replica(dir.path(), &[&relay.url], &keys()).await;
+        assert!(eventually(WAIT, async || queued(&store.journal().await.unwrap()) > 0).await);
+        assert!(journal_drains(&store).await);
+        let other = bare_sync(&keys(), &relay.url).await;
+        other.start().await.unwrap();
+        let there = other.records().get(id).await.unwrap().unwrap();
+        assert!(record_canonical(&there).len() >= 1_200_000);
+        assert_same(other.records(), &backend.records(), &expected).await;
+        other.stop();
+        backend.stop();
+    });
+}
+
 /// The account moved on while the old device was away: a page renamed, one
 /// vanished, and - only known by its absence from a shared space's pack - one
 /// that another member removed.
@@ -282,11 +548,8 @@ fn the_accounts_newer_records_win(shared: bool) {
         let host_dir = computer(&expected);
         let dir = device();
         if shared {
-            let file = json!({ "version": 1, "channels": { expected.space(): {
-                "key": "5a".repeat(32), "keyId": 1, "createdAt": 0, "owner": keys().pubkey()
-            } } });
             for dir in [&host_dir, &dir] {
-                FileLocalKv::open(dir.path().join("local.json")).unwrap().set(SPACE_KEYS, Some(&file.to_string()));
+                share(dir.path(), &expected, keys().pubkey());
             }
         }
         let set_name = |id: &str, name: &str| json!({ "object_id": id, "key": "name", "value": { "stringValue": name } });

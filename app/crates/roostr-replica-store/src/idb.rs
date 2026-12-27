@@ -25,7 +25,7 @@ use js_sys::{Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 use web_sys::{
-    Event, IdbCursor, IdbCursorDirection, IdbDatabase, IdbFactory, IdbKeyRange, IdbObjectStore,
+    Event, IdbCursor, IdbCursorDirection, IdbDatabase, IdbFactory, IdbKeyRange, IdbObjectStore, IdbObjectStoreParameters,
     IdbOpenDbRequest, IdbRequest, IdbTransaction, IdbTransactionMode,
 };
 
@@ -435,7 +435,23 @@ async fn each_row(
 #[derive(Clone)]
 pub struct IdbStore {
     db: Rc<RefCell<Option<IdbDatabase>>>,
-    _on_version_change: Rc<Handler>,
+    _open: Rc<Open>,
+}
+
+/// Closes the connection with its last store: left open, it would block
+/// every later deletion of the database, its handler gone.
+struct Open {
+    db: Rc<RefCell<Option<IdbDatabase>>>,
+    _on_version_change: Handler,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        if let Some(db) = self.db.borrow_mut().take() {
+            db.set_onversionchange(None);
+            db.close();
+        }
+    }
 }
 
 impl IdbStore {
@@ -488,7 +504,8 @@ impl IdbStore {
                 })
             };
             db.set_onversionchange(Some(on_version_change.as_ref().unchecked_ref()));
-            Ok(Self { db: cell, _on_version_change: Rc::new(on_version_change) })
+            let open = Open { db: cell.clone(), _on_version_change: on_version_change };
+            Ok(Self { db: cell, _open: Rc::new(open) })
         })
         .await
     }
@@ -552,13 +569,36 @@ fn factory() -> Result<IdbFactory, StoreError> {
         .ok_or_else(|| StoreError::Unavailable("IndexedDB is not available here".into()))
 }
 
-/// `onupgradeneeded`: creates what this version adds, keeping every row.
+/// `onupgradeneeded`: creates what is missing, keeping every row. The old
+/// protocol's stores too, empty: the builds before this one share version 2
+/// and fail on a database without them, so going back to one would break a
+/// browser that first signed in here.
 fn upgrade(request: &IdbOpenDbRequest) -> Result<(), StoreError> {
     let db: IdbDatabase = request.result().map_err(js_error)?.unchecked_into();
     let names = db.object_store_names();
-    for store in RECORD_STORES {
-        if !names.contains(store) {
-            db.create_object_store(store).map_err(js_error)?;
+    let list = |keys: &[&str]| -> JsValue { keys.iter().map(|key| JsValue::from(*key)).collect::<Array>().into() };
+    for store in RECORD_STORES.into_iter().chain(LEGACY_STORES) {
+        if names.contains(store) {
+            continue;
+        }
+        let parameters = IdbObjectStoreParameters::new();
+        match store {
+            RELAY_EVENTS => parameters.set_key_path(&list(&["scope", "id"])),
+            BASES => parameters.set_key_path(&list(&["objectId", "hash"])),
+            _ => {}
+        }
+        let made = db.create_object_store_with_optional_parameters(store, &parameters).map_err(js_error)?;
+        let indexes: &[(&str, &[&str])] = match store {
+            CHANGES => &[("objectId", &["objectId"]), ("objectSeq", &["objectId", "seq"]), ("seq", &["seq"])],
+            RELAY_EVENTS => &[("scopeKind", &["scope", "kind"]), ("scopeB", &["scope", "b"])],
+            _ => &[],
+        };
+        for (name, keys) in indexes {
+            match keys {
+                [key] => made.create_index_with_str(name, key),
+                keys => made.create_index_with_str_sequence(name, &list(keys)),
+            }
+            .map_err(js_error)?;
         }
     }
     Ok(())
