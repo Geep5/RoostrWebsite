@@ -262,7 +262,6 @@ mod tests {
     fn agent(name: &str) -> ObjectAgentOption {
         ObjectAgentOption {
             endpoint: AgentEndpoint { object_id: "page".into(), agent_id: name.into() },
-            name: "Page".into(),
             agent_name: name.into(),
             icon: String::new(),
         }

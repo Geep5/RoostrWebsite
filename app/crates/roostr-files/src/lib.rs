@@ -1,4 +1,4 @@
-//! File objects (`src/lib/files.ts`). A file's bytes live on Blossom,
+//! File objects. A file's bytes live on Blossom,
 //! encrypted (see `roostr_core::blossom`): the File object names the blob
 //! (`blob_sha256`, `blob_url`) and holds its key (`blob_key`). Files added
 //! before Blossom name only `file_hash`: their bytes come from this
@@ -23,7 +23,6 @@ use roostr_core::blossom;
 use roostr_core::create::{AddFile, FileBytes};
 pub use roostr_core::create::{Pick, PickSource};
 use roostr_core::harness::{self, Harness};
-use roostr_core::io;
 use roostr_core::types::{Fields, Value, field_str};
 use roostr_rt::Task;
 use serde::Deserialize;
@@ -71,13 +70,6 @@ impl Signer {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Uploaded {
     pub id: String,
-    #[serde(default)]
-    pub hash: String,
-}
-
-/// Why `name` could not be added, as the person should read it.
-pub fn add_failure_text(err: &anyhow::Error, name: &str) -> String {
-    roostr_core::create::add_failure_text(err, name)
 }
 
 /// Why a file's bytes could not be shown: Roostr out of reach here, else the harness's reason.
@@ -156,12 +148,8 @@ pub fn read_path(path: &Path) -> Result<PickedFile> {
     })
 }
 
-/// Whether this platform can open a file picker ([`pick_file`]); the
-/// browser cannot ([`io::NO_FILE_PICKER`]).
-pub const CAN_PICK_FILES: bool = !io::WEB;
-
 /// Open the host's picker (`pickFile`). Resolves to nothing when cancelled, and at once where
-/// there is no picker ([`CAN_PICK_FILES`]).
+/// there is no picker: a browser has none.
 #[cfg(target_family = "wasm")]
 pub fn pick_files(_s: &mut State, _pick: Pick) -> Task<Vec<PickedFile>> {
     Task::ready(Vec::new())
@@ -194,27 +182,6 @@ pub fn pick_files(s: &mut State, pick: Pick) -> Task<Vec<PickedFile>> {
     })
 }
 
-/// One file from the host's picker (see [`pick_files`]).
-pub fn pick_file(s: &mut State, pick: Pick) -> Task<Option<PickedFile>> {
-    let picked = pick_files(
-        s,
-        Pick {
-            multiple: false,
-            ..pick
-        },
-    );
-    s.rt.spawn(async move |_| picked.await.into_iter().next())
-}
-
-
-/// PNG bytes from the clipboard as a file.
-pub fn pasted_png(bytes: Vec<u8>) -> PickedFile {
-    PickedFile {
-        name: roostr_core::create::pasted_name("png"),
-        mime: "image/png".to_string(),
-        bytes,
-    }
-}
 
 /// Store the bytes on this computer's harness, which creates the File object in `space_id`.
 pub async fn upload_to_harness(
@@ -240,7 +207,7 @@ pub async fn upload_to_harness(
     Ok(serde_json::from_value(json)?)
 }
 
-/// Add `file` to `space_id` (files.ts `uploadFile`): through this
+/// Add `file` to `space_id`: through this
 /// computer's harness when the app runs on a daemon, else - this device's
 /// own replica, or a computer over the relay - encrypted straight to
 /// Blossom (`uploadToBlossom`).
@@ -282,7 +249,6 @@ pub fn upload_file(file: PickedFile, space_id: String, s: &mut State) -> Task<Re
             .await?;
         Ok(Uploaded {
             id,
-            hash: blob.hash,
         })
     })
 }
@@ -445,8 +411,7 @@ pub fn temp_copy(bytes: &[u8], name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Open `path` in the system's default app for it (Rune's `open_url` takes
-/// only web links, so this asks the platform's opener as GPUI did).
+/// Open `path` in the system's default app for it.
 #[cfg(not(target_family = "wasm"))]
 fn open_with_system(path: &Path) -> Result<()> {
     #[cfg(target_os = "macos")]
@@ -540,13 +505,5 @@ mod tests {
     fn temp_names_stay_in_the_folder() {
         assert_eq!(sanitize("a/b:c\\d"), "a_b_c_d");
         assert_eq!(sanitize("  "), "file");
-    }
-
-    #[test]
-    fn pasted_images_are_named_png() {
-        let file = pasted_png(vec![1, 2, 3]);
-        assert!(file.name.starts_with("Pasted image "));
-        assert!(file.name.ends_with(".png"));
-        assert_eq!(file.mime, "image/png");
     }
 }

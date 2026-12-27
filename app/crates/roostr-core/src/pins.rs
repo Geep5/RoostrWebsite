@@ -1,17 +1,15 @@
-//! Pins (`src/lib/pins.ts`, flows from `routes/app/+layout.svelte`). Each
+//! Pins. Each
 //! pinned object carries its own sidebar position (`pin_order`, a sortable
 //! text key), so pinning, unpinning or moving writes only that object. A
 //! space's pin list (`Space::pinned_ids`) is built by whoever lists spaces.
 //! Whether its widget is folded is on the object too (`pin_collapsed`, a
 //! bool; absent = open), so it follows the vault to every device and member.
 
-use std::collections::HashMap;
-
 use anyhow::Result;
 use roostr_rt::Task;
 
 use crate::store::Store;
-use crate::types::{Fields, Object, QueryRow, Space, Value, field_str};
+use crate::types::{Fields, Space, Value};
 use crate::{State, api};
 
 pub const PIN_KEY: &str = "pin_order";
@@ -65,83 +63,6 @@ fn between(a: &[u8], b: Option<&[u8]>) -> Vec<u8> {
     let mut out = vec![DIGITS[lo.max(0) as usize]];
     out.extend(between(a.get(1..).unwrap_or(&[]), None));
     out
-}
-
-/// What [`pins_by_space`] reads of an object state.
-pub struct Pinnable<'a> {
-    pub id: &'a str,
-    pub type_key: &'a str,
-    pub deleted: bool,
-    pub created_at: i64,
-    pub fields: &'a Fields,
-}
-
-impl<'a> From<&'a Object> for Pinnable<'a> {
-    fn from(o: &'a Object) -> Self {
-        Self {
-            id: &o.id,
-            type_key: &o.type_key,
-            deleted: o.deleted,
-            created_at: o.created_at,
-            fields: &o.fields,
-        }
-    }
-}
-
-impl<'a> From<&'a QueryRow> for Pinnable<'a> {
-    fn from(r: &'a QueryRow) -> Self {
-        Self {
-            id: &r.id,
-            type_key: &r.type_key,
-            deleted: r.deleted == Some(true),
-            created_at: r.created_at,
-            fields: &r.fields,
-        }
-    }
-}
-
-/// Pinned object ids per space, in sidebar order. An object with no space
-/// belongs to the oldest space.
-pub fn pins_by_space<'a>(
-    states: impl IntoIterator<Item = Pinnable<'a>>,
-) -> HashMap<String, Vec<String>> {
-    let all: Vec<Pinnable> = states.into_iter().filter(|s| !s.deleted).collect();
-    let fallback = all
-        .iter()
-        .filter(|s| s.type_key == "channel")
-        .min_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(b.id)))
-        .map_or("", |s| s.id);
-    let mut by_space: HashMap<String, Vec<(&str, &str)>> = HashMap::new();
-    for s in &all {
-        let key = field_str(s.fields, PIN_KEY);
-        if key.is_empty() {
-            continue;
-        }
-        let space = field_str(s.fields, "channel");
-        let space = if space.is_empty() { fallback } else { space };
-        by_space
-            .entry(space.to_string())
-            .or_default()
-            .push((s.id, key));
-    }
-    by_space
-        .into_iter()
-        .map(|(space, mut list)| {
-            list.sort_by(|x, y| x.1.cmp(y.1).then(x.0.cmp(y.0)));
-            (
-                space,
-                list.into_iter().map(|(id, _)| id.to_string()).collect(),
-            )
-        })
-        .collect()
-}
-
-/// The space that owns objects stamped `channel_id` (the oldest space when unstamped or unknown).
-pub fn owning_space(store: &Store, channel_id: &str) -> Option<Space> {
-    store
-        .space(channel_id)
-        .or_else(|| store.channels.first())
-        .cloned()
 }
 
 /// The space named by `channel_id` exactly (`channels.find`), no fallback:

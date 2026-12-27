@@ -1,4 +1,4 @@
-//! Dates as the app shows them (`src/lib/dates.ts`): the month's emoji, then
+//! Dates as the app shows them: the month's emoji, then
 //! the en-US locale date, in local time.
 
 use chrono::{Datelike, Local, TimeZone};
@@ -16,8 +16,6 @@ pub enum DateStyle {
     Numeric,
     /// `{year: "numeric", month: "short", day: "numeric"}`: "Oct 18, 2026".
     MonthDayYear,
-    /// `{month: "short", day: "numeric"}`: "Oct 18".
-    MonthDay,
 }
 
 /// `showDate(ms)`: "🎃 10/18/2026".
@@ -32,7 +30,6 @@ pub fn show_date_with(ms: i64, style: DateStyle) -> String {
     let date = match style {
         DateStyle::Numeric => d.format("%-m/%-d/%Y").to_string(),
         DateStyle::MonthDayYear => d.format("%b %-d, %Y").to_string(),
-        DateStyle::MonthDay => d.format("%b %-d").to_string(),
     };
     format!("{} {date}", MONTH_EMOJI[d.month0() as usize])
 }

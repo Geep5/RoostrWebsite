@@ -106,10 +106,6 @@ impl DaemonApi<DaemonHttp> {
             }),
         })
     }
-
-    pub fn config(&self) -> &DaemonConfig {
-        &self.transport().client.config
-    }
 }
 
 impl Client {

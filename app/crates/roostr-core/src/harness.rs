@@ -250,9 +250,6 @@ impl Harness {
 }
 
 impl Harness {
-    pub fn base_url(&self) -> &str {
-        &self.base_url
-    }
 
     fn json_result(path: &str, status: u16, bytes: &[u8]) -> Result<Json> {
         let json: Json = serde_json::from_slice(bytes)

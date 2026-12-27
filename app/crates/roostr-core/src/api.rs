@@ -1,4 +1,4 @@
-//! Typed wrappers over `/api/mutate` and `/api/query` (`src/lib/api.ts`).
+//! Typed wrappers over `/api/mutate` and `/api/query`.
 //!
 //! Every call goes through [`crate::State::store`], which adds `now_ms` and
 //! `tz_offset_min` and refetches the mutated object. All return a [`Task`];
@@ -301,59 +301,6 @@ pub mod repeat {
 
     pub fn clear(object_id: &str, s: &mut State) -> Task<Result<JsonMap>> {
         mutate("repeat_clear", params(json!({ "object_id": object_id })), s)
-    }
-}
-
-/// Inline table blocks.
-pub mod table {
-    use super::*;
-
-    /// Resolves to the new table block id.
-    pub fn create(
-        object_id: &str,
-        target_id: &str,
-        position: u32,
-        rows: u32,
-        cols: u32,
-        s: &mut State,
-    ) -> Task<Result<String>> {
-        let task = mutate(
-            "table_create",
-            params(
-                json!({ "object_id": object_id, "target_id": target_id, "position": position, "rows": rows, "cols": cols }),
-            ),
-            s,
-        );
-        s.rt.spawn(async move |_| result_id(task.await))
-    }
-
-    pub fn row_add(object_id: &str, table_id: &str, s: &mut State) -> Task<Result<JsonMap>> {
-        mutate(
-            "table_row_add",
-            params(json!({ "object_id": object_id, "table_id": table_id })),
-            s,
-        )
-    }
-
-    pub fn col_add(object_id: &str, table_id: &str, s: &mut State) -> Task<Result<JsonMap>> {
-        mutate(
-            "table_col_add",
-            params(json!({ "object_id": object_id, "table_id": table_id })),
-            s,
-        )
-    }
-
-    pub fn col_remove(
-        object_id: &str,
-        table_id: &str,
-        column_id: &str,
-        s: &mut State,
-    ) -> Task<Result<JsonMap>> {
-        mutate(
-            "table_col_remove",
-            params(json!({ "object_id": object_id, "table_id": table_id, "column_id": column_id })),
-            s,
-        )
     }
 }
 

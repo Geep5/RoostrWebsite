@@ -1,4 +1,4 @@
-//! Basic English spellcheck (port of `spell.ts`).
+//! Basic English spellcheck.
 //!
 //! Word lists are embedded at compile time; the caller owns the user's ignore list.
 
@@ -101,7 +101,7 @@ const SPLIT_PENALTY: u64 = 5000;
 /// JS `Number.MAX_SAFE_INTEGER`, the rank of words outside the frequency list.
 const UNRANKED: u64 = 9_007_199_254_740_991;
 
-/// The loaded word lists (`dict` + `frequency` in spell.ts).
+/// The loaded word lists.
 pub struct Dictionary {
     dict: HashSet<String>,
     frequency: HashMap<String, u64>,
@@ -114,8 +114,6 @@ pub struct Misspelling {
     pub from: usize,
     /// Byte offset one past the word end.
     pub to: usize,
-    /// The misspelled word as written.
-    pub word: String,
 }
 
 impl Dictionary {
@@ -147,7 +145,7 @@ impl Dictionary {
         Ok(Self { dict, frequency })
     }
 
-    /// `isKnown`: base + possessive + the inflection strips table, exactly as spell.ts.
+    /// `isKnown`: base + possessive + the inflection strips table.
     /// `ignored` holds lowercase words the user added.
     pub fn is_known(&self, word: &str, ignored: &HashSet<String>) -> bool {
         let w = word.to_lowercase();
@@ -204,7 +202,6 @@ impl Dictionary {
                 out.push(Misspelling {
                     from: at,
                     to: at + word.len(),
-                    word: word.to_string(),
                 });
             }
         }
@@ -212,7 +209,7 @@ impl Dictionary {
     }
 
     /// `suggestions(word, limit)`: edits1 + splits ranked by frequency, two-edit fallback,
-    /// matchCase, exactly as spell.ts.
+    /// matchCase.
     pub fn suggestions(&self, word: &str, limit: usize, ignored: &HashSet<String>) -> Vec<String> {
         let w = word.to_lowercase();
         if js_len(&w) <= 1 {
@@ -365,7 +362,7 @@ mod tests {
         assert!(!d.is_known("brwn", &ig));
         let t = "Teh quick brwn fox at https://example.com/foo and HTML";
         let m = d.check_text(t, &ig);
-        let words: Vec<_> = m.iter().map(|m| (m.from, m.to, m.word.as_str())).collect();
+        let words: Vec<_> = m.iter().map(|m| (m.from, m.to, &t[m.from..m.to])).collect();
         assert_eq!(words, vec![(0, 3, "Teh"), (10, 14, "brwn")]);
         assert_eq!(d.suggestions("teh", 5, &ig)[0], "the");
         assert_eq!(d.suggestions("Teh", 5, &ig)[0], "The");

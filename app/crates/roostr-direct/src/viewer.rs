@@ -90,17 +90,14 @@ impl Viewer {
         }
     }
 
-    pub fn device(&self) -> &str {
-        &self.device
-    }
-
     /// When [`Self::tick`] next has something to do (epoch ms).
     pub fn next_wake(&self) -> i64 {
         self.next_hello
     }
 
     /// Lines whose channel is open.
-    pub fn open_lines(&self) -> usize {
+    #[cfg(test)]
+    fn open_lines(&self) -> usize {
         self.sessions.values().filter(|s| s.open).count()
     }
 

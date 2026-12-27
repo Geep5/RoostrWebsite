@@ -283,18 +283,6 @@ pub fn set_content(tr: &mut Transaction, at: usize, content: &BlockContent) -> b
     tr.set_node_attribute(at + 1, "blocks", held).is_ok()
 }
 
-/// The sealed block with the id `id`: where it starts.
-pub fn find(doc: &Node, id: &str) -> Option<usize> {
-    let mut found = None;
-    doc.descendants(&mut |node, pos, _, _| {
-        if node.ty().name() == "block" && node.attrs().get("id").and_then(Value::as_str) == Some(id) {
-            found = Some(pos);
-        }
-        found.is_none() && !node.is_textblock()
-    });
-    found
-}
-
 /// The node of `held`: a block and everything under it.
 pub fn node_of(held: &[Block]) -> Node {
     crate::to_doc(held).child(0).clone()

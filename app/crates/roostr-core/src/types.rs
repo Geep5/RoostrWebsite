@@ -1,5 +1,5 @@
 //! Wire types: JSON mirrors of glon's proto shapes, exactly as the daemon
-//! serves them (`src/lib/types.ts`). Field names follow the JSON (camelCase);
+//! serves them. Field names follow the JSON (camelCase);
 //! every optional field round-trips unchanged.
 
 use std::collections::BTreeMap;
@@ -149,10 +149,6 @@ impl Value {
             };
         }
         self.items().iter().flat_map(Value::link_ids).collect()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self == &Value::default()
     }
 }
 
@@ -379,10 +375,6 @@ impl Object {
 
     pub fn name(&self) -> &str {
         self.field_str("name")
-    }
-
-    pub fn icon(&self) -> &str {
-        self.field_str("icon")
     }
 
     /// Scoping space id ("" = personal).
@@ -676,7 +668,6 @@ pub mod pos {
     pub const LEFT: u32 = 3;
     pub const RIGHT: u32 = 4;
     pub const INNER: u32 = 5;
-    pub const REPLACE: u32 = 6;
     pub const INNER_FIRST: u32 = 7;
 }
 
@@ -694,15 +685,12 @@ pub mod style {
     pub const TITLE: u32 = 9;
     pub const TOGGLE: u32 = 10;
     pub const CALLOUT: u32 = 11;
-    pub const DESCRIPTION: u32 = 12;
 }
 
 /// glon.LayoutStyle values.
 pub mod layout {
     pub const ROW: u32 = 0;
     pub const COLUMN: u32 = 1;
-    pub const DIV: u32 = 2;
-    pub const HEADER: u32 = 3;
     pub const TABLE_ROWS: u32 = 4;
     pub const TABLE_COLUMNS: u32 = 5;
 }
@@ -822,18 +810,8 @@ pub struct RepeatRule {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct RepeatLastRun {
-    pub at: i64,
-    pub machine: String,
-    pub conversation: String,
-    pub error: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub struct RepeatMove {
     pub from: i64,
-    pub at: i64,
-    pub by: String,
     pub reason: String,
 }
 
@@ -850,7 +828,6 @@ pub struct Repeat {
     /// Per period of the cycle ([`RepeatRule::slots`]); empty = a plain rule.
     pub slots: Vec<Vec<u32>>,
     pub window: Option<[u32; 2]>,
-    pub tz: String,
     /// A quiet timer ([`RepeatRule::after`]).
     pub after: bool,
     /// Local-day index the cadence counts from.
@@ -858,11 +835,6 @@ pub struct Repeat {
     /// Epoch ms of the current occurrence.
     pub next: i64,
     pub fired_for: Option<i64>,
-    pub fired_at: Option<i64>,
-    pub fired_by: Option<String>,
-    pub last_done: Option<i64>,
-    pub count: Option<i64>,
-    pub last_run: Option<RepeatLastRun>,
     pub moved: Option<RepeatMove>,
 }
 
@@ -890,25 +862,10 @@ pub fn repeat_of(fields: &Fields) -> Option<Repeat> {
     let span = ints(e.get("window"));
     let window = ((freq.is_sub_daily() || after) && span.len() == 2)
         .then(|| [span[0] as u32, span[1] as u32]);
-    let last_run = e.get("last_run").and_then(Value::entries).and_then(|run| {
-        let at = run.get("at")?.int_value?;
-        let s = |k: &str| run.get(k).and_then(|v| v.string_value.clone());
-        Some(RepeatLastRun {
-            at,
-            machine: s("machine").unwrap_or_default(),
-            conversation: s("conversation").unwrap_or_default(),
-            error: s("error"),
-        })
-    });
     let moved = e.get("moved").and_then(Value::entries).and_then(|m| {
         let from = m.get("from")?.int_value?;
         Some(RepeatMove {
             from,
-            at: m.get("at").and_then(|v| v.int_value).unwrap_or(0),
-            by: m
-                .get("by")
-                .and_then(|v| v.string_value.clone())
-                .unwrap_or_default(),
             reason: m
                 .get("reason")
                 .and_then(|v| v.string_value.clone())
@@ -944,16 +901,10 @@ pub fn repeat_of(fields: &Fields) -> Option<Repeat> {
             })
             .unwrap_or_default(),
         window,
-        tz: str_("tz").unwrap_or_default(),
         after,
         anchor,
         next,
         fired_for: int("fired_for"),
-        fired_at: int("fired_at"),
-        fired_by: str_("fired_by"),
-        last_done: int("last_done"),
-        count: int("count"),
-        last_run,
         moved,
     })
 }

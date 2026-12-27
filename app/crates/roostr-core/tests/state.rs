@@ -12,8 +12,7 @@ use anyhow::{Result, anyhow};
 use futures::channel::{mpsc, oneshot};
 use parking_lot::Mutex;
 use roostr_core::backend::{Backend, BackendEvent, JsonMap};
-use roostr_core::cover::CoverAsk;
-use roostr_core::nav::{self, NavEvent, Route};
+use roostr_core::nav::{self, Route};
 use roostr_core::store::USER_PREFS_ID;
 use roostr_core::types::{
     Object, ObjectSummary, QueryResult, RelationDef, Settings, Space, SyncPhase, SyncStatus,
@@ -164,8 +163,8 @@ impl Backend for Handle {
 #[derive(Default)]
 struct Heard {
     store: Vec<StoreEvent>,
-    nav: Vec<NavEvent>,
-    covers: Vec<CoverAsk>,
+    /// How often the navigator's listeners were told.
+    nav: usize,
 }
 
 struct App {
@@ -194,8 +193,7 @@ impl App {
             let _ = tx.lock().send(());
         }));
         s.on_store(|s, e| s.slot::<Heard>().store.push(e.clone()));
-        s.on_nav(|s, e| s.slot::<Heard>().nav.push(e.clone()));
-        s.on_cover_ask(|s, e| s.slot::<Heard>().covers.push(e.clone()));
+        s.on_nav(|s| s.slot::<Heard>().nav += 1);
         let mut app = App { s, fake, woke };
         app.until("the first refresh and the commit stream", |s, f| {
             s.store.loaded && f.streams.lock().len() == 1
@@ -450,30 +448,23 @@ fn a_mutation_refetches_the_cached_object_it_names() {
 }
 
 #[test]
-fn navigation_and_cover_asks_reach_their_listeners_at_the_next_poll() {
+fn navigation_reaches_its_listeners_at_the_next_poll() {
     let mut app = App::new();
     nav::navigate(Route::Object("o".into()), &mut app.s);
-    roostr_core::cover::ask("o", &mut app.s);
-    assert!(app.heard().nav.is_empty(), "dispatched by poll, not inline");
+    assert_eq!(app.heard().nav, 0, "dispatched by poll, not inline");
     app.s.poll();
-    assert_eq!(app.heard().nav, vec![NavEvent::Navigated]);
-    assert_eq!(
-        app.heard().covers,
-        vec![CoverAsk {
-            object_id: "o".into()
-        }]
-    );
+    assert_eq!(app.heard().nav, 1);
     app.s.nav.back(&mut app.s.ui);
     app.s.poll();
     assert_eq!(app.s.nav.route(), &Route::Home);
-    assert_eq!(app.heard().nav.len(), 2);
+    assert_eq!(app.heard().nav, 2);
 }
 
 /// What the poll listener of the test below saw and asks for.
 #[derive(Default)]
 struct Polled {
     runs: usize,
-    /// Navigation events heard before the poll listener ran.
+    /// How often navigation was heard before the poll listener ran.
     nav_before: Vec<usize>,
     report_change: bool,
 }
@@ -482,7 +473,7 @@ struct Polled {
 fn poll_listeners_run_after_dispatch_on_every_poll_and_can_mark_it_updated() {
     let mut app = App::new();
     app.s.on_poll(|s| {
-        let heard = s.get::<Heard>().map_or(0, |h| h.nav.len());
+        let heard = s.get::<Heard>().map_or(0, |h| h.nav);
         let polled = s.slot::<Polled>();
         polled.runs += 1;
         polled.nav_before.push(heard);

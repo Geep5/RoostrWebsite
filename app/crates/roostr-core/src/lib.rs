@@ -57,7 +57,7 @@ pub mod web;
 mod zone;
 
 pub use backend::{Backend, BackendEvent, JsonMap};
-pub use nav::{NavEvent, Navigator, Route};
+pub use nav::{Navigator, Route};
 pub use pane::{PaneState, PaneTab};
 pub use state::{Cx, State};
 pub use store::{AgentRef, Connection, ObjectSlot, Store, StoreEvent, TypeDef};

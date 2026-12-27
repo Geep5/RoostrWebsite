@@ -1,4 +1,4 @@
-//! The chat timeline of an object (`src/lib/chat.ts`): `chat` blocks under a
+//! The chat timeline of an object: `chat` blocks under a
 //! conversation root plus mailbox envelopes.
 //!
 //! Ordered by the message's own timestamp, NOT by block order. Block order is
@@ -60,14 +60,6 @@ fn reaction_line(block: &Block) -> Option<ReactionLine> {
         ts: meta_ts(block),
         removed: meta(block, "removed") == "1",
     })
-}
-
-/// The messages under one conversation root: its chat lines but the reactions.
-pub fn message_count(object: &Object, root_id: &str) -> usize {
-    chat_blocks(object, root_id)
-        .into_iter()
-        .filter(|b| meta(b, "kind") != "reaction")
-        .count()
 }
 
 /// Reaction lines (in block order) folded per message id: for each author, emoji and
@@ -755,20 +747,6 @@ mod tests {
             mailbox: Some(mailbox),
             ..threaded()
         }
-    }
-
-    #[test]
-    fn the_object_counts_its_own_threads_without_the_human_one() {
-        use crate::threads::object_thread_count;
-        assert_eq!(object_thread_count(&threaded()), 2);
-        let bare = Object {
-            conversations: None,
-            blocks: vec![],
-            ..threaded()
-        };
-        assert_eq!(object_thread_count(&bare), 0);
-        let mailed = with_mailbox(vec![envelope("first", 100, |_| {})]);
-        assert_eq!(object_thread_count(&mailed), 3);
     }
 
     #[test]
