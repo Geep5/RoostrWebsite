@@ -1,4 +1,4 @@
-//! A local RoostrRelay, record-mode replicas on it and the pack builder's
+//! A local RoostrRelay, replicas on it and the pack builder's
 //! part, for the tests that run records end to end.
 //! Include with `#[path = "support/record_world.rs"] mod record_world;`.
 #![allow(dead_code)]
@@ -21,7 +21,7 @@ use roostr_replica::records::{
     PACK_KIND, PATCH_KIND, PackAnnouncement, RecordHost, RecordSync, Records, StreamKey, seal_pack,
 };
 use roostr_replica::{RELAYS, ReplicaBackend, ReplicaParts};
-use roostr_replica_store::{RecordStore, SqliteChangeStore};
+use roostr_replica_store::{RecordStore, SqliteStore};
 use serde_json::{Value, json};
 
 use crate::support::eventually;
@@ -121,42 +121,31 @@ impl Drop for LocalRelay {
 
 // ── Replicas ────────────────────────────────────────────────────────
 
-pub async fn record_replica(
-    dir: &Path,
-    relays: &[&str],
-    keys: &Keys,
-) -> (ReplicaBackend, Arc<SqliteChangeStore>) {
-    let store = Arc::new(
-        SqliteChangeStore::open(dir.join("replica.sqlite"))
-            .await
-            .unwrap(),
-    );
+/// A replica in `dir` signed in as `keys`, not started.
+pub async fn signed_in(dir: &Path, relays: &[&str], keys: &Keys) -> (ReplicaBackend, Arc<SqliteStore>) {
+    let store = Arc::new(SqliteStore::open(dir.join("replica.sqlite")).await.unwrap());
     let kv = Arc::new(FileLocalKv::open(dir.join("local.json")).unwrap());
     kv.set(RELAYS, Some(&serde_json::to_string(relays).unwrap()));
-    kv.set(roostr_replica::records::RECORDS_FLAG, Some("1"));
-    let backend = ReplicaBackend::new(ReplicaParts {
+    let backend = ReplicaBackend::open(ReplicaParts {
         engine: roostr_engine::Engine::native().unwrap(),
         store: store.clone(),
-        legacy: Some(store.clone()),
         kv,
-        label: "record test replica".into(),
+        label: "test replica".into(),
     })
-    .records_if_flagged(store.clone())
     .await
     .unwrap();
-    assert!(backend.records().is_some(), "the flag turns record mode on");
-    backend
-        .mutate(
-            "nostr_key_import",
-            params(json!({ "key": keys.secret_hex() })),
-        )
-        .await
-        .unwrap();
+    let key = params(json!({ "key": keys.secret_hex() }));
+    backend.mutate("nostr_key_import", key).await.unwrap();
+    (backend, store)
+}
+
+pub async fn record_replica(dir: &Path, relays: &[&str], keys: &Keys) -> (ReplicaBackend, Arc<SqliteStore>) {
+    let (backend, store) = signed_in(dir, relays, keys).await;
     backend.start().await.unwrap();
     (backend, store)
 }
 
-pub async fn journal_drains(store: &SqliteChangeStore) -> bool {
+pub async fn journal_drains(store: &SqliteStore) -> bool {
     eventually(WAIT, async || store.journal().await.unwrap().is_empty()).await
 }
 
@@ -171,7 +160,7 @@ impl RecordHost for Nobody {
 
 /// A bare record sync on an in-memory store (no backend, no engine).
 pub async fn bare_sync(keys: &Keys, relay: &str) -> RecordSync {
-    let store: Arc<dyn RecordStore> = Arc::new(SqliteChangeStore::in_memory().await.unwrap());
+    let store: Arc<dyn RecordStore> = Arc::new(SqliteStore::in_memory().await.unwrap());
     let records = Arc::new(Records::open(store).await.unwrap());
     RecordSync::new(
         keys.clone(),

@@ -1,9 +1,7 @@
-//! [`ReplicaBackend`]: `src/lib/engine/backend.ts` (`WebBackend`) and iOS
-//! `Backend.swift` in Rust. Store + replay + query + mutate + relay sync
-//! behind [`roostr_core::Backend`]; all state lives on this device.
+//! [`ReplicaBackend`]: records + query + mutate + relay sync behind
+//! [`roostr_core::Backend`]; all state lives on this device.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use anyhow::{Result, anyhow, bail};
@@ -12,24 +10,21 @@ use futures::channel::mpsc;
 use futures::lock::Mutex as AsyncMutex;
 use parking_lot::Mutex;
 use roostr_core::backend::{Backend, BackendEvent, JsonMap};
-use roostr_core::lite::{LiteControl, VaultEstimate};
 use roostr_core::types::{
-    LiteStatus, Object, ObjectSummary, QueryResult, RelationDef, RelationOption, Settings, Space,
-    SpaceLoad, SpaceMember, SyncPhase, SyncStatus, is_system_type,
+    Object, ObjectSummary, QueryResult, RelationDef, RelationOption, Settings, Space, SpaceMember,
+    SyncPhase, SyncStatus, is_system_type,
 };
 use roostr_engine::{
-    Change, Engine, MutationRequest, MutationResponse, QueryUpdate, ServingInputs, StateInputs,
-    VanishCandidate, unpack_core_value_maps,
+    Change, Engine, MutationRequest, MutationResponse, QueryUpdate, ServingInputs, VanishCandidate,
+    unpack_core_value_maps,
 };
 use roostr_nostr::Keys;
 use roostr_nostr::spacekeys::{SpaceKeyring, space_owner};
-use roostr_replica_store::{
-    CachedReplay, ChangeRecord, ChangeStore, LegacyStore, PendingPublish, ReplayInput, StoreError,
-};
+use roostr_replica_store::Store;
 use roostr_rt::{BoxFuture, BoxStream};
 use serde_json::{Value as Json, json};
-use sha2::{Digest, Sha256};
 
+use crate::account::{AccountHost, AccountSync, SharedSpaceInfo, invite};
 use crate::device::DeviceInfo;
 use crate::identity;
 use crate::keyring::{KvSpaceKeyring, SPACE_KEYS};
@@ -37,8 +32,10 @@ use crate::local::LocalKv;
 use crate::records::upgrade::Source;
 use crate::records::{RecordHost, RecordSync, Records, StreamKey};
 use crate::rt;
-use crate::sync::{self, LiteScopes, RelaySync, SharedSpaceInfo, SyncHost, VANISH_LOG_ID};
+use crate::status;
 
+/// The synced vanish ledger object (`src/vanish.odin`).
+const VANISH_LOG_ID: &str = "__vanished__";
 /// Device-local key of the relay list (backend.ts `relays()`).
 pub const RELAYS: &str = "roostr-relays";
 
@@ -57,52 +54,14 @@ pub fn stored_relays(kv: &dyn LocalKv) -> Vec<String> {
 
 /// The kind-0 profile cache (profile.ts).
 pub const PROFILE: &str = "roostr-profile";
-/// Device-local: how much of the vault this replica holds, `"lite"` or
-/// `"full"`, decided on its first start ([`Inner::choose_holding`]).
-pub const HOLDING: &str = "roostr-holding";
 /// Device-local: this install's stable id, the device the directories'
 /// per-device counts are written under (`docs/state-sync.md`, "Directories").
 pub const DEVICE_ID: &str = "roostr-device-id";
-/// Store meta: what a lite replica holds whole ([`LiteScopes`] as JSON).
-const LITE_SCOPES: &str = "lite-scopes";
-/// The personal directory (`core/directory.odin`), and the prefix of the
-/// id of a space's directory.
-const DIRECTORY_ID: &str = "__directory__";
-const DIRECTORY_SPACE_PREFIX: &str = "__directory__:";
-/// [`LiteControl::estimate`], roughly: bytes per relay event (an encrypted
-/// change with its envelope), events a sync imports per second, and events
-/// per object while this device holds none to measure.
-const EVENT_BYTES: u64 = 1_600;
-const EVENTS_PER_SECOND: u64 = 120;
-const EVENTS_PER_OBJECT: u64 = 3;
-/// Persisted replays are valid only for the engine that computed them; the
-/// suffix versions this host's row encoding (Backend.swift `replayCacheVersion`).
-const REPLAY_ROW_VERSION: &str = "rust/1";
-/// How long a full pass replays objects no memo row serves before the
-/// first read returns; the rest are prepared in the background.
-const PREPARE_INLINE_MS: i64 = 1_000;
-/// One background preparation step: the page renders between steps.
-const PREPARE_STEP_MS: i64 = 50;
-/// A preparation step the store failed is retried after this.
-const PREPARE_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
-/// Preparation statuses: at most four a second.
-const PREPARE_EMIT_MS: i64 = 250;
-/// Memo rows the preparation writes at a time: what a reload mid-way loses at most.
-const MEMO_ROWS_PER_WRITE: usize = 50;
-/// How often a running replica checks its device record
-/// ([`Inner::write_device_record`]); the planner writes only what changed,
-/// and `last_seen` alone at most every 30 minutes.
-const DEVICE_CHECK: std::time::Duration = std::time::Duration::from_secs(5 * 60);
-/// A device record write that failed (offline, a relay not answering a
-/// lite fetch) is tried again after this.
-const DEVICE_RETRY: std::time::Duration = std::time::Duration::from_secs(15);
-
 /// Everything a replica runs on: built by [`ReplicaBackend::open_native`] /
 /// [`ReplicaBackend::open_browser`], or by hand in tests.
 pub struct ReplicaParts {
     pub engine: Engine,
-    pub store: Arc<dyn ChangeStore>,
-    pub legacy: Option<Arc<dyn LegacyStore>>,
+    pub store: Arc<dyn Store>,
     pub kv: Arc<dyn LocalKv>,
     /// What [`Backend::describe`] says ("replica in ~/Library/…").
     pub label: String,
@@ -137,17 +96,15 @@ pub struct ReplicaBackend {
 struct Session {
     keys: Keys,
     author: String,
-    sync: RelaySync,
-    /// Record mode: this sync runs instead of `sync` (which never starts).
-    records: Option<RecordSync>,
+    account: AccountSync,
+    records: RecordSync,
 }
 
 #[derive(Default)]
 struct State {
-    /// Replayed object states (plain maps, as `/api/objects/:id` serves them).
+    /// Object states (plain maps, as `/api/objects/:id` serves them): each
+    /// record's view.
     states: HashMap<String, Arc<Json>>,
-    /// What each state was replayed from.
-    inputs: HashMap<String, ReplayInput>,
     /// Ids the synced ledger says are gone.
     vanished: HashSet<String>,
     dirty: HashSet<String>,
@@ -158,55 +115,20 @@ struct State {
     /// Engine generation the query cache was loaded for (`needsColdLoad`).
     query_generation: Option<u64>,
     status: SyncStatus,
-    seeded: bool,
     logging_out: bool,
     mutations: usize,
     shared_refreshes: usize,
-    /// Objects awaiting their first replay this session, the next last
-    /// ([`Inner::ensure`]); those already replayed are skipped.
-    backlog: Vec<String>,
-    /// The backlog's objects not replayed yet.
-    waiting: HashSet<String>,
-    /// How many objects the preparation in flight started with.
-    preparing_total: u64,
-    /// Bumped by every full pass: an older pass's background preparation stops.
-    prepare_generation: u64,
-    /// The pass a background preparation runs for.
-    preparing_driver: Option<u64>,
-    last_prepare_emit: i64,
-    /// Replay memo rows not written yet.
-    memo: Vec<CachedReplay>,
-    /// `bootstrapped` as sync last reported it; shown once prepared.
-    sync_bootstrapped: bool,
-    /// `Some` on a lite replica ([`roostr_core::lite`]).
-    lite: Option<LiteHold>,
-    /// The spaces sync follows as shared (their own `#h` stream); every
-    /// other space syncs in the personal stream.
+    /// The spaces synced as shared (their own stream); every other space
+    /// syncs in the personal stream.
     shared_spaces: HashSet<String>,
-    /// This session's device record writer runs ([`Inner::start_device_records`]).
-    device_writer: bool,
-}
-
-/// What a lite replica holds and is doing.
-#[derive(Default)]
-struct LiteHold {
-    scopes: LiteScopes,
-    /// The first directory fetch finished with every relay answering.
-    checked: bool,
-    /// Space downloads in flight.
-    loading: Vec<SpaceLoad>,
-    /// Ids fetched from the relays this session: each is asked once (sync
-    /// follows it from then on, or no relay had it).
-    asked: HashSet<String>,
-    /// Bumped whenever the shared spaces (the keys a fetch asks under)
-    /// change: a fetch that overlapped a change records nothing as asked.
-    keys_generation: u64,
+    /// This session wrote its device record ([`Inner::spawn_device_record`]).
+    device_written: bool,
 }
 
 struct Inner {
     engine: Engine,
-    store: Arc<dyn ChangeStore>,
-    legacy: Option<Arc<dyn LegacyStore>>,
+    store: Arc<dyn Store>,
+    records: Arc<Records>,
     kv: Arc<dyn LocalKv>,
     keyring: Arc<KvSpaceKeyring>,
     label: String,
@@ -220,21 +142,10 @@ struct Inner {
     /// The engine's query cache: pushes, queries and plans never interleave.
     cache_lock: AsyncMutex<()>,
     refresh_lock: AsyncMutex<()>,
-    /// Owner deletion signals, applied one at a time.
-    owner_signals: AsyncMutex<()>,
-    /// A fresh replica starts lite ([`ReplicaBackend::lite_by_default`]).
-    lite_default: AtomicBool,
-    /// One lite directory fetch at a time ([`Inner::lite_frame`]).
-    lite_frame_lock: AsyncMutex<()>,
     /// What this replica's device record calls it.
     device: DeviceInfo,
-    /// One device record write at a time.
-    device_lock: AsyncMutex<()>,
     /// Makes this device's id once: two first readers at once would each make their own.
     device_id_lock: Mutex<()>,
-    /// Record mode ([`ReplicaBackend::with_records`]): states are record
-    /// views and commits are patches; unset = the change DAG.
-    records: std::sync::OnceLock<Arc<Records>>,
 }
 
 fn now_ms() -> i64 {
@@ -271,62 +182,6 @@ fn map_member<'a>(value: &'a Json, key: &str) -> Option<&'a Json> {
 /// `repeat`'s map entries.
 fn repeat_entry<'a>(o: &'a Json, key: &str) -> Option<&'a Json> {
     map_member(field(o, "repeat"), key)
-}
-
-/// A space's directory id (`core/directory.odin` `directory_space_id`).
-fn directory_id(space_id: &str) -> String {
-    format!("{DIRECTORY_SPACE_PREFIX}{space_id}")
-}
-
-fn is_directory_id(id: &str) -> bool {
-    id == DIRECTORY_ID || id.starts_with(DIRECTORY_SPACE_PREFIX)
-}
-
-/// A directory's entries under `prefix` (`space:`, `pin:`, `type:`,
-/// `rel:`, `count:`): (the rest of the field key, its value).
-fn directory_entries<'a>(
-    dir: &'a Json,
-    prefix: &'a str,
-) -> impl Iterator<Item = (&'a str, &'a Json)> {
-    dir["fields"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(move |(key, value)| Some((key.strip_prefix(prefix)?, value)))
-}
-
-/// A directory Map entry's string member ("" when unset).
-fn member_str<'a>(entry: &'a Json, key: &str) -> &'a str {
-    map_member(entry, key)
-        .and_then(|v| v["stringValue"].as_str())
-        .unwrap_or("")
-}
-
-/// A builder completed this directory (`version` 1).
-fn directory_ready(dir: Option<&Arc<Json>>) -> bool {
-    dir.is_some_and(|d| !deleted(d) && fint(d, "version") == Some(1))
-}
-
-/// Objects per type key a directory counts: every device's
-/// `count:<type>:<device>` summed (the type key is all before the last `:`).
-fn directory_counts(dir: &Json) -> HashMap<String, u64> {
-    let mut sums: HashMap<String, i64> = HashMap::new();
-    for (rest, value) in directory_entries(dir, "count:") {
-        let Some((type_key, _device)) = rest.rsplit_once(':') else {
-            continue;
-        };
-        *sums.entry(type_key.to_string()).or_default() += int_of(&value["intValue"]).unwrap_or(0);
-    }
-    sums.into_iter()
-        .filter(|(_, n)| *n > 0)
-        .map(|(key, n)| (key, n as u64))
-        .collect()
-}
-
-/// Counted as an object of the vault, as the directories count (spaces and
-/// bookkeeping are not).
-fn counted(o: &Json) -> bool {
-    !deleted(o) && type_key(o) != "channel" && !is_system_type(type_key(o))
 }
 
 /// protobuf int64 as JSON: a number, or a string.
@@ -375,6 +230,16 @@ fn space_of_state(o: &Json) -> String {
     }
 }
 
+/// Every string in `value`, each once.
+fn strings(value: &Json, out: &mut Vec<String>) {
+    match value {
+        Json::String(s) if !out.contains(s) => out.push(s.clone()),
+        Json::Array(items) => items.iter().for_each(|item| strings(item, out)),
+        Json::Object(entries) => entries.values().for_each(|item| strings(item, out)),
+        _ => {}
+    }
+}
+
 /// An object as the engine's query cache holds it: queries read fields and
 /// text blocks only (filters, sorts, full-text search, the snippet), so
 /// conversations, files and embeds stay out. A whole vault's states (a phone
@@ -414,53 +279,17 @@ fn heads(o: &Json) -> Vec<&str> {
         .collect()
 }
 
-/// Sync tracing: how many chat blocks a replayed state holds and its latest.
-fn trace_chat_summary(o: &Json) -> String {
-    let chats: Vec<&Json> = o["blocks"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|b| b["content"]["custom"]["contentType"] == "chat")
-        .collect();
-    let ts = |b: &Json| -> i64 {
-        let t = &b["content"]["custom"]["meta"]["ts"];
-        t.as_i64()
-            .or_else(|| t.as_str().and_then(|s| s.parse().ok()))
-            .unwrap_or(0)
-    };
-    match chats.iter().max_by_key(|b| ts(b)) {
-        None => "no chat".to_string(),
-        Some(last) => {
-            let meta = &last["content"]["custom"]["meta"];
-            format!(
-                "{} chat message(s), latest at {} ms by {}: {:?}",
-                chats.len(),
-                ts(last),
-                meta["author"].as_str().unwrap_or("?"),
-                roostr_core::sync_trace::head(meta["text"].as_str().unwrap_or(""), 60)
-            )
-        }
-    }
-}
-
-fn unavailable(error: &anyhow::Error) -> bool {
-    matches!(
-        error.downcast_ref::<StoreError>(),
-        Some(StoreError::Unavailable(_) | StoreError::Closed)
-    )
-}
-
 impl ReplicaBackend {
     #[allow(clippy::arc_with_non_send_sync)]
-    pub fn new(parts: ReplicaParts) -> Self {
-        let keyring = Arc::new(KvSpaceKeyring::new(parts.kv.clone()));
-        Self {
+    pub async fn open(parts: ReplicaParts) -> Result<Self> {
+        let records = Records::open(parts.store.clone()).await?;
+        Ok(Self {
             inner: Arc::new(Inner {
                 engine: parts.engine,
                 store: parts.store,
-                legacy: parts.legacy,
+                records: Arc::new(records),
+                keyring: Arc::new(KvSpaceKeyring::new(parts.kv.clone())),
                 kv: parts.kv,
-                keyring,
                 label: parts.label,
                 session: Mutex::new(None),
                 state: Mutex::new(State {
@@ -473,65 +302,20 @@ impl ReplicaBackend {
                 mutation_lock: AsyncMutex::new(()),
                 cache_lock: AsyncMutex::new(()),
                 refresh_lock: AsyncMutex::new(()),
-                owner_signals: AsyncMutex::new(()),
-                lite_default: AtomicBool::new(false),
-                lite_frame_lock: AsyncMutex::new(()),
                 device: DeviceInfo::this_platform(),
-                device_lock: AsyncMutex::new(()),
                 device_id_lock: Mutex::new(()),
-                records: std::sync::OnceLock::new(),
             }),
-        }
+        })
     }
 
-    /// A replica that holds nothing yet starts lite ([`roostr_core::lite`]):
-    /// the browser and the iPhone. One that already holds a vault, or that
-    /// chose before, keeps its choice ([`HOLDING`]).
-    pub fn lite_by_default(self) -> Self {
-        self.inner.lite_default.store(true, Ordering::Relaxed);
-        self
-    }
-
-    /// Record mode (glonOdin `docs/state-objects.md`) over `store`: states
-    /// are record views, commits patches, sync packs and the relay cursor
-    /// ([`crate::records`]). Before the first start; off by default.
-    pub async fn with_records(
-        self,
-        store: Arc<dyn roostr_replica_store::RecordStore>,
-    ) -> Result<Self> {
-        let records = Records::open(store).await?;
-        if self.inner.records.set(Arc::new(records)).is_err() {
-            bail!("record mode is already on");
-        }
-        Ok(self)
-    }
-
-    /// Whether record mode is on.
-    pub fn records(&self) -> Option<Arc<Records>> {
-        self.inner.records.get().cloned()
+    /// This device's records.
+    pub fn records(&self) -> Arc<Records> {
+        self.inner.records.clone()
     }
 
     /// The running record sync, if any (tests, diagnostics).
     pub fn record_sync(&self) -> Option<RecordSync> {
-        self.inner.session().and_then(|s| s.records.clone())
-    }
-
-    /// [`Self::with_records`]: every device syncs records (the legacy
-    /// protocol is retired). The local [`crate::records::RECORDS_FLAG`] set
-    /// to `"0"` (the browser's `localStorage`, `local.json`) or natively
-    /// `ROOSTR_RECORDS=0` keeps the legacy sync, for diagnosis only.
-    pub async fn records_if_flagged(
-        self,
-        store: Arc<dyn roostr_replica_store::RecordStore>,
-    ) -> Result<Self> {
-        let legacy = self.inner.kv.get(crate::records::RECORDS_FLAG).as_deref() == Some("0");
-        #[cfg(not(target_family = "wasm"))]
-        let legacy = legacy || std::env::var("ROOSTR_RECORDS").is_ok_and(|v| v == "0");
-        if legacy {
-            Ok(self)
-        } else {
-            self.with_records(store).await
-        }
+        self.inner.session().map(|s| s.records.clone())
     }
 
     /// The desktop replica in `dir` (created): `replica.sqlite` and the
@@ -539,19 +323,14 @@ impl ReplicaBackend {
     #[cfg(not(target_family = "wasm"))]
     pub async fn open_native(dir: &std::path::Path) -> Result<Self> {
         std::fs::create_dir_all(dir)?;
-        let store = roostr_replica_store::SqliteChangeStore::open(dir.join("replica.sqlite"))
-            .await
-            .map_err(|e| anyhow!("{e}"))?;
+        let store = roostr_replica_store::SqliteStore::open(dir.join("replica.sqlite")).await?;
         let kv = crate::local::FileLocalKv::open(dir.join("local.json"))?;
-        let store = Arc::new(store);
-        Self::new(ReplicaParts {
-            engine: Engine::native().map_err(|e| anyhow!("{e}"))?,
-            store: store.clone(),
-            legacy: Some(store.clone()),
+        Self::open(ReplicaParts {
+            engine: Engine::native()?,
+            store: Arc::new(store),
             kv: Arc::new(kv),
             label: format!("this device's replica in {}", dir.display()),
         })
-        .records_if_flagged(store)
         .await
     }
 
@@ -573,23 +352,14 @@ impl ReplicaBackend {
     #[cfg(target_family = "wasm")]
     #[allow(clippy::arc_with_non_send_sync)]
     pub async fn open_browser(source: &roostr_engine::WebSource) -> Result<Self> {
-        let engine = Engine::load(source).await.map_err(|e| anyhow!("{e}"))?;
-        let store = roostr_replica_store::IdbChangeStore::open(
-            roostr_replica_store::IdbChangeStore::DEFAULT_NAME,
-        )
-        .await
-        .map_err(|e| anyhow!("{e}"))?;
-        let backend = Self::new(ReplicaParts {
-            engine,
-            store: Arc::new(store.clone()),
-            legacy: Some(Arc::new(store.clone())),
+        use roostr_replica_store::IdbStore;
+        Self::open(ReplicaParts {
+            engine: Engine::load(source).await?,
+            store: Arc::new(IdbStore::open(IdbStore::DEFAULT_NAME).await?),
             kv: Arc::new(crate::local::BrowserLocalKv),
             label: "this browser's replica".into(),
         })
-        .lite_by_default()
-        .records_if_flagged(Arc::new(store.clone()))
-        .await?;
-        Ok(backend)
+        .await
     }
 
     pub fn kv(&self) -> Arc<dyn LocalKv> {
@@ -614,20 +384,11 @@ impl ReplicaBackend {
         self.inner.stop();
     }
 
-    /// Reconnect every relay and reconcile (foregrounding, network changes).
+    /// Reconnect every relay and catch up (foregrounding, network changes).
     pub fn resume(&self) {
         if let Some(session) = self.inner.session() {
-            match &session.records {
-                Some(records) => records.resume(),
-                None => session.sync.resume(),
-            }
-        }
-    }
-
-    /// Wait until sync has nothing in flight (tests, shutdown).
-    pub async fn await_idle(&self) {
-        if let Some(session) = self.inner.session() {
-            session.sync.await_idle().await;
+            session.account.resume();
+            session.records.resume();
         }
     }
 
@@ -681,16 +442,6 @@ impl ReplicaBackend {
     pub async fn upcoming_occurrences(&self, after: i64, limit: usize) -> Result<Vec<Occurrence>> {
         self.inner.upcoming_occurrences(after, limit).await
     }
-
-    /// Write this device's record now (glonOdin `core/device.odin`; it is
-    /// also written once the first sync settles, when what this device
-    /// holds changes, and on a timer). `true` when something was due: the
-    /// planner writes only what changed and `last_seen` alone at most
-    /// every 30 minutes.
-    pub async fn write_device_record(&self) -> Result<bool> {
-        self.inner.ready().await?;
-        self.inner.write_device_record().await
-    }
 }
 
 impl Inner {
@@ -731,30 +482,15 @@ impl Inner {
         }
         let keys = identity::load(&*self.kv).ok_or_else(|| anyhow!("no key"))?;
         self.upgrade(&keys).await?;
-        {
-            let mut st = self.state.lock();
-            st.all_dirty = true;
-            st.seeded = false;
-        }
-        let session = Arc::new(self.new_session(keys));
-        self.choose_holding(&session).await?;
-        *self.session.lock() = Some(session.clone());
-        self.refresh_shared().await;
-        // Converge the bundled catalog: a replica that already walked the
-        // vault seeds now; a fresh one when its first history pass ends.
-        if self.store.bootstrapped().await.unwrap_or(false) {
-            self.seed_defaults();
-        }
-        self.start_sync(&session).await;
-        self.spawn_refresh();
+        self.state.lock().all_dirty = true;
+        let session = Arc::new(self.new_session(keys)?);
+        self.begin(session.clone()).await;
         Ok(session)
     }
 
     /// What the old protocol left here becomes records ([`crate::records::upgrade`]).
     async fn upgrade(&self, keys: &Keys) -> Result<()> {
-        let (Some(records), Some(legacy)) = (self.records.get(), &self.legacy) else {
-            return Ok(());
-        };
+        let records = &self.records;
         let spaces: Vec<StreamKey> = self
             .keyring
             .all()
@@ -771,9 +507,8 @@ impl Inner {
         };
         let upgraded = async {
             if records.upgrade_due(Source::Replica).await? {
-                let from = &**legacy;
                 records
-                    .upgrade(Source::Replica, from, &self.engine, keys, &spaces, progress)
+                    .upgrade(Source::Replica, &*self.store, &self.engine, keys, &spaces, progress)
                     .await?;
             }
             #[cfg(target_family = "wasm")]
@@ -801,188 +536,55 @@ impl Inner {
     }
 
     #[allow(clippy::arc_with_non_send_sync)]
-    fn new_session(self: &Arc<Self>, keys: Keys) -> Session {
-        let host: Arc<dyn SyncHost> = Arc::new(Host(Arc::downgrade(self)));
-        let records = self.records.get().and_then(|records| {
-            let host: Arc<dyn RecordHost> = Arc::new(Host(Arc::downgrade(self)));
-            RecordSync::new(keys.clone(), self.relays(), records.clone(), host)
-                .map_err(|error| log::error!("[replica] record sync: {error:#}"))
-                .ok()
-        });
-        let sync = RelaySync::new(
-            self.engine.clone(),
-            self.store.clone(),
+    fn new_session(self: &Arc<Self>, keys: Keys) -> Result<Session> {
+        let host = Arc::new(Host(Arc::downgrade(self)));
+        let records = RecordSync::new(keys.clone(), self.relays(), self.records.clone(), host.clone())?;
+        let account = AccountSync::new(
             keys.clone(),
             self.relays(),
             self.keyring.clone(),
             self.kv.clone(),
             host,
         );
-        Session {
+        Ok(Session {
             author: keys.author_id(),
             keys,
-            sync,
+            account,
             records,
-        }
+        })
+    }
+
+    /// `session` is the running one from here on: its spaces are known
+    /// before its records sync, which asks which stream an object is in.
+    async fn begin(self: &Arc<Self>, session: Arc<Session>) {
+        *self.session.lock() = Some(session.clone());
+        self.state.lock().device_written = false;
+        self.refresh_shared().await;
+        session.account.start();
+        rt::spawn(async move {
+            if let Err(error) = session.records.start().await {
+                log::warn!("[replica] record sync start failed: {error:#}");
+            }
+        });
     }
 
     fn stop(&self) {
         if let Some(session) = self.session.lock().take() {
-            session.sync.stop();
-            if let Some(records) = &session.records {
-                records.stop();
-            }
+            session.account.stop();
+            session.records.stop();
         }
-        // The next start prepares again from what the memo then holds.
-        let mut st = self.state.lock();
-        st.seeded = false;
-        st.device_writer = false;
-        st.prepare_generation += 1;
     }
 
     /// Relays changed: the running sync moves to the new list.
-    #[allow(clippy::arc_with_non_send_sync)]
-    async fn restart_sync(self: &Arc<Self>) {
+    async fn restart_sync(self: &Arc<Self>) -> Result<()> {
         let _start = self.start_lock.lock().await;
-        let Some(old) = self.session.lock().take() else {
-            return;
-        };
-        old.sync.stop();
-        if let Some(records) = &old.records {
-            records.stop();
-        }
-        let session = Arc::new(self.new_session(old.keys.clone()));
-        self.state.lock().device_writer = false;
-        if let Err(error) = self.choose_holding(&session).await {
-            log::warn!("[replica] holding after a relay change: {error:#}");
-        }
-        *self.session.lock() = Some(session.clone());
-        self.refresh_shared().await;
-        self.start_sync(&session).await;
-    }
-
-    /// Lite or full, decided on a replica's first start ([`HOLDING`]): lite
-    /// when this platform starts lite ([`ReplicaBackend::lite_by_default`])
-    /// and the store holds nothing yet; a replica already holding a vault
-    /// stays full. A lite session starts with what it holds whole.
-    async fn choose_holding(&self, session: &Session) -> Result<()> {
-        // Record mode holds every stream whole (a lite record replica reads
-        // single objects through `RecordSync::fetch_object`).
-        if session.records.is_some() {
-            self.state.lock().lite = None;
+        let Some(old) = self.session() else {
             return Ok(());
-        }
-        let lite = match self.kv.get(HOLDING).as_deref() {
-            Some(holding) => holding == "lite",
-            None => {
-                let fresh = self.lite_default.load(Ordering::Relaxed)
-                    && !self.store.bootstrapped().await?
-                    && self.store.object_ids().await?.is_empty();
-                self.kv
-                    .set(HOLDING, Some(if fresh { "lite" } else { "full" }));
-                fresh
-            }
         };
-        if !lite {
-            self.state.lock().lite = None;
-            return Ok(());
-        }
-        let scopes: LiteScopes = self
-            .store
-            .meta(LITE_SCOPES.to_string())
-            .await?
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
-        {
-            let mut st = self.state.lock();
-            match st.lite.as_mut() {
-                Some(lite) => lite.scopes = scopes.clone(),
-                None => {
-                    st.lite = Some(LiteHold {
-                        scopes: scopes.clone(),
-                        ..LiteHold::default()
-                    });
-                }
-            }
-        }
-        session.sync.set_lite(Some(scopes)).await?;
+        self.stop();
+        let session = Arc::new(self.new_session(old.keys.clone())?);
+        self.begin(session).await;
         Ok(())
-    }
-
-    /// Starts `session`'s sync - once every object is prepared: sync asks
-    /// which space an object is in (where its writes go, whether this
-    /// device may rebase its own orphans there), which only its state
-    /// answers. A lite replica then fetches its directories.
-    async fn start_sync(self: &Arc<Self>, session: &Arc<Session>) {
-        if let Some(records) = session.records.clone() {
-            // Records carry the objects; space keys still come by keyring backup and gift wrap.
-            session.sync.start_keys();
-            let this = self.clone();
-            rt::spawn(async move {
-                let started = match this.ensure_complete().await {
-                    Ok(()) => records.start().await,
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = started {
-                    log::warn!("[replica] record sync start failed: {error:#}");
-                }
-            });
-            return;
-        }
-        if self.state.lock().waiting.is_empty() {
-            match session.sync.start().await {
-                Ok(()) => self.spawn_lite_frame(),
-                Err(error) => log::warn!("[replica] sync start failed: {error:#}"),
-            }
-            return;
-        }
-        let (this, session) = (self.clone(), session.clone());
-        let start: BoxFuture<()> = Box::pin(async move {
-            let started = match this.ensure_complete().await {
-                Ok(()) => session.sync.start().await,
-                Err(error) => Err(error),
-            };
-            match started {
-                Ok(()) => this.spawn_lite_frame(),
-                Err(error) => log::warn!("[replica] sync start failed: {error:#}"),
-            }
-        });
-        rt::spawn(start);
-    }
-
-    /// Idempotent by fixture: a converged space commits nothing; once per
-    /// session. Never on a lite replica: converging reads every space.
-    fn seed_defaults(self: &Arc<Self>) {
-        {
-            let mut st = self.state.lock();
-            if st.seeded || st.logging_out || st.lite.is_some() || self.session.lock().is_none() {
-                return;
-            }
-            st.seeded = true;
-        }
-        let this = self.clone();
-        rt::spawn(async move {
-            // Converging reads every space: none may be still unprepared.
-            let result = match this.ensure_complete().await {
-                Ok(()) => {
-                    this.mutate_inner("bootstrap_space_defaults", JsonMap::new(), false)
-                        .await
-                }
-                Err(error) => Err(error),
-            };
-            if let Err(error) = result {
-                log::warn!("[replica] bootstrap_space_defaults failed: {error:#}");
-            }
-        });
-    }
-
-    /// Whether something written here has reached no relay yet: a change, or with record sync a
-    /// record's patch. Erasing this copy would lose it.
-    async fn unsent(&self) -> Result<bool> {
-        match self.records.get() {
-            Some(records) => Ok(!records.store().journal().await?.is_empty()),
-            None => Ok(!self.store.pending_publishes().await?.is_empty()),
-        }
     }
 
     async fn logout(self: &Arc<Self>) -> Result<()> {
@@ -994,27 +596,22 @@ impl Inner {
             st.logging_out = true;
         }
         let result = async {
-            if self.unsent().await? {
+            if !self.records.store().journal().await?.is_empty() {
                 bail!(
                     "Unpublished changes remain on this device. Connect to a relay or explicitly export them before logging out."
                 );
             }
             self.stop();
             self.store.clear().await?;
-            // The next identity decides lite or full afresh.
-            for key in [SPACE_KEYS, PROFILE, HOLDING, "roostr-shared-queued"] {
+            for key in [SPACE_KEYS, PROFILE] {
                 self.kv.set(key, None);
             }
             identity::clear(&*self.kv);
             self.engine.reset_all().await;
             let mut st = self.state.lock();
-            let status = SyncStatus::default();
             *st = State {
                 all_dirty: true,
                 logging_out: true,
-                status,
-                // A preparation still running for the old vault stops.
-                prepare_generation: st.prepare_generation + 1,
                 ..State::default()
             };
             Ok(())
@@ -1028,15 +625,6 @@ impl Inner {
 
     /// Recompute dirty states: a read waits for the pass already running and
     /// runs at most one more, covering everything dirtied before it was made.
-    ///
-    /// Objects with no state this session that no memo row serves (the
-    /// first open after an import or an engine update: the whole vault) are
-    /// the backlog. A full pass replays it for [`PREPARE_INLINE_MS`] at most
-    /// and leaves the rest to [`Inner::start_preparing`], so the workspace
-    /// opens while the vault is still being prepared: reads see the objects
-    /// prepared so far, what is asked for by id goes first
-    /// ([`Inner::ensure_ids`]), and the status shows the count and withholds
-    /// `bootstrapped` until [`BackendEvent::Prepared`].
     async fn ensure(self: &Arc<Self>) -> Result<()> {
         let _pass = self.ensure_lock.lock().await;
         let needed = {
@@ -1049,261 +637,30 @@ impl Inner {
         Ok(())
     }
 
-    /// [`Inner::ensure`] and the whole backlog: for answers about every
-    /// object (the sync digest, serving, reminders, the catalog seeding).
-    async fn ensure_complete(self: &Arc<Self>) -> Result<()> {
-        loop {
-            if self.session().is_none() {
-                // Stopped (a logout, the tab going away): keep what is prepared.
-                self.save_memo(true).await;
-                bail!("the replica stopped");
-            }
-            self.ensure().await?;
-            let more = {
-                let _pass = self.ensure_lock.lock().await;
-                self.prepare(PREPARE_STEP_MS, None).await?
-            };
-            self.save_memo(!more).await;
-            if !more {
-                return Ok(());
-            }
-            // The page renders between steps.
-            roostr_nostr::sleep(std::time::Duration::ZERO).await;
-        }
-    }
-
-    /// [`Inner::ensure`], then those of `ids` still in the backlog, now.
-    async fn ensure_ids(self: &Arc<Self>, ids: &[String]) -> Result<()> {
-        self.ensure().await?;
-        let wanted: Vec<String> = {
-            let st = self.state.lock();
-            ids.iter()
-                .filter(|id| st.waiting.contains(*id))
-                .cloned()
-                .collect()
-        };
-        if wanted.is_empty() {
-            return Ok(());
-        }
-        {
-            let _pass = self.ensure_lock.lock().await;
-            self.prepare(i64::MAX, Some(&wanted)).await?;
-        }
-        self.save_memo(true).await;
-        Ok(())
-    }
-
     async fn rebuild_states(self: &Arc<Self>) -> Result<()> {
-        let rebuilt = std::mem::take(&mut self.state.lock().all_dirty);
-        if rebuilt {
-            self.state.lock().dirty.clear();
-            let misses = match self.restore_cached_states().await {
-                Ok(ids) => ids,
-                Err(error) => {
-                    self.state.lock().all_dirty = true;
-                    return Err(error);
-                }
-            };
-            let mut st = self.state.lock();
-            st.prepare_generation += 1;
-            st.waiting = misses.iter().cloned().collect();
-            st.preparing_total = misses.len() as u64;
-            st.backlog = misses;
-            st.backlog.reverse();
-            st.vanished.clear();
-        }
+        let all = std::mem::take(&mut self.state.lock().all_dirty);
         let ids: Vec<String> = self.state.lock().dirty.drain().collect();
-        if !ids.is_empty() {
-            let pending = match self.store.pending_change_ids().await {
-                Ok(pending) => pending,
-                Err(error) => {
-                    self.requeue(rebuilt, &ids);
-                    return Err(error.into());
-                }
-            };
-            for (index, id) in ids.iter().enumerate() {
-                match self.replay_one(id, &pending).await {
-                    Ok(Some(row)) => self.state.lock().memo.push(row),
-                    Ok(None) => {}
-                    Err(error) if unavailable(&error) => {
-                        // An interrupted pass must run again, or objects it
-                        // never reached stay missing for the session.
-                        self.requeue(rebuilt, &ids[index..]);
-                        return Err(error);
-                    }
-                    // One malformed legacy object must never brick the vault.
-                    Err(error) => log::warn!("[replica] replay failed for {id}: {error:#}"),
-                }
-                self.state.lock().waiting.remove(id);
-            }
-        }
-        if rebuilt {
-            // The vanish ledger and the spaces come first (see
-            // `restore_cached_states`): the sweep below reads the ledger.
-            if let Err(error) = self.prepare(PREPARE_INLINE_MS, None).await {
-                self.state.lock().all_dirty = true;
-                return Err(error);
-            }
-        }
-        self.save_memo(true).await;
-        self.enforce_vanished(rebuilt, &ids).await?;
-        // A directory replayed: what a lite replica draws may have changed.
-        if self.state.lock().lite.is_some() && ids.iter().any(|id| is_directory_id(id)) {
-            self.emit_status(true);
-        }
-        if rebuilt && !self.state.lock().waiting.is_empty() {
-            self.emit_status(true);
-            self.start_preparing();
-        }
-        Ok(())
-    }
-
-    fn requeue(&self, rebuilt: bool, ids: &[String]) {
-        let mut st = self.state.lock();
-        if rebuilt {
-            st.all_dirty = true;
-        }
-        st.dirty.extend(ids.iter().cloned());
-    }
-
-    /// Replays backlog objects - `only` those, else the next ones - until
-    /// `budget_ms` passed (one at least); whether any are left. Each lands
-    /// in the view as it is replayed. Caller holds `ensure_lock`.
-    async fn prepare(self: &Arc<Self>, budget_ms: i64, only: Option<&[String]>) -> Result<bool> {
-        let started = now_ms();
-        let mut only = only.map(|ids| ids.iter());
-        let mut pending: Option<HashSet<String>> = None;
-        loop {
-            let next = {
-                let mut st = self.state.lock();
-                loop {
-                    let id = match only.as_mut() {
-                        Some(ids) => ids.next().cloned(),
-                        None => st.backlog.pop(),
-                    };
-                    match id {
-                        Some(id) if !st.waiting.contains(&id) => continue,
-                        id => break id,
-                    }
-                }
-            };
-            let Some(id) = next else {
-                break;
-            };
-            if pending.is_none() {
-                pending = Some(self.store.pending_change_ids().await?);
-            }
-            match self
-                .replay_one(&id, pending.as_ref().expect("read above"))
-                .await
-            {
-                Ok(Some(row)) => self.state.lock().memo.push(row),
-                Ok(None) => {}
-                Err(error) if unavailable(&error) => {
-                    // Still waiting: the next step starts with it.
-                    self.state.lock().backlog.push(id);
-                    return Err(error);
-                }
-                Err(error) => log::warn!("[replica] replay failed for {id}: {error:#}"),
-            }
-            self.state.lock().waiting.remove(&id);
-            // The ledger sweeps every state prepared so far; anything else
-            // is checked against it (no refresh: the pass's own follows).
-            if id == VANISH_LOG_ID {
-                self.enforce_vanished(true, &[]).await?;
+        let rebuilt = async {
+            if all {
+                self.state.lock().vanished.clear();
+                self.restore_records().await?;
             } else {
-                self.enforce_vanished(false, std::slice::from_ref(&id))
-                    .await?;
+                for id in &ids {
+                    let view = self.records.view(id).await?;
+                    self.set_state(id, view);
+                }
             }
-            let touched = [id];
-            self.notify(&touched);
-            if now_ms() - started >= budget_ms {
-                break;
-            }
+            self.enforce_vanished(all, &ids).await
         }
-        Ok(!self.state.lock().waiting.is_empty())
-    }
-
-    /// The rest of the backlog in the background, a step at a time with the
-    /// page rendering in between and the memo written as it goes (a reload
-    /// resumes where this left off); then reads see the whole vault again.
-    fn start_preparing(self: &Arc<Self>) {
-        let generation = {
+        .await;
+        if rebuilt.is_err() {
+            // An interrupted pass must run again, or objects it never
+            // reached stay missing for the session.
             let mut st = self.state.lock();
-            if st.preparing_driver == Some(st.prepare_generation) {
-                return;
-            }
-            st.preparing_driver = Some(st.prepare_generation);
-            st.prepare_generation
-        };
-        let this = self.clone();
-        let driver: BoxFuture<()> = Box::pin(async move {
-            let current = || {
-                let st = this.state.lock();
-                st.prepare_generation == generation && !st.logging_out
-            };
-            let mut wait = std::time::Duration::ZERO;
-            while current() {
-                roostr_nostr::sleep(wait).await;
-                let step = {
-                    let _pass = this.ensure_lock.lock().await;
-                    if !current() {
-                        break;
-                    }
-                    this.prepare(PREPARE_STEP_MS, None).await
-                };
-                match step {
-                    Ok(true) => {
-                        wait = std::time::Duration::ZERO;
-                        this.save_memo(false).await;
-                        this.emit_status(false);
-                    }
-                    Ok(false) => break,
-                    Err(error) => {
-                        log::warn!("[replica] preparing paused: {error:#}");
-                        wait = PREPARE_RETRY;
-                    }
-                }
-            }
-            this.save_memo(true).await;
-            let finished = {
-                let mut st = this.state.lock();
-                if st.preparing_driver == Some(generation) {
-                    st.preparing_driver = None;
-                }
-                let finished = st.prepare_generation == generation && st.waiting.is_empty();
-                if finished {
-                    st.preparing_total = 0;
-                }
-                finished
-            };
-            if finished {
-                this.emit_status(true);
-                this.emit(BackendEvent::Prepared);
-                // Shared spaces read every object of theirs.
-                this.spawn_refresh();
-            }
-        });
-        rt::spawn(driver);
-    }
-
-    /// Writes the memo rows replayed since the last write: once enough
-    /// piled up, or all of them when `all`.
-    async fn save_memo(&self, all: bool) {
-        let rows = {
-            let mut st = self.state.lock();
-            if st.memo.is_empty() || (!all && st.memo.len() < MEMO_ROWS_PER_WRITE) {
-                return;
-            }
-            std::mem::take(&mut st.memo)
-        };
-        if let Err(error) = self
-            .store
-            .put_cached_replays(rows, self.replay_version())
-            .await
-        {
-            log::debug!("[replica] replay memo not written: {error}");
+            st.all_dirty |= all;
+            st.dirty.extend(ids);
         }
+        rebuilt
     }
 
     /// Shows `detail` as what the replica is doing before its sync runs
@@ -1317,118 +674,14 @@ impl Inner {
                 SyncPhase::Idle
             };
             st.status.detail = detail;
-            st.status.lite = Self::lite_status(&st);
             st.status.clone()
         };
         self.emit(BackendEvent::Status(next));
     }
 
-    /// `(prepared, total)` of the preparation in flight.
-    fn preparing(st: &State) -> Option<(u64, u64)> {
-        (st.preparing_total > 0 && !st.waiting.is_empty()).then(|| {
-            let left = st.waiting.len() as u64;
-            (st.preparing_total.saturating_sub(left), st.preparing_total)
-        })
-    }
-
-    /// Re-sends the status with the preparation folded in: at most every
-    /// [`PREPARE_EMIT_MS`] unless `now`.
-    fn emit_status(&self, now: bool) {
-        let next = {
-            let mut st = self.state.lock();
-            let at = now_ms();
-            if !now && at - st.last_prepare_emit < PREPARE_EMIT_MS {
-                return;
-            }
-            st.last_prepare_emit = at;
-            let preparing = Self::preparing(&st);
-            st.status.preparing = preparing;
-            st.status.bootstrapped = st.sync_bootstrapped && preparing.is_none();
-            st.status.lite = Self::lite_status(&st);
-            st.status.clone()
-        };
-        self.emit(BackendEvent::Status(next));
-    }
-
-    fn replay_version(&self) -> String {
-        format!("{}/{REPLAY_ROW_VERSION}", self.engine.source_fingerprint())
-    }
-
-    /// Every persisted replay whose input is exactly what the store holds now
-    /// under this engine; returns the ids that still need a replay, in the
-    /// order they are prepared: the vanish ledger and the keyring's spaces
-    /// (the sweep and the shared refresh read them), then the objects with
-    /// the fewest changes - spaces, types and properties before long pages,
-    /// and the most objects in view soonest.
-    async fn restore_cached_states(&self) -> Result<Vec<String>> {
-        if let Some(records) = self.records.get() {
-            self.restore_records(records).await?;
-            return Ok(Vec::new());
-        }
-        let inputs = self.store.replay_inputs().await?;
-        let wanted: Vec<String> = {
-            let mut st = self.state.lock();
-            // States of objects the store no longer holds go.
-            let gone: Vec<String> = st
-                .states
-                .keys()
-                .filter(|id| !inputs.contains_key(*id))
-                .cloned()
-                .collect();
-            for id in gone {
-                st.states.remove(&id);
-                st.inputs.remove(&id);
-                st.query_removed.insert(id);
-            }
-            inputs
-                .iter()
-                .filter(|(id, input)| st.inputs.get(*id) != Some(input))
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
-        let rows = self
-            .store
-            .cached_replays(wanted.clone(), self.replay_version())
-            .await?;
-        let mut misses = Vec::new();
-        let mut st = self.state.lock();
-        for id in wanted {
-            let input = &inputs[&id];
-            let state = rows
-                .get(&id)
-                .filter(|row| row.serves(input))
-                .and_then(|row| serde_json::from_slice::<Json>(&row.state).ok());
-            match state {
-                Some(state) => {
-                    st.states.insert(id.clone(), Arc::new(state));
-                    st.inputs.insert(id, input.clone());
-                }
-                None => misses.push(id),
-            }
-        }
-        drop(st);
-        let first: HashSet<String> = self
-            .keyring
-            .all()
-            .map(|keys| keys.into_keys().collect())
-            .unwrap_or_default();
-        misses.sort_by_cached_key(|id| {
-            let rank = if id == VANISH_LOG_ID {
-                0
-            } else if first.contains(id) {
-                1
-            } else {
-                2
-            };
-            (rank, inputs[id].change_count, id.clone())
-        });
-        Ok(misses)
-    }
-
-    /// Record mode: every record's view is the state (no replay, no memo);
-    /// states of objects without a record go.
-    async fn restore_records(&self, records: &Records) -> Result<()> {
-        let all = records.all().await?;
+    /// Every record's view is the state; states of objects without a record go.
+    async fn restore_records(&self) -> Result<()> {
+        let all = self.records.all().await?;
         let held: HashSet<&str> = all.iter().map(|r| r.object_id.as_str()).collect();
         let gone: Vec<String> = {
             let st = self.state.lock();
@@ -1439,18 +692,17 @@ impl Inner {
                 .collect()
         };
         for id in gone {
-            self.set_record_state(&id, None);
+            self.set_state(&id, None);
         }
         for record in &all {
-            self.set_record_state(&record.object_id, Some(crate::records::view_of(record)));
+            self.set_state(&record.object_id, Some(crate::records::view_of(record)));
         }
         Ok(())
     }
 
     /// One object's record view in (or, `None`, out of) the states.
-    fn set_record_state(&self, id: &str, view: Option<Json>) {
+    fn set_state(&self, id: &str, view: Option<Json>) {
         let mut st = self.state.lock();
-        st.inputs.remove(id);
         match view {
             None => {
                 if st.states.remove(id).is_some() {
@@ -1470,83 +722,9 @@ impl Inner {
         }
     }
 
-    /// Replays one object (current base + live deltas); the memo row to write.
-    async fn replay_one(
-        &self,
-        id: &str,
-        pending: &HashSet<String>,
-    ) -> Result<Option<CachedReplay>> {
-        if let Some(records) = self.records.get() {
-            let view = records.view(id).await?;
-            self.set_record_state(id, view);
-            return Ok(None);
-        }
-        let held = self.store.object_inputs(id.to_string()).await?;
-        let input = ReplayInput::new(
-            held.changes.iter().map(|c| c.id.as_str()),
-            held.checkpoint.as_ref().map_or("", |c| c.hash.as_str()),
-            held.bases.iter().map(|b| b.hash.as_str()),
-        );
-        if held.changes.is_empty() && held.bases.is_empty() && held.checkpoint.is_none() {
-            roostr_core::sync_trace!("replay {id}: nothing held, dropped from view");
-            let mut st = self.state.lock();
-            if st.states.remove(id).is_some() {
-                st.query_removed.insert(id.to_string());
-            }
-            st.inputs.remove(id);
-            return Ok(None);
-        }
-        if self.state.lock().inputs.get(id) == Some(&input) {
-            roostr_core::sync_trace!("replay {id}: inputs unchanged, kept as is");
-            return Ok(None);
-        }
-        let counts = (
-            held.changes.len(),
-            held.bases.len(),
-            held.checkpoint.is_some(),
-        );
-        let inputs = state_inputs(held.changes, held.bases, held.checkpoint, pending)?;
-        let Some(state) = self.engine.replay_from_base(&inputs).await? else {
-            roostr_core::sync_trace!(
-                "replay {id}: engine produced NO state from {} change(s), {} base(s), checkpoint {}",
-                counts.0,
-                counts.1,
-                counts.2
-            );
-            return Ok(None);
-        };
-        roostr_core::sync_trace!(
-            "replay {id}: {} change(s), {} base(s), checkpoint {} -> {} head(s); {}",
-            counts.0,
-            counts.1,
-            counts.2,
-            heads(&state).len(),
-            trace_chat_summary(&state)
-        );
-        let bytes = serde_json::to_vec(&state)?;
-        let mut st = self.state.lock();
-        let changed = st
-            .states
-            .get(id)
-            .is_none_or(|previous| heads(previous) != heads(&state));
-        // Same heads, same state: a relay echoing this device's own change
-        // leaves the engine's cache (and any upsert owed for it) as it is.
-        if changed {
-            st.query_upserted.insert(id.to_string());
-        }
-        st.states.insert(id.to_string(), Arc::new(state));
-        st.inputs.insert(id.to_string(), input.clone());
-        Ok(Some(CachedReplay {
-            object_id: id.to_string(),
-            input,
-            state: bytes,
-        }))
-    }
-
-    /// The ledger wins over whatever replayed (backend.ts `enforceVanished`):
+    /// The ledger wins over whatever is held (backend.ts `enforceVanished`):
     /// every state when `all` (or the ledger is among `touched`), else
-    /// `touched`. A full pass starts its vanished set afresh
-    /// (`rebuild_states`); objects it prepares later add to it.
+    /// `touched`. A full pass starts its vanished set afresh.
     async fn enforce_vanished(self: &Arc<Self>, all: bool, touched: &[String]) -> Result<()> {
         let ledger_changed = touched.iter().any(|id| id == VANISH_LOG_ID);
         let sweep = all || ledger_changed;
@@ -1577,7 +755,6 @@ impl Inner {
                 if st.states.remove(&entry.object_id).is_some() {
                     st.query_removed.insert(entry.object_id.clone());
                 }
-                st.inputs.remove(&entry.object_id);
                 st.vanished.insert(entry.object_id);
             }
         }
@@ -1594,7 +771,7 @@ impl Inner {
     // --------------------------------------------------------------- shared
 
     /// [`Inner::refresh_shared`] in the background. Boxed with its bounds
-    /// spelled out: the refresh replays, and a replay can schedule a refresh.
+    /// spelled out: the refresh reads states, and reading them can schedule one.
     fn spawn_refresh(self: &Arc<Self>) {
         let this = self.clone();
         let refresh: BoxFuture<()> = Box::pin(async move { this.refresh_shared().await });
@@ -1603,8 +780,7 @@ impl Inner {
 
     /// backend.ts `refreshShared`: hand the sync layer the shared view built
     /// from the keyring and member fields, publish allowlists, owe the
-    /// h-deletions of vanished spaces, send owner key wraps, and queue each
-    /// shared space's history under its key.
+    /// h-deletions of vanished spaces and send owner key wraps.
     async fn refresh_shared(self: &Arc<Self>) {
         let Some(session) = self.session() else {
             return;
@@ -1623,11 +799,7 @@ impl Inner {
     async fn refresh_shared_inner(self: &Arc<Self>, session: &Session) -> Result<()> {
         let my_pk = session.keys.pubkey().to_string();
         let keys = self.keyring.all().map_err(|e| anyhow!("{e}"))?;
-        // The spaces' states and the ledger, prepared first if still waiting;
-        // a preparation in flight refreshes again once it has every object.
-        let mut ids: Vec<String> = keys.keys().cloned().collect();
-        ids.push(VANISH_LOG_ID.to_string());
-        self.ensure_ids(&ids).await?;
+        self.ensure().await?;
         let mut infos = Vec::new();
         let mut members_by_space: HashMap<String, Vec<String>> = HashMap::new();
         let mut name_by_space: HashMap<String, String> = HashMap::new();
@@ -1681,36 +853,16 @@ impl Inner {
                 st.states.get(VANISH_LOG_ID).cloned(),
             )
         };
-        let shared_changed = {
-            let mut guard = self.state.lock();
-            let st = &mut *guard;
-            let shared: HashSet<String> = infos.iter().map(|i| i.space_id.clone()).collect();
-            let changed = shared != st.shared_spaces;
-            // Lite: an id asked before a space's key was installed may be
-            // that space's: ask again under the new key.
-            if changed && let Some(lite) = st.lite.as_mut() {
-                lite.asked.clear();
-                lite.keys_generation += 1;
-            }
-            st.shared_spaces = shared;
-            changed
-        };
-        session.sync.set_shared_spaces(infos.clone()).await?;
-        if let Some(records) = &session.records {
-            let author = session.keys.pubkey().to_string();
-            let spaces = infos
-                .iter()
-                .map(|info| {
-                    let owner = info.owner.clone().unwrap_or_else(|| author.clone());
-                    (info.space_id.clone(), info.key_hex.clone(), owner)
-                })
-                .collect();
-            records.set_spaces(spaces).await?;
-        }
-        if shared_changed && let Some(lite) = self.state.lock().lite.as_mut() {
-            lite.asked.clear();
-            lite.keys_generation += 1;
-        }
+        self.state.lock().shared_spaces = infos.iter().map(|i| i.space_id.clone()).collect();
+        session.account.set_shared_spaces(infos.clone());
+        let spaces = infos
+            .iter()
+            .map(|info| {
+                let owner = info.owner.clone().unwrap_or_else(|| my_pk.clone());
+                (info.space_id.clone(), info.key_hex.clone(), owner)
+            })
+            .collect();
+        session.records.set_spaces(spaces).await?;
 
         // A vanished space whose key is still here owes the relays one h-deletion.
         if vanished {
@@ -1723,7 +875,7 @@ impl Inner {
                     continue;
                 }
                 session
-                    .sync
+                    .account
                     .publish_space_deletion(entry.object_id.clone(), key.key.clone())
                     .await;
             }
@@ -1742,7 +894,7 @@ impl Inner {
                 continue;
             }
             session
-                .sync
+                .account
                 .send_invite_wraps(
                     info.space_id.clone(),
                     info.key_hex.clone(),
@@ -1758,19 +910,14 @@ impl Inner {
 
         let mut owned_writers: Vec<String> = Vec::new();
         let mut any_owned = false;
-        // A lite replica that does not hold an owned space's object yet does
-        // not know its members: publishing would shut them out.
+        // Publishing without knowing an owned space's members would shut them out.
         let mut members_unknown = false;
         for info in infos
             .iter()
             .filter(|i| i.owner.as_deref().is_none_or(|o| o == my_pk))
         {
             any_owned = true;
-            {
-                let st = self.state.lock();
-                members_unknown |= st.lite.is_some() && !st.states.contains_key(&info.space_id);
-                members_unknown |= members_unknown_spaces.contains(&info.space_id);
-            }
+            members_unknown |= members_unknown_spaces.contains(&info.space_id);
             for w in &info.writers {
                 if !owned_writers.contains(w) {
                     owned_writers.push(w.clone());
@@ -1778,51 +925,9 @@ impl Inner {
             }
         }
         if any_owned && !members_unknown {
-            session.sync.publish_allowlist(owned_writers).await;
+            session.account.publish_allowlist(owned_writers).await;
         }
-
-        // Publication acknowledgements, not enqueue markers, decide durability.
-        // Only once a history walk completed: before it, a change another
-        // device already published under the space key looks unpublished
-        // here, and owing it would re-seal the space's whole history.
-        let walked = session.sync.history_walked();
-        for info in infos.iter().filter(|_| walked) {
-            let objects: Vec<String> = {
-                let st = self.state.lock();
-                st.states
-                    .iter()
-                    .filter(|(_, s)| space_of_state(s) == info.space_id)
-                    .map(|(id, _)| id.clone())
-                    .collect()
-            };
-            let owed = self
-                .store
-                .unpublished_changes(objects, format!("{}/{}/", info.space_id, info.key_id))
-                .await?;
-            let queued = owed.len();
-            for change in owed {
-                session
-                    .sync
-                    .publish(change.bytes, change.id, change.object_id, change.b)
-                    .await?;
-            }
-            if queued > 0 {
-                log::info!(
-                    "[replica] space {} shared (key #{}): queued {queued} change(s)",
-                    &info.space_id[..info.space_id.len().min(8)],
-                    info.key_id
-                );
-            }
-        }
-        // Lite: spaces whose key just arrived bring their directories.
-        self.spawn_lite_frame();
         Ok(())
-    }
-
-    // ----------------------------------------------------------------- lite
-
-    fn is_lite(&self) -> bool {
-        self.state.lock().lite.is_some()
     }
 
     /// This install's stable id ([`DEVICE_ID`]), made on first use.
@@ -1836,527 +941,42 @@ impl Inner {
         id
     }
 
-    /// The spaces a lite replica knows of: those whose object it holds and
-    /// those its personal directory lists (vanished ones left out), sorted.
-    fn known_spaces(st: &State) -> Vec<String> {
-        let mut spaces: BTreeSet<String> = st
-            .states
-            .values()
-            .filter(|o| !deleted(o) && type_key(o) == "channel")
-            .filter_map(|o| o["id"].as_str().map(str::to_string))
-            .collect();
-        if let Some(dir) = st.states.get(DIRECTORY_ID) {
-            spaces.extend(directory_entries(dir, "space:").map(|(id, _)| id.to_string()));
-        }
-        spaces.retain(|space| !st.vanished.contains(space));
-        spaces.into_iter().collect()
-    }
-
-    /// A lite replica holds `space_id` whole: its own stream when it is
-    /// shared here, else the personal stream it syncs in - and no download
-    /// of it is still running.
-    fn space_whole(st: &State, lite: &LiteHold, space_id: &str) -> bool {
-        if lite.loading.iter().any(|l| l.space_id == space_id) {
-            return false;
-        }
-        if st.shared_spaces.contains(space_id) {
-            lite.scopes.spaces.contains(space_id)
-        } else {
-            lite.scopes.personal
-        }
-    }
-
-    /// [`SyncStatus::lite`]: `None` on a full replica.
-    fn lite_status(st: &State) -> Option<LiteStatus> {
-        let lite = st.lite.as_ref()?;
-        let spaces = Self::known_spaces(st);
-        let unready_spaces = if lite.checked {
-            spaces
-                .iter()
-                .filter(|space| !directory_ready(st.states.get(&directory_id(space))))
-                .cloned()
-                .collect()
-        } else {
-            Vec::new()
-        };
-        Some(LiteStatus {
-            ready: directory_ready(st.states.get(DIRECTORY_ID)),
-            checked: lite.checked,
-            unready_spaces,
-            full_spaces: spaces
-                .iter()
-                .filter(|space| Self::space_whole(st, lite, space))
-                .cloned()
-                .collect(),
-            loading: lite.loading.clone(),
-        })
-    }
-
-    /// A lite replica's pins of `space_id`: the held objects' own (`held`,
-    /// as their states order them) and, for every object not held, its
-    /// directory's `pin:` entry; by position, then id (pins.ts).
-    fn lite_pins(st: &State, space_id: &str, held: &[String]) -> Vec<String> {
-        let mut pins: Vec<(String, String)> = held
-            .iter()
-            .map(|id| {
-                let order = st
-                    .states
-                    .get(id)
-                    .map_or("", |s| fstr(s, roostr_core::pins::PIN_KEY));
-                (order.to_string(), id.clone())
-            })
-            .collect();
-        if let Some(dir) = st.states.get(&directory_id(space_id)) {
-            for (id, entry) in directory_entries(dir, "pin:") {
-                if st.states.contains_key(id) || st.vanished.contains(id) {
-                    continue;
-                }
-                pins.push((member_str(entry, "order").to_string(), id.to_string()));
-            }
-        }
-        pins.sort();
-        pins.dedup_by(|a, b| a.1 == b.1);
-        pins.into_iter().map(|(_, id)| id).collect()
-    }
-
-    /// The lite directory fetch in the background ([`Inner::lite_frame`]).
-    fn spawn_lite_frame(self: &Arc<Self>) {
-        if !self.is_lite() {
-            return;
-        }
-        let this = self.clone();
-        let frame: BoxFuture<()> = Box::pin(async move {
-            if let Err(error) = this.lite_frame().await {
-                log::warn!("[replica] lite directories: {error:#}");
-            }
-        });
-        rt::spawn(frame);
-    }
-
-    /// What a lite replica draws from: the personal directory and the
-    /// vanish ledger, every installed or listed space with its directory,
-    /// then the types and properties those directories list (object pages
-    /// and the type list read them). Each id is asked of the relays once a
-    /// session. A vault the relays have never seen (a new key) has nothing
-    /// to leave out: this device then holds it whole.
-    async fn lite_frame(self: &Arc<Self>) -> Result<()> {
-        let _one = self.lite_frame_lock.lock().await;
-        let Some(session) = self.session() else {
-            return Ok(());
-        };
-        if !self.is_lite() || !session.sync.running() {
-            return Ok(());
-        }
-        let keyed: Vec<String> = self
-            .keyring
-            .all()
-            .map_err(|e| anyhow!("{e}"))?
-            .into_keys()
-            .collect();
-        let mut ids = vec![DIRECTORY_ID.to_string(), VANISH_LOG_ID.to_string()];
-        for space in &keyed {
-            ids.push(space.clone());
-            ids.push(directory_id(space));
-        }
-        let mut complete = self.lite_fetch(&session, ids).await?;
-        let listed: Vec<String> = {
-            let st = self.state.lock();
-            st.states
-                .get(DIRECTORY_ID)
-                .map(|dir| {
-                    directory_entries(dir, "space:")
-                        .map(|(id, _)| id.to_string())
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        // The device records the personal directory lists come with it.
-        let ids = listed
-            .iter()
-            .flat_map(|space| [space.clone(), directory_id(space)])
-            .chain(self.listed_devices())
-            .collect();
-        complete &= self.lite_fetch(&session, ids).await?;
-        let nothing = {
-            let st = self.state.lock();
-            !st.states.contains_key(DIRECTORY_ID)
-                && st.states.values().all(|o| type_key(o) != "channel")
-        } && keyed.is_empty()
-            && listed.is_empty();
-        if nothing && complete && session.sync.personal_stream_empty().await.unwrap_or(false) {
-            log::info!("[replica] the relays hold no vault for this key yet: holding it whole");
-            drop(_one);
-            return self.sync_fully().await;
-        }
-        if complete && let Some(lite) = self.state.lock().lite.as_mut() {
-            lite.checked = true;
-        }
-        self.emit_status(true);
-        let defs: Vec<String> = {
-            let st = self.state.lock();
-            Self::known_spaces(&st)
-                .iter()
-                .filter_map(|space| st.states.get(&directory_id(space)))
-                .flat_map(|dir| {
-                    directory_entries(dir, "type:")
-                        .chain(directory_entries(dir, "rel:"))
-                        .map(|(id, _)| id.to_string())
-                })
-                .collect()
-        };
-        self.lite_fetch(&session, defs).await?;
-        // With the personal directory held, this device's record is listed
-        // in it; with the definitions in, its share is what it will hold.
-        // A relay that did not answer leaves the fetch incomplete, not the
-        // directory missing.
-        if complete || self.state.lock().states.contains_key(DIRECTORY_ID) {
-            self.start_device_records();
-        }
-        Ok(())
-    }
-
-    /// Lite: fetch those of `ids` this replica neither holds nor asked for
-    /// this session, then replay them. `false` when some relay did not
-    /// answer (those ids are asked again next time).
-    async fn lite_fetch(self: &Arc<Self>, session: &Session, ids: Vec<String>) -> Result<bool> {
-        self.ensure().await?;
-        let (wanted, generation): (Vec<String>, u64) = {
-            let st = self.state.lock();
-            let Some(lite) = st.lite.as_ref() else {
-                return Ok(true);
-            };
-            let mut seen = HashSet::new();
-            let wanted = ids
-                .into_iter()
-                .filter(|id| {
-                    !id.is_empty()
-                        && !st.states.contains_key(id)
-                        && !st.waiting.contains(id)
-                        && !st.vanished.contains(id)
-                        && !lite.asked.contains(id)
-                        && seen.insert(id.clone())
-                })
-                .collect();
-            (wanted, lite.keys_generation)
-        };
-        if wanted.is_empty() {
-            return Ok(true);
-        }
-        let complete = session.sync.fetch_objects(wanted.clone()).await?;
-        if complete
-            && let Some(lite) = self.state.lock().lite.as_mut()
-            && lite.keys_generation == generation
-        {
-            lite.asked.extend(wanted.iter().cloned());
-        }
-        self.ensure_ids(&wanted).await?;
-        Ok(complete)
-    }
-
-    /// [`LiteControl::load_space`]: hold `space_id` whole from now on - its
-    /// stream when shared here, else the personal stream every unshared
-    /// space syncs in - and download it now.
-    async fn load_space(self: &Arc<Self>, space_id: &str) -> Result<()> {
-        let session = self.ready().await?;
-        let scopes = {
-            let mut guard = self.state.lock();
-            let st = &mut *guard;
-            let shared = st.shared_spaces.contains(space_id);
-            let Some(lite) = st.lite.as_mut() else {
-                return Ok(());
-            };
-            if lite.loading.iter().any(|l| l.space_id == space_id) {
-                return Ok(());
-            }
-            let mut next = lite.scopes.clone();
-            if shared {
-                next.spaces.insert(space_id.to_string());
-            } else {
-                next.personal = true;
-            }
-            if next == lite.scopes {
-                return Ok(());
-            }
-            lite.scopes = next.clone();
-            lite.loading.push(SpaceLoad {
-                space_id: space_id.to_string(),
-                received: 0,
-                expected: 0,
-            });
-            next
-        };
-        self.emit_status(true);
-        let result = async {
-            self.store
-                .set_meta(
-                    LITE_SCOPES.to_string(),
-                    Some(serde_json::to_string(&scopes)?),
-                )
-                .await?;
-            session.sync.set_lite(Some(scopes)).await
-        }
-        .await;
-        if let Some(lite) = self.state.lock().lite.as_mut() {
-            lite.loading.retain(|l| l.space_id != space_id);
-        }
-        let replayed = self.ensure().await;
-        self.emit_status(true);
-        // More of the vault is here now.
-        self.spawn_device_record();
-        match result {
-            Ok(true) => {}
-            Ok(false) => log::info!(
-                "[replica] space {space_id}: not every relay answered; sync completes it later"
-            ),
-            Err(error) => return Err(error),
-        }
-        replayed
-    }
-
-    /// [`LiteControl::switch_to_lite`]: drop the local copy and start lite on
-    /// the next load - as logging out does, but the identity, its space keys
-    /// and relays stay, so the page reopens signed in.
-    async fn switch_to_lite(self: &Arc<Self>) -> Result<()> {
-        {
-            let mut st = self.state.lock();
-            if st.logging_out || st.mutations > 0 || st.shared_refreshes > 0 {
-                bail!("Wait for the current save before switching");
-            }
-            st.logging_out = true;
-        }
-        let result = async {
-            if self.unsent().await? {
-                bail!("Changes on this device are not sent yet. Switch once they are.");
-            }
-            self.stop();
-            self.store.clear().await?;
-            self.kv.set(HOLDING, Some("lite"));
-            self.kv.set("roostr-shared-queued", None);
-            Ok(())
-        }
-        .await;
-        self.state.lock().logging_out = false;
-        result
-    }
-
-    /// [`LiteControl::sync_fully`]: from now on this replica holds the whole
-    /// vault. Resolves once the download started.
-    async fn sync_fully(self: &Arc<Self>) -> Result<()> {
-        let session = self.ready().await?;
-        if self.state.lock().lite.take().is_none() {
-            return Ok(());
-        }
-        self.kv.set(HOLDING, Some("full"));
-        self.store.set_meta(LITE_SCOPES.to_string(), None).await?;
-        self.emit_status(true);
-        self.spawn_device_record();
-        let sync = session.sync.clone();
-        let download: BoxFuture<()> = Box::pin(async move {
-            match sync.set_lite(None).await {
-                Ok(complete) => log::info!("[replica] full sync pass ended (complete: {complete})"),
-                Err(error) => log::warn!("[replica] full sync: {error:#}"),
-            }
-        });
-        rt::spawn(download);
-        Ok(())
-    }
-
-    /// [`LiteControl::estimate`], from the store and the directories' counts.
-    async fn estimate(self: &Arc<Self>) -> Result<VaultEstimate> {
-        self.ready().await?;
-        self.ensure().await?;
-        let (full, held_objects, counted_total) = {
-            let st = self.state.lock();
-            let held = st
-                .states
-                .iter()
-                .filter(|(id, o)| counted(o) && !st.vanished.contains(*id))
-                .count() as u64;
-            let total: u64 = st
-                .states
-                .iter()
-                .filter(|(id, o)| id.starts_with(DIRECTORY_SPACE_PREFIX) && !deleted(o))
-                .map(|(_, dir)| directory_counts(dir).values().sum::<u64>())
-                .sum();
-            (st.lite.is_none(), held, total)
-        };
-        let changes: u64 = self.store.change_counts().await?.values().sum();
-        let bases = self.store.current_bases().await?.len() as u64;
-        let held_events = changes + bases;
-        let total_objects = if full {
-            held_objects
-        } else {
-            counted_total.max(held_objects)
-        };
-        let per_object = held_events
-            .checked_div(held_objects)
-            .map_or(EVENTS_PER_OBJECT, |n| n.max(1));
-        let missing_events = if full {
-            0
-        } else {
-            (total_objects - held_objects) * per_object
-        };
-        Ok(VaultEstimate {
-            full,
-            held_objects,
-            total_objects,
-            held_events,
-            missing_events,
-            held_bytes: held_events * EVENT_BYTES,
-            missing_bytes: missing_events * EVENT_BYTES,
-            seconds: missing_events / EVENTS_PER_SECOND,
-        })
-    }
-
     // -------------------------------------------------------------- devices
 
-    /// Device record ids the personal directory lists (`device:<recordId>`).
-    fn listed_devices(&self) -> Vec<String> {
-        let st = self.state.lock();
-        st.states
-            .get(DIRECTORY_ID)
-            .map(|dir| {
-                directory_entries(dir, "device:")
-                    .map(|(id, _)| id.to_string())
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// Lite: fetch the device records the personal directory lists that
-    /// this replica neither holds nor asked for (Settings lists them all).
-    fn spawn_lite_devices(self: &Arc<Self>) {
-        let this = self.clone();
-        let fetch: BoxFuture<()> = Box::pin(async move {
-            let result = async {
-                let Some(session) = this.session() else {
-                    return Ok(());
-                };
-                this.ensure().await?;
-                let ids = this.listed_devices();
-                this.lite_fetch(&session, ids).await.map(|_| ())
-            }
-            .await;
-            if let Err(error) = result {
-                log::warn!("[replica] lite device records: {error:#}");
-            }
-        });
-        rt::spawn(fetch);
-    }
-
-    /// Start this session's device record writer, once: the record now,
-    /// then a check every [`DEVICE_CHECK`] while the session runs (a failed
-    /// write is tried again after [`DEVICE_RETRY`]).
-    fn start_device_records(self: &Arc<Self>) {
-        let Some(session) = self.session() else {
-            return;
-        };
-        {
-            let mut st = self.state.lock();
-            if st.device_writer || st.logging_out {
-                return;
-            }
-            st.device_writer = true;
-        }
-        let (inner, session) = (Arc::downgrade(self), Arc::downgrade(&session));
-        let writer: BoxFuture<()> = Box::pin(async move {
-            loop {
-                let wait = {
-                    let Some(this) = inner.upgrade() else {
-                        return;
-                    };
-                    let current = session
-                        .upgrade()
-                        .zip(this.session())
-                        .is_some_and(|(ours, running)| Arc::ptr_eq(&ours, &running));
-                    if !current {
-                        return;
-                    }
-                    match this.write_device_record().await {
-                        Ok(_) => DEVICE_CHECK,
-                        Err(error) => {
-                            log::warn!("[replica] device record: {error:#}");
-                            DEVICE_RETRY
-                        }
-                    }
-                };
-                roostr_nostr::sleep(wait).await;
-            }
-        });
-        rt::spawn(writer);
-    }
-
-    /// What this device holds changed: its record now, once the writer runs.
+    /// This device's record (`device_seen`, glonOdin `core/device.odin`),
+    /// once a session and only when everything is here, so what another
+    /// device wrote about it (a person's name for it) is known. The planner
+    /// writes only what changed, and `last_seen` alone at most every 30 minutes.
     fn spawn_device_record(self: &Arc<Self>) {
-        if !self.state.lock().device_writer {
+        if std::mem::replace(&mut self.state.lock().device_written, true) {
             return;
         }
         let this = self.clone();
         let write: BoxFuture<()> = Box::pin(async move {
-            if let Err(error) = this.write_device_record().await {
+            let mut params = JsonMap::new();
+            params.insert(
+                "object_id".into(),
+                json!(roostr_core::devices::record_id(&this.device_id())),
+            );
+            params.insert("name".into(), json!(this.device.name));
+            params.insert("kind".into(), json!(this.device.kind));
+            params.insert("holding".into(), json!("full"));
+            params.insert("percent".into(), json!(100));
+            if let Err(error) = this.mutate_inner("device_seen", params).await {
                 log::warn!("[replica] device record: {error:#}");
             }
         });
         rt::spawn(write);
     }
 
-    /// This device's record (`device_seen`, glonOdin `core/device.odin`):
-    /// its auto name and kind, full or lite and about how much it holds.
-    /// The planner writes only what changed (a renamed record keeps its
-    /// name), and `last_seen` alone at most every 30 minutes. `true` when
-    /// something was written.
-    async fn write_device_record(self: &Arc<Self>) -> Result<bool> {
-        let _one = self.device_lock.lock().await;
-        if self.session().is_none() || self.state.lock().logging_out {
-            return Ok(false);
-        }
-        let lite = self.is_lite();
-        let percent = if lite {
-            self.estimate().await?.percent()
-        } else {
-            100
-        };
-        let mut params = JsonMap::new();
-        params.insert(
-            "object_id".into(),
-            json!(roostr_core::devices::record_id(&self.device_id())),
-        );
-        params.insert("name".into(), json!(self.device.name));
-        params.insert("kind".into(), json!(self.device.kind));
-        params.insert("holding".into(), json!(if lite { "lite" } else { "full" }));
-        params.insert("percent".into(), json!(percent));
-        let out = self.mutate_inner("device_seen", params, false).await?;
-        Ok(out.get("changed").and_then(Json::as_bool) == Some(true))
-    }
-
     // ---------------------------------------------------------------- query
 
-    /// Make the engine's query cache this replica's vault: the cold corpus
-    /// load once per engine generation, then only the deltas. Returns the
-    /// result of the push (`body` queried) - the cold path's full JSON
-    /// fallback answers in the same call. Caller holds `cache_lock`.
+    /// Make the engine's query cache this replica's vault: every state once
+    /// per engine generation, then only the deltas. Returns the result of
+    /// the push (`body` queried). Caller holds `cache_lock`.
     async fn push_query(&self, body: Option<&Json>) -> Result<roostr_engine::QueryResult> {
         let generation = self.engine.generation();
-        let cold = self.state.lock().query_generation != Some(generation);
-        // Record mode holds no change histories: the corpus would load the
-        // legacy store (empty on a new device, stale on an old one) and drop
-        // every record view from the pending upserts, so queries - search,
-        // views, "recent" - came back empty. The record views are the states.
-        let records = self.records.get().is_some();
-        let corpus_failed = if cold && !records {
-            match self.load_corpus().await {
-                Ok(()) => false,
-                Err(error) => {
-                    log::warn!("[replica] corpus load fell back to JSON: {error:#}");
-                    true
-                }
-            }
-        } else {
-            false
-        };
-        if cold && (records || corpus_failed) {
-            // Every state as JSON with a reset (a refused corpus must not
-            // wedge querying either).
+        if self.state.lock().query_generation != Some(generation) {
             let states = self.states_snapshot();
             let upserts: Vec<Json> = states.iter().map(|s| query_state(s)).collect();
             let result = self
@@ -2421,48 +1041,6 @@ impl Inner {
         }
     }
 
-    /// Cold start: hand the engine the protobuf this replica stores.
-    async fn load_corpus(&self) -> Result<()> {
-        let based: HashSet<String> = self.store.current_bases().await?.into_keys().collect();
-        let histories = self.store.all_change_histories().await?;
-        let (histories, covered) = {
-            let st = self.state.lock();
-            let histories: Vec<roostr_engine::ObjectHistory> = histories
-                .into_iter()
-                .filter(|h| !st.vanished.contains(&h.object_id) && !based.contains(&h.object_id))
-                .map(|h| roostr_engine::ObjectHistory {
-                    checkpoint: h.checkpoint,
-                    changes: h.changes,
-                })
-                .collect();
-            let covered: Vec<String> = st
-                .query_upserted
-                .iter()
-                .filter(|id| !based.contains(*id))
-                .cloned()
-                .collect();
-            (histories, covered)
-        };
-        self.engine
-            .load_corpus(histories.iter(), true, now_ms())
-            .await?;
-        let mut st = self.state.lock();
-        // Every pending upsert of a corpus object is a replay of the bytes
-        // just loaded; objects held from a base go in as their JSON state.
-        for id in covered {
-            st.query_upserted.remove(&id);
-        }
-        for id in based {
-            if st.states.contains_key(&id) {
-                st.query_upserted.insert(id);
-            }
-        }
-        let vanished: Vec<String> = st.vanished.iter().cloned().collect();
-        st.query_removed.extend(vanished);
-        st.query_generation = Some(self.engine.generation());
-        Ok(())
-    }
-
     async fn query(self: &Arc<Self>, body: &Json) -> Result<QueryResult> {
         self.ready().await?;
         self.ensure().await?;
@@ -2487,7 +1065,6 @@ impl Inner {
         self: &Arc<Self>,
         action: &str,
         params: JsonMap,
-        owner_signal: bool,
     ) -> Result<JsonMap> {
         let session = self.ready().await?;
         {
@@ -2499,8 +1076,7 @@ impl Inner {
         }
         let result = async {
             let _claim = self.mutation_lock.lock().await;
-            self.apply_mutation(&session, action, params, owner_signal)
-                .await
+            self.apply_mutation(&session, action, params).await
         }
         .await;
         self.state.lock().mutations -= 1;
@@ -2512,7 +1088,6 @@ impl Inner {
         session: &Session,
         action: &str,
         params: JsonMap,
-        owner_signal: bool,
     ) -> Result<JsonMap> {
         let pk = session.keys.pubkey();
         let channel_id = params
@@ -2527,7 +1102,7 @@ impl Inner {
                 bail!("You own this space: delete it for everyone instead of leaving it.");
             }
         }
-        if action == "vanish" && !owner_signal {
+        if action == "vanish" {
             let keys = self.keyring.all().map_err(|e| anyhow!("{e}"))?;
             let ids = params.get("object_id").into_iter().chain(
                 params
@@ -2588,11 +1163,9 @@ impl Inner {
         for change in plan.vanish_changes {
             self.commit(session, change).await?;
         }
-        // Record mode: a vanish also drops the records here and on every
+        // A vanish also drops the records here and on every
         // device (kind 1082), beside the ledger's own patch.
-        if action == "vanish"
-            && let Some(records) = &session.records
-        {
+        if action == "vanish" {
             let ids: Vec<String> = params
                 .get("object_id")
                 .into_iter()
@@ -2607,7 +1180,7 @@ impl Inner {
                 .map(str::to_string)
                 .collect();
             for id in &ids {
-                if let Err(error) = records.vanish(id).await {
+                if let Err(error) = session.records.vanish(id).await {
                     log::warn!("[replica] vanish of {id} not published: {error:#}");
                 }
             }
@@ -2631,9 +1204,11 @@ impl Inner {
         Ok(out)
     }
 
-    /// mutate.ts `planMutation`: plan over the engine's query cache; ids the
-    /// cache lacks come back missing, and the one retry carries this
-    /// replica's states of them as overlay and names the rest absent.
+    /// Plan over the engine's query cache. The one retry carries this
+    /// replica's full states as overlay: of the ids the cache lacks (the rest
+    /// named absent), or, after a refusal, of the objects the params name -
+    /// the cache leaves out the blocks that are not text (`query_state`), so
+    /// a table or a mailbox message is only found there.
     async fn plan(
         self: &Arc<Self>,
         action: &str,
@@ -2659,31 +1234,31 @@ impl Inner {
         let first = {
             let _cache = self.cache_lock.lock().await;
             self.push_query(None).await?;
-            self.engine.mutation(&request).await?
+            self.engine.mutation(&request).await
         };
-        let missing = match first {
-            MutationResponse::Plan(plan) => return Ok(plan),
-            MutationResponse::Missing(ids) => ids,
+        let (wanted, refusal) = match first {
+            Ok(MutationResponse::Plan(plan)) => return Ok(plan),
+            Ok(MutationResponse::Missing(ids)) => (ids, None),
+            Err(refusal) => {
+                let mut ids = Vec::new();
+                strings(params, &mut ids);
+                (ids, Some(refusal))
+            }
         };
-        // A lite replica fetches what it does not hold before calling it absent.
-        if let Some(session) = self.session().filter(|_| self.is_lite()) {
-            self.lite_fetch(&session, missing.clone()).await?;
-        }
-        self.ensure_ids(&missing).await?;
         let overlay: Vec<Json> = {
             let st = self.state.lock();
-            missing
-                .iter()
-                .filter_map(|id| st.states.get(id))
-                .map(|s| (**s).clone())
-                .collect()
+            let held = wanted.iter().filter_map(|id| st.states.get(id));
+            held.map(|s| (**s).clone()).collect()
         };
-        let held: HashSet<&str> = overlay.iter().filter_map(|s| s["id"].as_str()).collect();
-        let absent: Vec<String> = missing
-            .iter()
-            .filter(|id| !held.contains(id.as_str()))
-            .cloned()
-            .collect();
+        let absent: Vec<String> = match refusal {
+            Some(refusal) if overlay.is_empty() => return Err(refusal.into()),
+            Some(_) => Vec::new(),
+            None => {
+                let held: HashSet<&str> = overlay.iter().filter_map(|s| s["id"].as_str()).collect();
+                let lacking = wanted.iter().filter(|id| !held.contains(id.as_str()));
+                lacking.cloned().collect()
+            }
+        };
         let retried = {
             let _cache = self.cache_lock.lock().await;
             self.push_query(None).await?;
@@ -2704,107 +1279,20 @@ impl Inner {
         }
     }
 
-    /// Address, durably persist (with its publication obligation) and
-    /// publish one planned change. On an object with a base it is a delta of
-    /// that base: its events carry `["b", base]`.
-    async fn commit(self: &Arc<Self>, session: &Session, mut change: Change) -> Result<()> {
-        if let Some(records) = self.records.get() {
-            return self.commit_record(session, records, change).await;
-        }
+    /// The change's patch merged into the record and journaled, the view
+    /// refreshed, the journal sent in the background: an unreachable relay
+    /// never turns a committed change into a failed one.
+    async fn commit(self: &Arc<Self>, session: &Session, change: Change) -> Result<()> {
         let object_id = change.object_id.clone();
-        let held = self.store.object_inputs(object_id.clone()).await?;
-        let pending = self.store.pending_change_ids().await?;
-        let base = held.current_base.as_ref().map(|b| b.hash.clone());
-        let inputs = state_inputs(held.changes, held.bases, held.checkpoint, &pending)?;
-        change.parent_ids = self.engine.object_heads(&inputs).await?;
-        let bytes = self.engine.encode_change(&change).await?;
-        // Round-trip through decode so the stored JSON matches relay-imported
-        // changes byte for byte.
-        let mut decoded = self.engine.decode_change(&bytes).await?;
-        decoded.b = base.clone();
-        let id = decoded.id.clone();
-        let record = ChangeRecord {
-            id: id.clone(),
-            object_id: object_id.clone(),
-            bytes: bytes.clone(),
-            json: serde_json::to_string(&decoded)?,
-            b: base.clone(),
-            rebased: false,
-        };
-        let obligation = PendingPublish {
-            key: id.clone(),
-            object_id: object_id.clone(),
-            change_id: id.clone(),
-            bytes: bytes.clone(),
-            space_id: None,
-            key_id: None,
-            base: base.clone(),
-            events: None,
-        };
-        self.store.add_local_change(record, obligation).await?;
-        // The engine applies its own planned change to the cache it plans over.
-        let applied = {
-            let _cache = self.cache_lock.lock().await;
-            let warm = self.state.lock().query_generation == Some(self.engine.generation());
-            warm && match self
-                .engine
-                .apply_committed(std::slice::from_ref(&decoded))
-                .await
-            {
-                Ok(out) => out.applied.len() == 1,
-                Err(error) => {
-                    log::debug!("[replica] cache apply failed, upserting instead: {error}");
-                    false
-                }
-            }
-        };
-        self.state.lock().dirty.insert(object_id.clone());
-        self.ensure().await?;
-        if applied {
-            let mut st = self.state.lock();
-            let exact = st
-                .states
-                .get(&object_id)
-                .is_some_and(|s| heads(s) == [id.as_str()]);
-            if exact {
-                st.query_upserted.remove(&object_id);
-            }
-        }
-        // Publishing is an obligation, not part of the write: an unreachable
-        // relay must never turn a committed change into a failed one.
-        if let Err(error) = session
-            .sync
-            .publish(bytes, id, object_id.clone(), base)
-            .await
-        {
-            log::error!("[replica] publish deferred: {error:#}");
-        }
-        self.notify(&[object_id]);
-        Ok(())
-    }
-
-    /// Record mode's commit (the daemon's `records_commit_change`): the
-    /// change's patch merged into the record and journaled, the view
-    /// refreshed, the journal sent in the background.
-    async fn commit_record(
-        self: &Arc<Self>,
-        session: &Session,
-        records: &Records,
-        mut change: Change,
-    ) -> Result<()> {
-        let object_id = change.object_id.clone();
-        change.parent_ids.clear();
-        // Addressed as the DAG would address it: the patch replays it.
+        // The planned change, as the engine encodes it.
         let bytes = self.engine.encode_change(&change).await?;
         let change = self.engine.decode_change(&bytes).await?;
-        if !records.commit_local(&self.engine, &change).await? {
+        if !self.records.commit_local(&self.engine, &change).await? {
             return Ok(());
         }
         self.state.lock().dirty.insert(object_id.clone());
         self.ensure().await?;
-        if let Some(sync) = &session.records {
-            sync.spawn_publish();
-        }
+        session.records.spawn_publish();
         self.notify(&[object_id]);
         Ok(())
     }
@@ -2841,30 +1329,6 @@ impl Inner {
                 done: Some(fbool(o, "done")),
             })
             .collect();
-        // Lite: the pinned objects not held yet, as their directory lists them.
-        if st.lite.is_some() {
-            for (dir_id, dir) in st
-                .states
-                .iter()
-                .filter(|(id, o)| id.starts_with(DIRECTORY_SPACE_PREFIX) && !deleted(o))
-            {
-                let space = &dir_id[DIRECTORY_SPACE_PREFIX.len()..];
-                for (id, entry) in directory_entries(dir, "pin:") {
-                    if st.states.contains_key(id) || st.vanished.contains(id) {
-                        continue;
-                    }
-                    out.push(ObjectSummary {
-                        id: id.to_string(),
-                        type_key: member_str(entry, "type").to_string(),
-                        name: member_str(entry, "name").to_string(),
-                        updated_at: 0,
-                        channel_id: space.to_string(),
-                        icon: member_str(entry, "icon").to_string(),
-                        done: None,
-                    });
-                }
-            }
-        }
         // Newest first, id ascending on a tie - the daemon's order.
         out.sort_by(|a, b| {
             b.updated_at
@@ -2880,7 +1344,7 @@ impl Inner {
         limit: usize,
     ) -> Result<Vec<Occurrence>> {
         self.ready().await?;
-        self.ensure_complete().await?;
+        self.ensure().await?;
         let st = self.state.lock();
         let mut out: Vec<Occurrence> = st
             .states
@@ -2908,14 +1372,9 @@ impl Inner {
         Ok(out)
     }
 
-    /// One object; a lite replica fetches it from the relays first when it
-    /// does not hold it.
     async fn object(self: &Arc<Self>, id: &str) -> Result<Object> {
-        let session = self.ready().await?;
-        self.ensure_ids(&[id.to_string()]).await?;
-        if self.is_lite() && !self.state.lock().states.contains_key(id) {
-            self.lite_fetch(&session, vec![id.to_string()]).await?;
-        }
+        self.ready().await?;
+        self.ensure().await?;
         let state = self
             .state
             .lock()
@@ -2962,33 +1421,6 @@ impl Inner {
                 }
             })
             .collect();
-        // Lite: the spaces the personal directory lists that are not held,
-        // and each space's pins of objects not held.
-        if st.lite.is_some() {
-            let held: HashSet<String> = out.iter().map(|s| s.id.clone()).collect();
-            if let Some(dir) = st.states.get(DIRECTORY_ID) {
-                for (id, entry) in directory_entries(dir, "space:") {
-                    if held.contains(id) || st.vanished.contains(id) {
-                        continue;
-                    }
-                    out.push(Space {
-                        name: member_str(entry, "name").to_string(),
-                        icon: member_str(entry, "icon").to_string(),
-                        pinned_ids: Vec::new(),
-                        members: Vec::new(),
-                        key_id: keys.get(id).map_or(1, |k| k.key_id as i64),
-                        created_at: map_member(entry, "created")
-                            .and_then(|v| int_of(&v["intValue"]))
-                            .unwrap_or(0),
-                        owner: space_owner(keys.get(id), session.keys.pubkey()),
-                        id: id.to_string(),
-                    });
-                }
-            }
-            for space in &mut out {
-                space.pinned_ids = Self::lite_pins(&st, &space.id, &space.pinned_ids);
-            }
-        }
         // Creation order, oldest first: the first channel is the stable default space.
         out.sort_by(|a, b| {
             a.created_at
@@ -3051,7 +1483,7 @@ impl Inner {
     /// replica's agents, machines, skills and capabilities.
     async fn serving(self: &Arc<Self>, object_ids: &[String]) -> Result<JsonMap> {
         self.ready().await?;
-        self.ensure_complete().await?;
+        self.ensure().await?;
         let (objects, agents, machines, skills, capabilities) = {
             let st = self.state.lock();
             let of = |kind: &str| -> Vec<Json> {
@@ -3099,47 +1531,6 @@ impl Inner {
         Ok(out)
     }
 
-    /// The daemon's `GET /api/sync/digest`: sha256 over
-    /// `"<objectId>:<sorted change ids>\n"` lines, objects sorted, vanished
-    /// objects excluded.
-    async fn sync_digest(self: &Arc<Self>) -> Result<JsonMap> {
-        self.ready().await?;
-        self.ensure_complete().await?;
-        let vanished = self.state.lock().vanished.clone();
-        let mut ids: Vec<String> = self
-            .store
-            .object_ids()
-            .await?
-            .into_iter()
-            .filter(|id| !vanished.contains(id))
-            .collect();
-        ids.sort();
-        let (mut text, mut changes, mut objects) = (String::new(), 0usize, 0usize);
-        for oid in ids {
-            let mut cids: Vec<String> = self
-                .store
-                .changes_for(oid.clone())
-                .await?
-                .into_iter()
-                .map(|c| c.id)
-                .collect();
-            if cids.is_empty() {
-                continue;
-            }
-            cids.sort();
-            text.push_str(&format!("{oid}:{}\n", cids.join(",")));
-            changes += cids.len();
-            objects += 1;
-        }
-        let digest = hex::encode(Sha256::digest(text.as_bytes()));
-        let mut out = JsonMap::new();
-        out.insert("digest".into(), json!(digest));
-        out.insert("objects".into(), json!(objects));
-        out.insert("changes".into(), json!(changes));
-        out.insert("computedAt".into(), json!(now_ms()));
-        Ok(out)
-    }
-
     // ----------------------------------------------------- platform actions
 
     /// `nostr_key_import`: make `key` this device's identity. A different
@@ -3158,7 +1549,7 @@ impl Inner {
 
     async fn set_relays(self: &Arc<Self>, relays: Vec<String>) -> Result<JsonMap> {
         self.kv.set(RELAYS, Some(&serde_json::to_string(&relays)?));
-        self.restart_sync().await;
+        self.restart_sync().await?;
         Ok(ok_map())
     }
 
@@ -3225,33 +1616,7 @@ fn ok_map() -> JsonMap {
     map
 }
 
-/// The engine's state-sync request for one object's holdings.
-fn state_inputs(
-    changes: Vec<ChangeRecord>,
-    bases: Vec<roostr_replica_store::BaseRecord>,
-    checkpoint: Option<roostr_replica_store::CheckpointRecord>,
-    pending: &HashSet<String>,
-) -> Result<StateInputs> {
-    let pending = changes
-        .iter()
-        .filter(|c| pending.contains(&c.id))
-        .map(|c| c.id.clone())
-        .collect();
-    let changes = changes
-        .iter()
-        .map(|c| serde_json::from_str::<Change>(&c.json))
-        .collect::<Result<_, _>>()?;
-    Ok(StateInputs {
-        bases: bases.into_iter().map(|b| b.bytes).collect(),
-        changes,
-        checkpoint: checkpoint.map(|c| c.bytes),
-        pending,
-        // State and heads never depend on whose a change is.
-        own: Vec::new(),
-    })
-}
-
-/// pins.ts `pinsBySpace` over replayed states.
+/// pins.ts `pinsBySpace` over the states.
 fn pins_by_space<'a>(states: impl Iterator<Item = &'a Arc<Json>>) -> HashMap<String, Vec<String>> {
     let all: Vec<&Json> = states.map(|s| &**s).filter(|s| !deleted(s)).collect();
     let fallback = all
@@ -3294,82 +1659,18 @@ fn pins_by_space<'a>(states: impl Iterator<Item = &'a Arc<Json>>) -> HashMap<Str
 /// The sync layer's view of the backend; weak, so a dropped backend stops it.
 struct Host(Weak<Inner>);
 
-impl SyncHost for Host {
-    fn on_objects(&self, ids: Vec<String>) {
-        let Some(inner) = self.0.upgrade() else {
-            return;
-        };
-        let (shared, directory) = {
-            let mut st = inner.state.lock();
-            st.dirty.extend(ids.iter().cloned());
-            let shared = ids.iter().any(|id| {
-                id == VANISH_LOG_ID || st.states.get(id).is_some_and(|s| type_key(s) == "channel")
-            });
-            (
-                shared,
-                st.lite.is_some() && ids.iter().any(|id| id == DIRECTORY_ID),
-            )
-        };
-        inner.notify(&ids);
-        // A synced commit on a space object can change members or keys.
-        if shared {
-            inner.spawn_refresh();
-        }
-        // Lite: a device the personal directory now lists is fetched.
-        if directory {
-            inner.spawn_lite_devices();
-        }
-    }
-
-    fn on_status(&self, status: sync::SyncStatus) {
-        let Some(inner) = self.0.upgrade() else {
-            return;
-        };
-        let next = {
-            let mut guard = inner.state.lock();
-            let st = &mut *guard;
-            // A space download in flight shows the pass's progress.
-            if let Some(lite) = st.lite.as_mut() {
-                for load in &mut lite.loading {
-                    load.received = status.received.unwrap_or(load.received);
-                    load.expected = status.expected.unwrap_or(load.expected);
-                }
-            }
-            let previous = &st.status;
-            let preparing = Inner::preparing(st);
-            let lite = Inner::lite_status(st);
-            st.status = SyncStatus {
-                phase: match status.phase {
-                    sync::Phase::Idle => SyncPhase::Idle,
-                    sync::Phase::Backfill => SyncPhase::Backfill,
-                    sync::Phase::Live => SyncPhase::Live,
-                    sync::Phase::Error => SyncPhase::Error,
-                },
-                imported: status.imported.unwrap_or(previous.imported),
-                detail: status.detail,
-                pending: status.pending.or(previous.pending),
-                received: status.received,
-                expected: status.expected,
-                // A vault still being prepared reads as one still loading.
-                bootstrapped: status.bootstrapped && preparing.is_none(),
-                preparing,
-                lite,
-            };
-            st.sync_bootstrapped = status.bootstrapped;
-            st.status.clone()
-        };
-        inner.emit(BackendEvent::Status(next));
-    }
-
+impl AccountHost for Host {
     fn on_space_key(&self) {
         if let Some(inner) = self.0.upgrade() {
             inner.spawn_refresh();
         }
     }
 
-    /// Settings reads [`roostr_core::account::Account::join_requests`] when
-    /// it opens the space page; nothing is pushed.
-    fn on_join_request(&self) {}
+    fn space_gone(&self, space_id: &str) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|inner| inner.state.lock().vanished.contains(space_id))
+    }
 
     fn on_live(&self, event: roostr_core::live::LiveEvent) {
         if let Some(inner) = self.0.upgrade() {
@@ -3382,77 +1683,25 @@ impl SyncHost for Host {
             inner.emit(BackendEvent::Signal { signal, space });
         }
     }
-
-    fn on_space_vanished(&self, space_id: String) {
-        let Some(inner) = self.0.upgrade() else {
-            return;
-        };
-        // Serialized: live and history both deliver the owner's signal, and
-        // the second must see the ledger entry the first one wrote.
-        rt::spawn(async move {
-            let _one = inner.owner_signals.lock().await;
-            let result = async {
-                inner.ensure().await?;
-                if !inner.state.lock().vanished.contains(&space_id) {
-                    let mut params = JsonMap::new();
-                    params.insert("object_ids".into(), json!([space_id]));
-                    inner.mutate_inner("vanish", params, true).await?;
-                }
-                anyhow::Ok(())
-            }
-            .await;
-            if let Err(error) = result {
-                log::warn!("[replica] owner deletion of space {space_id} failed: {error:#}");
-            }
-        });
-    }
-
-    fn space_gone(&self, space_id: &str) -> bool {
-        self.0
-            .upgrade()
-            .is_some_and(|inner| inner.state.lock().vanished.contains(space_id))
-    }
-
-    fn space_of(&self, object_id: &str) -> String {
-        self.0
-            .upgrade()
-            .and_then(|inner| {
-                inner
-                    .state
-                    .lock()
-                    .states
-                    .get(object_id)
-                    .map(|s| space_of_state(s))
-            })
-            .unwrap_or_default()
-    }
-
-    fn on_history_pass(&self, complete: bool, reachable: bool) {
-        let Some(inner) = self.0.upgrade() else {
-            return;
-        };
-        // Seed only once this replica holds what the relays hold; offline
-        // (no relay reachable) it seeds anyway, so a first run works.
-        if complete || !reachable {
-            inner.seed_defaults();
-        }
-        // Lite: directories the relays did not answer for are asked again.
-        let unchecked = inner.state.lock().lite.as_ref().is_some_and(|l| !l.checked);
-        if unchecked && reachable {
-            inner.spawn_lite_frame();
-        }
-        // This device's record, once it holds its earlier one: a full
-        // replica after a complete pass (a lite one starts at the end of its
-        // directory fetch, [`Inner::lite_frame`]), or offline.
-        if (complete && !inner.is_lite()) || !reachable {
-            inner.start_device_records();
-        }
-    }
 }
 
 impl RecordHost for Host {
     fn on_records(&self, ids: Vec<String>) {
-        SyncHost::on_objects(self, ids);
+        let Some(inner) = self.0.upgrade() else {
+            return;
+        };
+        let shared = {
+            let mut st = inner.state.lock();
+            st.dirty.extend(ids.iter().cloned());
+            ids.iter().any(|id| {
+                id == VANISH_LOG_ID || st.states.get(id).is_some_and(|s| type_key(s) == "channel")
+            })
+        };
+        inner.notify(&ids);
+        // A synced edit of a space object can change members or keys.
+        if shared {
+            inner.spawn_refresh();
+        }
     }
 
     fn space_of(&self, object_id: &str) -> Option<String> {
@@ -3465,16 +1714,12 @@ impl RecordHost for Host {
     fn vanished(&self, ids: Vec<String>) -> BoxFuture<Result<HashSet<String>>> {
         let inner = self.0.upgrade();
         Box::pin(async move {
-            let Some((inner, records)) = inner.and_then(|inner| {
-                let records = inner.records.get().cloned()?;
-                Some((inner, records))
-            }) else {
-                bail!("the replica stopped");
-            };
-            let ledger = records.view(VANISH_LOG_ID).await?;
+            let inner = inner.ok_or_else(|| anyhow!("the replica stopped"))?;
+            let ledger = inner.records.view(VANISH_LOG_ID).await?;
             let mut candidates = Vec::with_capacity(ids.len());
             for id in ids {
-                let channel = records.view(&id).await?.map(|view| space_of_state(&view)).unwrap_or_default();
+                let view = inner.records.view(&id).await?;
+                let channel = view.map(|view| space_of_state(&view)).unwrap_or_default();
                 candidates.push(VanishCandidate { id, channel });
             }
             let gone = inner.engine.vanished(ledger.as_ref(), &candidates).await?;
@@ -3482,8 +1727,28 @@ impl RecordHost for Host {
         })
     }
 
-    fn on_status(&self, status: sync::SyncStatus) {
-        SyncHost::on_status(self, status);
+    fn on_status(&self, status: status::SyncStatus) {
+        let Some(inner) = self.0.upgrade() else {
+            return;
+        };
+        let caught_up = status.phase == status::Phase::Live && status.bootstrapped;
+        let next = SyncStatus {
+            phase: match status.phase {
+                status::Phase::Idle => SyncPhase::Idle,
+                status::Phase::Backfill => SyncPhase::Backfill,
+                status::Phase::Live => SyncPhase::Live,
+                status::Phase::Error => SyncPhase::Error,
+            },
+            detail: status.detail,
+            pending: Some(status.pending),
+            bootstrapped: status.bootstrapped,
+            ..SyncStatus::default()
+        };
+        inner.state.lock().status = next.clone();
+        inner.emit(BackendEvent::Status(next));
+        if caught_up {
+            inner.spawn_device_record();
+        }
     }
 }
 
@@ -3541,7 +1806,7 @@ impl Backend for ReplicaBackend {
                         .collect();
                     inner.set_relays(relays).await
                 }
-                _ => inner.mutate_inner(&action, params, false).await,
+                _ => inner.mutate_inner(&action, params).await,
             }
         })
     }
@@ -3551,9 +1816,15 @@ impl Backend for ReplicaBackend {
         Box::pin(async move { inner.serving(&ids).await })
     }
 
+    /// The fingerprint root of every record: equal on devices in step.
     fn sync_digest(&self) -> BoxFuture<Result<JsonMap>> {
         let inner = self.inner.clone();
-        Box::pin(async move { inner.sync_digest().await })
+        Box::pin(async move {
+            inner.ready().await?;
+            let mut out = JsonMap::new();
+            out.insert("digest".into(), json!(hex::encode(inner.records.root(|_| true).await?)));
+            Ok(out)
+        })
     }
 
     /// One subscription to commits and status: `Hello` and the current
@@ -3591,7 +1862,7 @@ impl Backend for ReplicaBackend {
             inner
                 .ready()
                 .await?
-                .sync
+                .account
                 .publish_signal(signal, space)
                 .await
         })
@@ -3600,54 +1871,6 @@ impl Backend for ReplicaBackend {
     #[allow(clippy::arc_with_non_send_sync)]
     fn account(&self) -> Option<Arc<dyn roostr_core::account::Account>> {
         Some(Arc::new(self.clone()))
-    }
-
-    #[allow(clippy::arc_with_non_send_sync)]
-    fn lite(&self) -> Option<Arc<dyn LiteControl>> {
-        Some(Arc::new(self.clone()))
-    }
-}
-
-impl LiteControl for ReplicaBackend {
-    fn type_counts(&self, space_id: &str) -> HashMap<String, u64> {
-        self.inner
-            .state
-            .lock()
-            .states
-            .get(&directory_id(space_id))
-            .map(|dir| directory_counts(dir))
-            .unwrap_or_default()
-    }
-
-    fn load_space(&self, space_id: &str) -> BoxFuture<Result<()>> {
-        let (inner, space_id) = (self.inner.clone(), space_id.to_string());
-        Box::pin(async move { inner.load_space(&space_id).await })
-    }
-
-    fn fetch(&self, ids: Vec<String>) -> BoxFuture<Result<()>> {
-        let inner = self.inner.clone();
-        Box::pin(async move {
-            let session = inner.ready().await?;
-            if inner.is_lite() {
-                inner.lite_fetch(&session, ids).await?;
-            }
-            Ok(())
-        })
-    }
-
-    fn estimate(&self) -> BoxFuture<Result<VaultEstimate>> {
-        let inner = self.inner.clone();
-        Box::pin(async move { inner.estimate().await })
-    }
-
-    fn sync_fully(&self) -> BoxFuture<Result<()>> {
-        let inner = self.inner.clone();
-        Box::pin(async move { inner.sync_fully().await })
-    }
-
-    fn switch_to_lite(&self) -> BoxFuture<Result<()>> {
-        let inner = self.inner.clone();
-        Box::pin(async move { inner.switch_to_lite().await })
     }
 }
 
@@ -3677,7 +1900,7 @@ impl roostr_core::account::Account for ReplicaBackend {
     }
 
     fn join_requests(&self) -> BoxFuture<Result<Vec<Json>>> {
-        let rows = sync::invite::list_join_requests(&*self.inner.kv);
+        let rows = invite::list_join_requests(&*self.inner.kv);
         Box::pin(async move {
             Ok(rows
                 .into_iter()
@@ -3687,7 +1910,7 @@ impl roostr_core::account::Account for ReplicaBackend {
     }
 
     fn clear_join_request(&self, key: &str) -> BoxFuture<Result<()>> {
-        sync::invite::clear_join_request(&*self.inner.kv, key);
+        invite::clear_join_request(&*self.inner.kv, key);
         Box::pin(async { Ok(()) })
     }
 
@@ -3696,7 +1919,7 @@ impl roostr_core::account::Account for ReplicaBackend {
         link: &roostr_core::invite::SpaceJoinLink,
     ) -> BoxFuture<Result<()>> {
         let keys = identity::load(&*self.inner.kv);
-        let link = sync::invite::JoinLink {
+        let link = invite::JoinLink {
             space: link.space.clone(),
             owner: link.owner.clone(),
             relays: link.relays.clone(),
@@ -3704,7 +1927,7 @@ impl roostr_core::account::Account for ReplicaBackend {
         Box::pin(async move {
             let keys =
                 keys.ok_or_else(|| anyhow!("no local identity - open the app once first"))?;
-            sync::invite::send_join_request(&keys, &link).await
+            invite::send_join_request(&keys, &link).await
         })
     }
 

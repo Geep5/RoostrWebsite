@@ -30,7 +30,7 @@ use roostr_replica::local::{FileLocalKv, LocalKv};
 use roostr_replica::records::upgrade::Source;
 use roostr_replica::records::{PATCH_KIND, Records, StreamKey, VANISH_KIND};
 use roostr_replica_store::{
-    JournalItem, LegacyStore, RecordBatch, RecordStore, SqliteChangeStore, StoreError, StoreFuture,
+    JournalItem, LegacyStore, RecordBatch, RecordStore, SqliteStore, StoreError, StoreFuture,
 };
 use serde_json::{Value, json};
 use support::{ENGINE_TURN, block_on, eventually};
@@ -97,7 +97,7 @@ fn shown(state: &Value) -> Value {
 }
 
 async fn view(backend: &ReplicaBackend, id: &str) -> Value {
-    let records = backend.records().unwrap();
+    let records = backend.records();
     records.view(id).await.unwrap().unwrap_or_else(|| panic!("no record of {id}"))
 }
 
@@ -124,11 +124,12 @@ async fn record_events(relay: &str) -> Vec<Event> {
 async fn assert_whole(backend: &ReplicaBackend, expected: &Expected) {
     let on_newer_base = [expected.id("orphaned"), expected.id("orphan_renamed")];
     for (id, state) in expected.0["states"].as_object().unwrap() {
-        if on_newer_base.contains(&id.as_str()) {
+        // The directory also gets this device's own line.
+        if id == "__directory__" || on_newer_base.contains(&id.as_str()) {
             continue;
         }
         // Its vanish sent, nothing of it is left.
-        let here = backend.records().unwrap().view(id).await.unwrap();
+        let here = backend.records().view(id).await.unwrap();
         if id == expected.id("vanish_unsent") && here.is_none() {
             continue;
         }
@@ -190,7 +191,7 @@ fn an_edit_on_an_older_base_wins_the_tie_with_the_newer_bases_own_record() {
         let dir = device();
         let (backend, store) = record_replica(dir.path(), &[], &keys()).await;
         let id = expected.id("orphan_renamed");
-        let record = backend.records().unwrap().get(id).await.unwrap().unwrap();
+        let record = backend.records().get(id).await.unwrap().unwrap();
         let stamp = |key: &str| record.fields.iter().find(|e| e.key == key).unwrap().stamp;
         // The channel is as the base has it: the base's time, device 0.
         let Stamp { time, device } = stamp("channel");
@@ -200,7 +201,7 @@ fn an_edit_on_an_older_base_wins_the_tie_with_the_newer_bases_own_record() {
         // The patch alone wins over the base's record too, in either order.
         let host = computer(&expected);
         let (host_backend, _) = record_replica(host.path(), &[], &keys()).await;
-        let mut other = host_backend.records().unwrap().get(id).await.unwrap().unwrap();
+        let mut other = host_backend.records().get(id).await.unwrap().unwrap();
         for item in store.journal().await.unwrap().iter().filter(|item| item.object_id == id) {
             let patch = roostr_engine::record::patch_decode(&item.patch).unwrap();
             other = roostr_engine::record::record_apply_patch(&other, &patch).unwrap();
@@ -296,7 +297,7 @@ fn the_accounts_newer_records_win(shared: bool) {
         }
         host.mutate("vanish", params(json!({ "object_id": expected.id("gone_since") }))).await.unwrap();
         assert!(journal_drains(&host_store).await);
-        let host_records = host.records().unwrap();
+        let host_records = host.records();
         if shared {
             host_records.vanish_local(expected.id("based")).await.unwrap();
         }
@@ -331,7 +332,7 @@ fn the_accounts_newer_records_win(shared: bool) {
         assert!(!shown.contains(expected.id("gone_since")), "a vanished page is back");
         assert!(!shown.contains(expected.id("bin_unsent")));
         assert_eq!(shown.contains(expected.id("based")), !shared);
-        assert!(backend.records().unwrap().get(expected.id("gone_since")).await.unwrap().is_none());
+        assert!(backend.records().get(expected.id("gone_since")).await.unwrap().is_none());
         // Nothing about what is gone went out.
         let events = record_events(url).await;
         let gone = [Some("gone_since"), shared.then_some("based")];
@@ -345,7 +346,7 @@ fn the_accounts_newer_records_win(shared: bool) {
         // The relay's record is this device's, but for its own edits.
         let untouched = expected.id("untouched");
         let relays = all.iter().find(|r| r.object_id == untouched).unwrap();
-        let here = backend.records().unwrap().get(untouched).await.unwrap().unwrap();
+        let here = backend.records().get(untouched).await.unwrap().unwrap();
         assert_eq!(record_canonical(&here), record_canonical(relays));
         backend.stop();
     });
@@ -380,13 +381,13 @@ fn a_device_already_on_records_only_gets_its_unsent_edits() {
         assert!(journal_drains(&host_store).await);
         let stream = host.record_sync().unwrap().streams()[0].clone();
         let (head, _) = heads(url, &stream, &keys()).await;
-        let all = host.records().unwrap().all().await.unwrap();
+        let all = host.records().all().await.unwrap();
         build_pack(&relay, &keys(), &stream, &all, head).await;
         host.stop();
 
         // Its records loaded without the upgrade having run.
         let dir = device();
-        let store = Arc::new(SqliteChangeStore::open(dir.path().join("replica.sqlite")).await.unwrap());
+        let store = Arc::new(SqliteStore::open(dir.path().join("replica.sqlite")).await.unwrap());
         let records = Arc::new(Records::open(store.clone()).await.unwrap());
         let sync = roostr_replica::records::RecordSync::new(
             keys(), vec![relay.url.clone()], records, Arc::new(Nobody),
@@ -409,7 +410,7 @@ fn a_device_already_on_records_only_gets_its_unsent_edits() {
 /// A store whose record writes fail until told otherwise: the app killed
 /// before the upgrade was written.
 struct Killed {
-    store: SqliteChangeStore,
+    store: SqliteStore,
     writes: AtomicBool,
 }
 
@@ -442,7 +443,7 @@ fn an_upgrade_cut_short_starts_over_and_a_second_one_changes_nothing() {
     let _turn = ENGINE_TURN.lock();
     block_on(async {
         let dir = device();
-        let store = SqliteChangeStore::open(dir.path().join("replica.sqlite")).await.unwrap();
+        let store = SqliteStore::open(dir.path().join("replica.sqlite")).await.unwrap();
         let killed = Arc::new(Killed { store: store.clone(), writes: AtomicBool::new(false) });
         let engine = Engine::native().unwrap();
         let upgrade = async || {
@@ -463,7 +464,7 @@ fn an_upgrade_cut_short_starts_over_and_a_second_one_changes_nothing() {
 
         // The same data makes the same records and patches.
         let again = device();
-        let other = SqliteChangeStore::open(again.path().join("replica.sqlite")).await.unwrap();
+        let other = SqliteStore::open(again.path().join("replica.sqlite")).await.unwrap();
         let fresh = Records::open(Arc::new(other.clone())).await.unwrap();
         fresh.upgrade(Source::Replica, &other, &engine, &keys(), &[], |_, _| {}).await.unwrap();
         assert_eq!(other.journal().await.unwrap(), journal);
@@ -477,7 +478,7 @@ fn a_new_device_has_nothing_to_upgrade() {
     block_on(async {
         let dir = tempfile::tempdir().unwrap();
         let (backend, store) = record_replica(dir.path(), &[], &keys()).await;
-        assert!(!backend.records().unwrap().upgrade_due(Source::Replica).await.unwrap());
+        assert!(!backend.records().upgrade_due(Source::Replica).await.unwrap());
         assert!(store.journal().await.unwrap().is_empty());
         backend.stop();
     });

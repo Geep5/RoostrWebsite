@@ -1,9 +1,8 @@
-//! Record mode (glonOdin `docs/state-objects.md`): one stamped record per
-//! object instead of a change DAG, synced as patches over RoostrRelay's
-//! stream cursor and loaded from packs on Blossom. Off unless the replica
-//! is opened with it ([`RECORDS_FLAG`], [`crate::ReplicaBackend::with_records`]).
+//! The vault as records (glonOdin `docs/state-objects.md`): one stamped
+//! record per object, synced as patches over RoostrRelay's stream cursor and
+//! loaded from packs on Blossom.
 //!
-//! Wire (shared with the record-mode daemon, `glonOdin/src/records_sync.odin`):
+//! Wire (shared with the daemon, `glonOdin/src/records_sync.odin`):
 //! - **Stream**: a shared space is the relay stream of its `s` tag
 //!   `blind(key hex, "space:"+id)` under the space key; the personal stream
 //!   is the author's own events (no `s`) under the self conversation key,
@@ -37,12 +36,11 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use futures::StreamExt as _;
 use futures::lock::Mutex as AsyncMutex;
 use parking_lot::Mutex;
-use roostr_core::{blossom, http};
+use roostr_core::blossom;
 use roostr_engine::Change;
 use roostr_engine::Engine;
 use roostr_engine::pack::{
-    FRAME, PACK_BUCKETS, PackHeader, TAG, frame_range, frames_decrypt, pack_bucket_bytes, pack_decrypt,
-    pack_key, pack_read_bucket, pack_read_header, pack_root,
+    PACK_BUCKETS, PackHeader, pack_bucket_bytes, pack_decrypt, pack_read_bucket, pack_read_header, pack_root,
 };
 use roostr_engine::record::{
     Hlc, Patch, Record, Stamp, bucket_hashes, hlc_now, hlc_observe, patch_canonical, patch_decode,
@@ -57,6 +55,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 
+use crate::status::{Phase, SyncStatus};
 use crate::{MaybeSend, MaybeSync, rt};
 
 pub mod upgrade;
@@ -73,9 +72,6 @@ pub const CHUNK_CHARS: usize = 40_000;
 pub const MAX_CHUNKS: usize = 64;
 /// How long a vanished id refuses patches.
 pub const TOMBSTONE_DAYS: u64 = 30;
-/// Local key turning record mode on (`"1"`): the browser's `localStorage`,
-/// the desktop's `local.json`; `ROOSTR_RECORDS=1` natively too.
-pub const RECORDS_FLAG: &str = "roostr-records";
 /// Events per `REQ after` page (RoostrRelay's default).
 const PAGE: u64 = 500;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(20);
@@ -685,20 +681,6 @@ pub fn view_of(record: &Record) -> Json {
 
 // ── Packs ───────────────────────────────────────────────────────────
 
-async fn get_range(url: &str, start: u64, end: u64) -> Result<Vec<u8>> {
-    let range = format!("bytes={start}-{}", end - 1);
-    let res = http::get(url, &[("Range", range.as_str())], None, end - start + 1)
-        .await
-        .map_err(|e| anyhow!("Blossom range {range}: {e}"))?;
-    if !res.is_success() {
-        bail!("Blossom range {range}: {} {}", res.status, res.reason);
-    }
-    if res.body.len() as u64 != end - start {
-        bail!("Blossom range {range}: {} bytes", res.body.len());
-    }
-    Ok(res.body)
-}
-
 /// Where a pack blob is: its announced URL, else the Blossom server's.
 fn pack_url(server: &str, announcement: &PackAnnouncement) -> String {
     if announcement.url.is_empty() {
@@ -731,41 +713,6 @@ pub async fn fetch_pack(server: &str, stream: &StreamKey, announcement: &PackAnn
     Ok(records)
 }
 
-/// Lite: one bucket's records by HTTP Range (frame 0 for the header, then
-/// the frames holding the bucket), checked against the announced hashes.
-pub async fn fetch_pack_bucket(
-    server: &str,
-    stream: &StreamKey,
-    announcement: &PackAnnouncement,
-    bucket: usize,
-) -> Result<Vec<Record>> {
-    let url = pack_url(server, announcement);
-    let key = pack_key(&stream.conversation, announcement.cursor);
-    let whole = FRAME + TAG;
-    let size = announcement.size;
-    let frames = size.div_ceil(whole).max(1);
-    let total = size.checked_sub(frames * TAG).ok_or_else(|| anyhow!("pack blob too small"))?;
-    let first = frames_decrypt(&get_range(&url, 0, whole.min(size)).await?, &key, 0)?;
-    let (header, start) = pack_read_header(&first)?;
-    announcement.check(&header)?;
-    let entry = header.buckets[bucket];
-    if entry.count == 0 {
-        return Ok(Vec::new());
-    }
-    let offset = start as u64 + entry.offset;
-    let bytes = if offset + entry.length <= first.len() as u64 {
-        first[offset as usize..(offset + entry.length) as usize].to_vec()
-    } else {
-        let range = frame_range(offset, entry.length, total);
-        let plain = frames_decrypt(&get_range(&url, range.cipher_start, range.cipher_end).await?, &key, range.first)?;
-        plain
-            .get(range.skip as usize..(range.skip + entry.length) as usize)
-            .ok_or_else(|| anyhow!("bucket {bucket} runs past its frames"))?
-            .to_vec()
-    };
-    Ok(pack_read_bucket(&bytes, &header, bucket)?)
-}
-
 // ── Sync ────────────────────────────────────────────────────────────
 
 /// What record sync tells its host.
@@ -779,7 +726,7 @@ pub trait RecordHost: MaybeSend + MaybeSync {
         Box::pin(async { Ok(HashSet::new()) })
     }
     /// Where loading stands, for the "Loading your vault…" line.
-    fn on_status(&self, _status: crate::sync::SyncStatus) {}
+    fn on_status(&self, _status: SyncStatus) {}
 }
 
 /// Whether [`RecordSync::resume`] is connecting again.
@@ -791,7 +738,7 @@ enum Resuming {
     Again,
 }
 
-/// Record-mode relay sync of one identity. Cheap to clone.
+/// Relay sync of one identity's records. Cheap to clone.
 #[derive(Clone)]
 pub struct RecordSync {
     inner: Arc<SyncInner>,
@@ -819,7 +766,7 @@ struct SyncInner {
     stream_lock: AsyncMutex<()>,
     publish_lock: AsyncMutex<()>,
     /// What the host was told last.
-    told: Mutex<crate::sync::SyncStatus>,
+    told: Mutex<SyncStatus>,
 }
 
 impl RecordSync {
@@ -992,39 +939,6 @@ impl RecordSync {
     pub async fn announcement(&self, stream: &StreamKey) -> Result<Option<PackAnnouncement>> {
         self.inner.announcement(stream).await
     }
-
-    /// Lite: the record of one object from its stream's pack bucket (Range
-    /// requests), merged with the stream's patches for it after the pack.
-    /// Not stored.
-    pub async fn fetch_object(&self, object_id: &str) -> Result<Option<Record>> {
-        let stream = self.inner.stream_of(object_id);
-        let mut record = None;
-        let mut after = 0;
-        if let Some(announcement) = self.inner.announcement(&stream).await? {
-            let bucket = usize::from(roostr_engine::record::record_bucket(object_id));
-            let records = fetch_pack_bucket(&self.inner.server().await, &stream, &announcement, bucket).await?;
-            record = records.into_iter().find(|r| r.object_id == object_id);
-            after = announcement.cursor;
-        }
-        let filter = stream.after(self.inner.keys.pubkey(), after).tag('h', [stream.tag_of(object_id)]);
-        let (events, _) = self.inner.page(filter).await?;
-        let mut parts = Parts::default();
-        for (event, _) in events {
-            match parts.open(&stream, &event) {
-                Ok(Some(Incoming::Patch(patch))) if patch.object_id == object_id => {
-                    let start = record.take().unwrap_or_else(|| Record {
-                        object_id: object_id.to_string(),
-                        ..Record::default()
-                    });
-                    record = Some(record_apply_patch(&start, &patch).map_err(|e| anyhow!("{e}"))?);
-                }
-                Ok(Some(Incoming::Vanish(id))) if id == object_id => record = None,
-                Ok(_) => {}
-                Err(error) => log::debug!("[records] skipped event {}: {error:#}", event.id),
-            }
-        }
-        Ok(record)
-    }
 }
 
 /// A stream's heads from a `Cursor` EOSE.
@@ -1054,19 +968,19 @@ impl SyncInner {
 
     /// Loading in progress: `detail` on the "Loading your vault…" line.
     fn status(&self, detail: String) {
-        self.tell(crate::sync::Phase::Backfill, Some(detail));
+        self.tell(Phase::Backfill, Some(detail));
     }
 
     /// Every stream is caught up with.
     fn up_to_date(&self) {
-        self.tell(crate::sync::Phase::Live, None);
+        self.tell(Phase::Live, None);
     }
 
     fn failed(&self, stream: &StreamKey, error: &anyhow::Error) {
-        self.tell(crate::sync::Phase::Error, Some(format!("{}: {error:#}", stream.label())));
+        self.tell(Phase::Error, Some(format!("{}: {error:#}", stream.label())));
     }
 
-    fn tell(&self, phase: crate::sync::Phase, detail: Option<String>) {
+    fn tell(&self, phase: Phase, detail: Option<String>) {
         let status = {
             let mut told = self.told.lock();
             told.phase = phase;
@@ -1081,10 +995,10 @@ impl SyncInner {
     fn waiting(&self, n: usize) {
         let status = {
             let mut told = self.told.lock();
-            if told.pending.unwrap_or(0) == n as u64 {
+            if told.pending == n as u64 {
                 return;
             }
-            told.pending = Some(n as u64);
+            told.pending = n as u64;
             told.clone()
         };
         self.host.on_status(status);

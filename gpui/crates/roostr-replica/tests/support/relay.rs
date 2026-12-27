@@ -1,9 +1,9 @@
-//! An in-process NIP-01 / NIP-77 relay (roostr-nostr's test relay, grown
-//! the parts RoostrRelay has that sync relies on): `limit` answered newest
-//! first per filter, addressable kinds replaced per (pubkey, kind, d), and a
-//! switch that refuses NEG-OPEN with a NOTICE like a relay without NIP-77.
+//! An in-process NIP-01 relay: `limit` answered newest first per filter,
+//! addressable kinds replaced per (pubkey, kind, d).
+//! Include with `#[path = "support/relay.rs"] mod relay;`.
+#![allow(dead_code)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_net::TcpListener;
@@ -11,7 +11,6 @@ use async_tungstenite::tungstenite::Message;
 use futures::channel::mpsc;
 use futures::{StreamExt, future};
 use parking_lot::Mutex;
-use roostr_nostr::negentropy::{Negentropy, NegentropyStorage};
 use roostr_nostr::{Event, Filter};
 use serde_json::{Value, json};
 
@@ -22,21 +21,6 @@ pub struct World {
     pub events: Vec<Event>,
     conns: Vec<Tx>,
     subs: Vec<(Tx, String, Vec<Filter>)>,
-    /// Answer NEG-OPEN with a NOTICE (a relay without NIP-77).
-    pub no_nip77: bool,
-    pub neg_opens: usize,
-    pub reqs: usize,
-    /// `REQ`s that carried an `until` (paged walks).
-    pub paged_reqs: usize,
-    /// Every NEG-OPEN filter, in arrival order.
-    pub neg_filters: Vec<Filter>,
-    /// Every `REQ {ids}` fetch's ids.
-    pub id_fetches: Vec<Vec<String>>,
-    /// Every other one-filter `REQ` (walks, `#c` part fetches).
-    pub walks: Vec<Filter>,
-    /// Ids deleted the moment a `REQ {ids}` asks for them: another device's
-    /// compaction (NIP-09) landing between a reconcile and its fetch.
-    pub vanish_on_fetch: HashSet<String>,
 }
 
 pub struct TestRelay {
@@ -66,6 +50,14 @@ impl TestRelay {
 
     pub fn world(&self) -> parking_lot::MutexGuard<'_, World> {
         self.world.lock()
+    }
+
+    /// Whether some subscription of `filters` filters asks for `kind` first.
+    pub fn listens(&self, kind: u32, filters: usize) -> bool {
+        let w = self.world();
+        w.subs.iter().any(|(_, _, held)| {
+            held.len() == filters && held[0].kinds.as_ref().is_some_and(|kinds| kinds.contains(&kind))
+        })
     }
 
     /// Store an event as if a client had published it (live subscribers hear it).
@@ -129,12 +121,11 @@ async fn serve(stream: async_net::TcpStream, world: Arc<Mutex<World>>) {
     let (mut sink, mut source) = socket.split();
     let (tx, mut rx) = mpsc::unbounded::<Option<String>>();
     world.lock().conns.push(tx.clone());
-    let mut negs: HashMap<String, Negentropy> = HashMap::new();
     loop {
         match future::select(source.next(), rx.next()).await {
             future::Either::Left((Some(Ok(Message::Text(text))), _)) => {
                 let frame: Vec<Value> = serde_json::from_str(text.as_str()).unwrap();
-                handle(&frame, &tx, &world, &mut negs);
+                handle(&frame, &tx, &world);
             }
             future::Either::Left((Some(Ok(Message::Ping(data))), _)) => {
                 let _ = sink.send(Message::Pong(data)).await;
@@ -157,12 +148,7 @@ async fn serve(stream: async_net::TcpStream, world: Arc<Mutex<World>>) {
     w.conns.retain(|conn| !conn.same_receiver(&tx));
 }
 
-fn handle(
-    frame: &[Value],
-    tx: &Tx,
-    world: &Arc<Mutex<World>>,
-    negs: &mut HashMap<String, Negentropy>,
-) {
+fn handle(frame: &[Value], tx: &Tx, world: &Arc<Mutex<World>>) {
     let mut w = world.lock();
     let id = frame
         .get(1)
@@ -189,20 +175,6 @@ fn handle(
                 .iter()
                 .map(|f| serde_json::from_value(f.clone()).unwrap())
                 .collect();
-            w.reqs += 1;
-            if let [filter] = filters.as_slice() {
-                match &filter.ids {
-                    Some(ids) => {
-                        w.id_fetches.push(ids.clone());
-                        let gone = std::mem::take(&mut w.vanish_on_fetch);
-                        w.events.retain(|e| !gone.contains(&e.id));
-                    }
-                    None => w.walks.push(filter.clone()),
-                }
-            }
-            if filters.iter().any(|f| f.until.is_some()) {
-                w.paged_reqs += 1;
-            }
             for event in query(&w.events, &filters) {
                 send(tx, json!(["EVENT", id, event]));
             }
@@ -212,43 +184,6 @@ fn handle(
         "CLOSE" => w
             .subs
             .retain(|(conn, sub, _)| !(*sub == id && conn.same_receiver(tx))),
-        "NEG-OPEN" if w.no_nip77 => send(tx, json!(["NOTICE", "ERROR: bad msg: unknown cmd"])),
-        "NEG-OPEN" => {
-            w.neg_opens += 1;
-            let filter: Filter = serde_json::from_value(frame[2].clone()).unwrap();
-            w.neg_filters.push(filter.clone());
-            let held = w
-                .events
-                .iter()
-                .filter(|e| filter.matches(e))
-                .map(|e| (e.created_at, e.id.as_str()));
-            let mut server =
-                Negentropy::new(NegentropyStorage::from_hex(held).unwrap(), 0).unwrap();
-            let reply = server
-                .reconcile(&hex::decode(frame[3].as_str().unwrap()).unwrap())
-                .unwrap();
-            send(
-                tx,
-                json!(["NEG-MSG", id, hex::encode(reply.output.unwrap_or_default())]),
-            );
-            negs.insert(id, server);
-        }
-        "NEG-MSG" => {
-            let Some(server) = negs.get_mut(&id) else {
-                send(tx, json!(["NEG-ERR", id, "closed: no session"]));
-                return;
-            };
-            let reply = server
-                .reconcile(&hex::decode(frame[2].as_str().unwrap()).unwrap())
-                .unwrap();
-            send(
-                tx,
-                json!(["NEG-MSG", id, hex::encode(reply.output.unwrap_or_default())]),
-            );
-        }
-        "NEG-CLOSE" => {
-            negs.remove(&id);
-        }
         _ => {}
     }
 }

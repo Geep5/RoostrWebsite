@@ -5,11 +5,12 @@
 
 #![cfg(not(target_family = "wasm"))]
 
-mod backend_support;
+#[path = "support/record_world.rs"]
+mod record_world;
 mod support;
 
-use backend_support::{params, signed_in, sqlite};
 use futures::future::join_all;
+use record_world::{params, signed_in};
 use roostr_core::Backend;
 use serde_json::{Value, json};
 use support::{ENGINE_TURN, block_on};
@@ -33,7 +34,7 @@ fn concurrent_deliveries_and_claims_execute_a_mailbox_message_once() {
     block_on(async {
         let dir = tempfile::tempdir().unwrap();
         let keys = roostr_nostr::Keys::generate();
-        let backend = signed_in(dir.path(), sqlite(dir.path()).await, &[], &keys).await;
+        let (backend, _store) = signed_in(dir.path(), &[], &keys).await;
         let sender = create(&backend, "Sender").await;
         let receiver = create(&backend, "Receiver").await;
         let message = json!({
@@ -63,12 +64,9 @@ fn concurrent_deliveries_and_claims_execute_a_mailbox_message_once() {
         for delivered in join_all(deliveries).await {
             delivered.unwrap();
         }
-        let mailbox = backend.object(&receiver).await.unwrap().mailbox.unwrap();
-        let texts: Vec<&str> = mailbox
-            .iter()
-            .map(|row| row.message.text.as_str())
-            .collect();
-        assert_eq!(texts, ["Record this once"]);
+        let received = backend.object(&receiver).await.unwrap();
+        let copies = received.blocks.iter().filter(|b| b.id == "concurrent-message").count();
+        assert_eq!((copies, received.blocks.len()), (1, 2), "the message in its thread");
 
         let claims = (0..12).map(|index| {
             backend.mutate(
@@ -81,16 +79,10 @@ fn concurrent_deliveries_and_claims_execute_a_mailbox_message_once() {
                 })),
             )
         });
-        let claimed = join_all(claims)
-            .await
-            .into_iter()
-            .map(Result::unwrap)
-            .filter(|result| result.get("claimed") == Some(&Value::Bool(true)))
-            .count();
-        assert_eq!(claimed, 1);
-
-        let received = backend.object(&receiver).await.unwrap();
-        let owner = received.mailbox.unwrap()[0].processing.owner.clone();
+        let answers = join_all(claims).await.into_iter().map(Result::unwrap).enumerate();
+        let claimed = answers.filter(|(_, answer)| answer.get("claimed") == Some(&Value::Bool(true)));
+        let owners: Vec<String> = claimed.map(|(index, _)| format!("worker-{index}")).collect();
+        let [owner] = &owners[..] else { panic!("one worker claims it: {owners:?}") };
         backend
             .mutate(
                 "message_processing",

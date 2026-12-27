@@ -1,12 +1,11 @@
 //! The replica's state, vanish and query-cache bookkeeping, seen from the
-//! inside: fixtures install a session without starting sync (no history
-//! pass, so no catalog seeding) and read the private sets the TS tests read
-//! off `WebBackend`. The native engine is one per process: tests take turns.
+//! inside: fixtures install a session without starting sync. The native
+//! engine is one per process: tests take turns.
 
 use std::time::{Duration, Instant};
 
 use roostr_engine::Op;
-use roostr_replica_store::SqliteChangeStore;
+use roostr_replica_store::SqliteStore;
 
 use super::*;
 use crate::local::InMemoryLocalKv;
@@ -73,28 +72,20 @@ fn note(id: &str, name: &str, space: &str, timestamp: i64) -> Change {
     )
 }
 
-/// Addressed and stored as a relay import stores it.
-async fn record(engine: &Engine, mut change: Change) -> ChangeRecord {
-    change.id = engine.change_id(&change).await.unwrap();
-    let bytes = engine.encode_change(&change).await.unwrap();
-    let decoded = engine.decode_change(&bytes).await.unwrap();
-    ChangeRecord {
-        id: decoded.id.clone(),
-        object_id: decoded.object_id.clone(),
-        json: serde_json::to_string(&decoded).unwrap(),
-        bytes,
-        b: None,
-        rebased: false,
-    }
+/// `change` in `store` as a relay's patch leaves it: nothing journaled.
+async fn hold(store: &Arc<SqliteStore>, change: Change) {
+    use roostr_replica_store::RecordStore as _;
+    let records = Records::open(store.clone()).await.unwrap();
+    assert!(records.commit_local(&Engine::native().unwrap(), &change).await.unwrap());
+    let sent = store.journal().await.unwrap().into_iter().map(|item| item.key).collect();
+    store.remove_journal(sent).await.unwrap();
 }
 
-async fn store_with(engine: &Engine, changes: Vec<Change>) -> Arc<SqliteChangeStore> {
-    let store = Arc::new(SqliteChangeStore::in_memory().await.unwrap());
-    let mut records = Vec::new();
+async fn store_with(changes: Vec<Change>) -> Arc<SqliteStore> {
+    let store = Arc::new(SqliteStore::in_memory().await.unwrap());
     for change in changes {
-        records.push(record(engine, change).await);
+        hold(&store, change).await;
     }
-    store.add_changes(records).await.unwrap();
     store
 }
 
@@ -102,7 +93,7 @@ async fn store_with(engine: &Engine, changes: Vec<Change>) -> Arc<SqliteChangeSt
 /// a key per space (`owner`: an imported entry's owner), its session
 /// installed without starting sync.
 async fn replica(
-    store: Arc<SqliteChangeStore>,
+    store: Arc<SqliteStore>,
     keys: &Keys,
     keyring: &[(&str, Option<&Keys>)],
 ) -> ReplicaBackend {
@@ -125,14 +116,15 @@ async fn replica(
         SPACE_KEYS,
         Some(&json!({ "version": 1, "channels": channels }).to_string()),
     );
-    let backend = ReplicaBackend::new(ReplicaParts {
+    let backend = ReplicaBackend::open(ReplicaParts {
         engine,
-        legacy: None,
         store,
         kv,
         label: "unit replica".into(),
-    });
-    let session = Arc::new(backend.inner.new_session(keys.clone()));
+    })
+    .await
+    .unwrap();
+    let session = Arc::new(backend.inner.new_session(keys.clone()).unwrap());
     *backend.inner.session.lock() = Some(session);
     backend
 }
@@ -166,14 +158,12 @@ async fn notes(backend: &ReplicaBackend) -> Vec<String> {
         .collect()
 }
 
+/// The spaces' ids, sorted: made within one ms, they have no order of creation.
 async fn channel_ids(backend: &ReplicaBackend) -> Vec<String> {
-    backend
-        .channels()
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|c| c.id)
-        .collect()
+    let spaces = backend.channels().await.unwrap();
+    let mut ids: Vec<String> = spaces.into_iter().map(|c| c.id).collect();
+    ids.sort();
+    ids
 }
 
 async fn query_ids(backend: &ReplicaBackend, body: Json) -> Vec<String> {
@@ -191,10 +181,7 @@ async fn query_ids(backend: &ReplicaBackend, body: Json) -> Vec<String> {
 fn a_vanished_space_takes_every_object_in_it_including_late_arrivals() {
     let _turn = TURN.lock();
     async_io::block_on(async {
-        let engine = Engine::native().unwrap();
-        let store = store_with(
-            &engine,
-            vec![
+        let store = store_with(vec![
                 space("gone", 100),
                 note("before", "Before", "gone", 101),
                 space("kept", 102),
@@ -205,29 +192,21 @@ fn a_vanished_space_takes_every_object_in_it_including_late_arrivals() {
                     &[("vanished:gone", json!({ "intValue": 100 }))],
                     104,
                 ),
-            ],
-        )
+            ])
         .await;
         let backend = replica(store.clone(), &member_keys(), &[]).await;
         assert_eq!(notes(&backend).await, ["Survivor"]);
         assert_eq!(channel_ids(&backend).await, ["kept"]);
 
-        // A relay copy written into the space by a device that never heard
-        // it went: it lands in a steady-state replay batch, not a full sweep.
-        store
-            .add_changes(vec![
-                record(&engine, note("late", "Late", "gone", 105)).await,
-            ])
-            .await
-            .unwrap();
-        Host(Arc::downgrade(&backend.inner)).on_objects(vec!["late".into()]);
+        // An object written into the space by a device that never heard it
+        // went: it lands in a steady-state pass, not a full sweep.
+        hold(&store, note("late", "Late", "gone", 105)).await;
+        Host(Arc::downgrade(&backend.inner)).on_records(vec!["late".into()]);
         assert_eq!(notes(&backend).await, ["Survivor"]);
         let queried = query_ids(&backend, json!({ "filters": [], "limit": 500 })).await;
         assert!(queried.contains(&"survivor".to_string()), "{queried:?}");
         assert!(!queried.contains(&"before".to_string()), "{queried:?}");
         assert!(!queried.contains(&"late".to_string()), "{queried:?}");
-        // Held but gone: the digest covers kept, survivor and the ledger only.
-        assert_eq!(backend.sync_digest().await.unwrap()["objects"], 3);
         settle(&backend).await;
     });
 }
@@ -237,17 +216,13 @@ fn spaces_report_their_owner_a_member_leaves_only_the_owner_deletes_for_everyone
     let _turn = TURN.lock();
     async_io::block_on(async {
         let (owner, member) = (owner_keys(), member_keys());
-        let engine = Engine::native().unwrap();
-        let store = store_with(
-            &engine,
-            vec![
+        let store = store_with(vec![
                 space("mine", 100),
                 space("echo", 101),
                 space("joined", 102),
                 note("shared", "Shared note", "joined", 103),
                 space("local", 104),
-            ],
-        )
+            ])
         .await;
         let backend = replica(
             store,
@@ -256,8 +231,7 @@ fn spaces_report_their_owner_a_member_leaves_only_the_owner_deletes_for_everyone
                 ("mine", None),
                 ("echo", Some(&member)),
                 ("joined", Some(&owner)),
-            ],
-        )
+            ])
         .await;
         // An imported entry naming this identity, or no keyring entry at
         // all, is this identity's own space.
@@ -309,40 +283,8 @@ fn spaces_report_their_owner_a_member_leaves_only_the_owner_deletes_for_everyone
         let keyring = backend.keyring();
         assert!(keyring.get("joined").unwrap().is_none());
         assert!(keyring.get("mine").unwrap().is_some());
-        assert_eq!(channel_ids(&backend).await, ["mine", "echo", "local"]);
+        assert_eq!(channel_ids(&backend).await, ["echo", "local", "mine"]);
         assert_eq!(notes(&backend).await, Vec::<String>::new());
-        settle(&backend).await;
-    });
-}
-
-#[test]
-fn the_owners_signal_is_the_one_path_that_vanishes_a_space_someone_else_owns() {
-    let _turn = TURN.lock();
-    async_io::block_on(async {
-        let engine = Engine::native().unwrap();
-        let store = store_with(
-            &engine,
-            vec![
-                space("joined", 100),
-                note("shared", "Shared note", "joined", 101),
-            ],
-        )
-        .await;
-        let backend = replica(store, &member_keys(), &[("joined", Some(&owner_keys()))]).await;
-        assert_eq!(channel_ids(&backend).await, ["joined"]);
-        // What sync calls when the owner's h-deletion arrives.
-        Host(Arc::downgrade(&backend.inner)).on_space_vanished("joined".into());
-        let start = Instant::now();
-        while !channel_ids(&backend).await.is_empty() {
-            assert!(
-                start.elapsed() < WAIT,
-                "the owner's signal never vanished the space"
-            );
-            roostr_nostr::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!(notes(&backend).await, Vec::<String>::new());
-        // Unlike leaving, the key stays: it addresses this identity's own h-deletion.
-        assert!(backend.keyring().get("joined").unwrap().is_some());
         settle(&backend).await;
     });
 }
@@ -363,9 +305,7 @@ fn cold_queries_and_engine_resets_cannot_resurrect_vanished_objects() {
                 i + 1,
             )
         };
-        let store = store_with(
-            &engine,
-            vec![
+        let store = store_with(vec![
                 note_of(1, "Must stay vanished"),
                 note_of(2, "Survivor"),
                 created(
@@ -374,16 +314,8 @@ fn cold_queries_and_engine_resets_cannot_resurrect_vanished_objects() {
                     &[("vanished:obj-1", json!({ "intValue": 100 }))],
                     100,
                 ),
-            ],
-        )
+            ])
         .await;
-        // A warm database: every replay persisted, so no replay upserts mask
-        // a wrongly loaded corpus.
-        let warming = replica(store.clone(), &member_keys(), &[]).await;
-        warming.inner.ensure().await.unwrap();
-        settle(&warming).await;
-        drop(warming);
-
         let backend = replica(store, &member_keys(), &[]).await;
         let body = json!({ "filters": [], "limit": 500 });
         let names = |result: QueryResult| -> Vec<String> {
@@ -393,116 +325,6 @@ fn cold_queries_and_engine_resets_cannot_resurrect_vanished_objects() {
         assert_eq!(names(backend.query(&body).await.unwrap()), ["Survivor"]);
         engine.reset_all().await;
         assert_eq!(names(backend.query(&body).await.unwrap()), ["Survivor"]);
-        settle(&backend).await;
-    });
-}
-
-#[test]
-fn a_local_commit_is_applied_by_the_engine_and_never_upserted_again() {
-    let _turn = TURN.lock();
-    async_io::block_on(async {
-        let engine = Engine::native().unwrap();
-        let store = Arc::new(SqliteChangeStore::in_memory().await.unwrap());
-        let backend = replica(store, &member_keys(), &[]).await;
-        let inner = backend.inner.clone();
-        let owed = || inner.state.lock().query_upserted.clone();
-        let mutate = async |action: &str, params: Json| -> JsonMap {
-            let out = backend.mutate(action, obj(params)).await.unwrap();
-            // Nothing owed means nothing is pushed before the next plan.
-            assert_eq!(owed(), HashSet::new(), "after {action}");
-            out
-        };
-        let id = |out: JsonMap| out["id"].as_str().unwrap().to_string();
-
-        let space = id(mutate("create", json!({ "type_key": "channel", "name": "Home" })).await);
-        let note = id(mutate("create", json!({ "name": "Page" })).await);
-        mutate(
-            "block_add",
-            json!({ "object_id": note, "block": { "content": { "text": { "text": "typed" } } }, "target_id": "", "position": 0 }),
-        )
-        .await;
-        mutate(
-            "set_field",
-            json!({ "object_id": note, "key": "status", "value": { "stringValue": "draft" } }),
-        )
-        .await;
-        // table_row_add plans from the table the cache holds: it must see the create.
-        let table = id(mutate(
-            "table_create",
-            json!({ "object_id": note, "rows": 1, "cols": 2 }),
-        )
-        .await);
-        mutate(
-            "table_row_add",
-            json!({ "object_id": note, "table_id": table }),
-        )
-        .await;
-        mutate("delete", json!({ "object_id": note })).await;
-        mutate("restore", json!({ "object_id": note })).await;
-
-        // A relay echoing this device's own changes re-replays the object to
-        // the same heads: still nothing owed.
-        Host(Arc::downgrade(&inner)).on_objects(vec![note.clone(), space.clone()]);
-        backend.objects().await.unwrap();
-        assert_eq!(owed(), HashSet::new());
-
-        // The cache the planner reads is the replica's replay, field for field.
-        let rows = backend
-            .query(&json!({ "filters": [{ "key": "id", "condition": "equal", "value": note }] }))
-            .await
-            .unwrap()
-            .records;
-        assert_eq!(rows.len(), 1);
-        let replica_state = inner.state.lock().states[&note].clone();
-        assert_eq!(rows[0].fields, backend.object(&note).await.unwrap().fields);
-        let table_rows = replica_state["blocks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|b| b["content"].get("tableRow").is_some())
-            .count();
-        assert_eq!(table_rows, 2);
-        assert_eq!(owed(), HashSet::new());
-        assert_eq!(heads(&inner.state.lock().states[&space]).len(), 1);
-
-        // A cache whose state carries no heads (an older replay) refuses the
-        // apply: the replayed state is owed as before, and once pushed with
-        // its heads the next commit applies again.
-        let mut headless = (*replica_state).clone();
-        headless.as_object_mut().unwrap().remove("heads");
-        {
-            let _cache = inner.cache_lock.lock().await;
-            engine
-                .query(QueryUpdate {
-                    upserts: &[headless],
-                    removed: &[],
-                    reset: false,
-                    body: None,
-                    now_ms: 0,
-                })
-                .await
-                .unwrap();
-        }
-        backend
-            .mutate(
-                "set_field",
-                obj(json!({ "object_id": note, "key": "status", "value": { "stringValue": "refused" } })),
-            )
-            .await
-            .unwrap();
-        assert_eq!(owed(), HashSet::from([note.clone()]));
-        mutate(
-            "set_field",
-            json!({ "object_id": note, "key": "status", "value": { "stringValue": "applied" } }),
-        )
-        .await;
-        let after = query_ids(
-            &backend,
-            json!({ "filters": [{ "key": "status", "condition": "equal", "value": "applied" }] }),
-        )
-        .await;
-        assert_eq!(after, std::slice::from_ref(&note));
-        assert_eq!(owed(), HashSet::new());
         settle(&backend).await;
     });
 }

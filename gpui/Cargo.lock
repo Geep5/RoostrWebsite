@@ -5263,11 +5263,9 @@ dependencies = [
  "async-tungstenite",
  "base64 0.22.1",
  "dirs",
- "env_logger",
  "futures",
  "gethostname",
  "hex",
- "js-sys",
  "libc",
  "log",
  "miniz_oxide 0.8.9",
@@ -5294,16 +5292,13 @@ dependencies = [
 name = "roostr-replica-store"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "blocking",
  "futures",
  "js-sys",
  "log",
  "roostr-engine",
  "rusqlite",
- "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "wasm-bindgen",

@@ -1,10 +1,9 @@
-//! Shared-space duties on the wire (sync.ts "Gift wraps" and owner duties):
-//! space keys in by gift wrap, join requests in, invites out, the relay
-//! write-allowlist and the h-deletion of a vanished space.
+//! Shared-space duties on the wire: space keys in by gift wrap and keyring
+//! backup, join requests in, invites out, the relay write-allowlist and the
+//! h-deletion of a vanished space.
 //!
 //! Device-local bookkeeping lives in [`crate::local::LocalKv`] under the
-//! Svelte app's `localStorage` names, so a browser replica and this one
-//! agree on what was already sent or seen.
+//! names the browser app before this one used in `localStorage`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -14,25 +13,27 @@ use roostr_nostr::nip44;
 use roostr_nostr::nip59::{self, JoinRequest as JoinRumor, SpaceInvite};
 use roostr_nostr::relay::{publish_any, query_many};
 use roostr_nostr::spacekeys::KeyFile;
-use roostr_nostr::{Event, EventTemplate, Filter, kinds, profile};
+use roostr_nostr::{Event, EventTemplate, Filter, kinds, now_s, profile};
 
 use super::invite::{JoinRequest, record_join_request};
-use super::{Inner, PAGE_TIMEOUT, PUBLISH_TIMEOUT, now_ms, now_s};
+use super::{Inner, PUBLISH_TIMEOUT, QUERY_TIMEOUT};
+use crate::records::blind;
 
 const WRAPS_SEEN: &str = "roostr-wraps-seen";
 const WRAPS_SEEN_KEPT: usize = 2000;
 const INVITES_SENT: &str = "roostr-invites-sent";
 const SPACE_DELETIONS_SENT: &str = "roostr-space-deletions-sent";
+/// What the sync before records left on the relays for a space.
+const OLD_EVENTS: [u32; 4] = [1078, 1079, 31078, 1080];
 /// How long a requester's kind-0 lookup may take.
 const PROFILE_TIMEOUT: Duration = Duration::from_secs(8);
-/// Record mode: how often the keyring backup and gift wraps are fetched again.
+/// How often the keyring backup and gift wraps are fetched again.
 const KEYS_PERIOD: Duration = Duration::from_secs(30);
 
 impl Inner {
-    /// Record mode, where this relay sync never starts: space keys still
-    /// arrive through it - the account's keyring backup (a space shared or
+    /// Space keys arrive by the account's keyring backup (a space shared or
     /// re-keyed on another device) and gift wraps addressed to it (invites,
-    /// join requests) - now and every [`KEYS_PERIOD`] until the session ends.
+    /// join requests): fetched now and every [`KEYS_PERIOD`] until the stop.
     pub(super) fn spawn_keys(self: Arc<Self>) {
         let weak = Arc::downgrade(&self);
         drop(self);
@@ -60,7 +61,7 @@ impl Inner {
     fn write_json<T: serde::Serialize + ?Sized>(&self, key: &str, value: &T) {
         match serde_json::to_string(value) {
             Ok(raw) => self.local.set(key, Some(&raw)),
-            Err(error) => log::warn!("[sync] {key}: {error}"),
+            Err(error) => log::warn!("[account] {key}: {error}"),
         }
     }
 
@@ -69,8 +70,8 @@ impl Inner {
         let filter = Filter::new()
             .kinds([kinds::GIFT_WRAP])
             .tag('p', [self.pk.clone()]);
-        let Ok(mut wraps) = query_many(&self.relays, &[filter], PAGE_TIMEOUT).await else {
-            return; // unreachable relays: the live subscription catches up
+        let Ok(mut wraps) = query_many(&self.relays, &[filter], QUERY_TIMEOUT).await else {
+            return; // unreachable relays: the next round
         };
         wraps.sort_by_key(|w| w.created_at);
         for wrap in &wraps {
@@ -86,8 +87,8 @@ impl Inner {
             .kinds([kinds::KEYRING])
             .authors([self.pk.clone()])
             .tag('d', [kinds::KEYRING_D.to_string()]);
-        let Ok(events) = query_many(&self.relays, &[filter], PAGE_TIMEOUT).await else {
-            return; // unreachable relays: the live subscription delivers it
+        let Ok(events) = query_many(&self.relays, &[filter], QUERY_TIMEOUT).await else {
+            return; // unreachable relays: the next round
         };
         if let Some(newest) = events.iter().max_by_key(|e| e.created_at) {
             self.merge_keyring_backup(newest);
@@ -105,14 +106,13 @@ impl Inner {
         {
             return;
         }
-        let remote = nip44::conversation_key(&self.keys, &self.pk)
+        let remote = nip44::decrypt(&event.content, &self.conversation)
             .map_err(|e| e.to_string())
-            .and_then(|ck| nip44::decrypt(&event.content, &ck).map_err(|e| e.to_string()))
             .and_then(|text| KeyFile::parse(&text).map_err(|e| e.to_string()));
         let remote = match remote {
             Ok(file) => file,
             Err(error) => {
-                log::warn!("[sync] keyring backup: {error}");
+                log::warn!("[account] keyring backup: {error}");
                 return;
             }
         };
@@ -131,7 +131,7 @@ impl Inner {
             let held = match self.keyring.get(&space_id) {
                 Ok(held) => held,
                 Err(error) => {
-                    log::warn!("[sync] keyring backup: {error}");
+                    log::warn!("[account] keyring backup: {error}");
                     return;
                 }
             };
@@ -143,7 +143,7 @@ impl Inner {
             }
             match self.keyring.set(&space_id, entry) {
                 Ok(()) => added += 1,
-                Err(error) => log::warn!("[sync] keyring backup: {error}"),
+                Err(error) => log::warn!("[account] keyring backup: {error}"),
             }
         }
         roostr_core::sync_trace!("keyring backup merged: {added} space key(s) new or newer");
@@ -178,7 +178,7 @@ impl Inner {
             ) {
                 Ok(true) => self.host.on_space_key(),
                 Ok(false) => {}
-                Err(error) => log::warn!("[sync] space key import: {error}"),
+                Err(error) => log::warn!("[account] space key import: {error}"),
             }
         } else if let Some(request) = JoinRumor::parse(&rumor) {
             // Only the administrator of the space collects requests.
@@ -187,7 +187,7 @@ impl Inner {
                 .lock()
                 .shared
                 .get(&request.space)
-                .is_some_and(|sp| sp.info.owner.as_deref().is_none_or(|o| o == self.pk));
+                .is_some_and(|space| space.owner(&self.pk) == self.pk);
             if !administers {
                 return;
             }
@@ -216,10 +216,9 @@ impl Inner {
                     requester: rumor.pubkey,
                     name,
                     picture,
-                    at: now_ms(),
+                    at: (now_s() * 1000) as i64,
                 },
             );
-            self.host.on_join_request();
         }
     }
 
@@ -275,7 +274,7 @@ impl Inner {
         );
         let event = self.keys.sign(EventTemplate {
             kind: kinds::ALLOWLIST,
-            created_at: now_s() as u64,
+            created_at: now_s(),
             tags,
             content: String::new(),
         });
@@ -285,33 +284,22 @@ impl Inner {
 
     /// The h-deletion of a vanished space: asks the relays to drop every
     /// event in the space this identity authored - and, from the owner,
-    /// every event naming it as owner, which is also the signal members
-    /// vanish the space on. Sent until a relay accepts it, then never again.
+    /// every event naming it as owner. Sent until a relay accepts it, then never again.
     pub(super) async fn publish_space_deletion(&self, space_id: String, key_hex: String) {
         let sent: BTreeSet<String> = self.read_json(SPACE_DELETIONS_SENT);
         if self.stopped() || sent.contains(&space_id) {
             return;
         }
-        let tag = match self
-            .engine
-            .blind_space(&key_hex, &format!("space:{space_id}"))
-            .await
-        {
-            Ok(tag) => tag,
-            Err(error) => {
-                log::warn!("[sync] space deletion of {space_id}: {error}");
-                return;
-            }
-        };
+        let tag = blind(key_hex.as_bytes(), &format!("space:{space_id}"));
         let mut tags = vec![vec!["h".to_string(), tag]];
         tags.extend(
-            kinds::DAG
+            OLD_EVENTS
                 .iter()
                 .map(|k| vec!["k".to_string(), k.to_string()]),
         );
         let event = self.keys.sign(EventTemplate {
             kind: kinds::DELETION,
-            created_at: now_s() as u64,
+            created_at: now_s(),
             tags,
             content: "space deleted".into(),
         });

@@ -148,7 +148,7 @@ impl SvelteVault {
                 return Ok((keys, values));
             }
             let tx = db.transaction_with_str(name).map_err(js_error)?;
-            each_row(Rows::Store(&os(&tx, name)?), |key, value| {
+            each_row(&os(&tx, name)?, |key, value| {
                 keys.push(key);
                 values.push(value);
                 Ok(())

@@ -1,49 +1,130 @@
-//! The replica backend: offline (identity, spaces, pages, blocks, queries,
-//! the replay memo across a restart, logout), and two devices of one key
-//! meeting over a relay. Native only: the engine is one per process, so
-//! replicas take turns (`ENGINE_TURN`) and never run side by side.
-
+//! The replica end to end over SQLite: offline, over a relay, and what its
+//! device writes about itself.
 #![cfg(not(target_family = "wasm"))]
 
+#[path = "support/record_world.rs"]
+mod record_world;
 mod support;
 
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use futures::StreamExt as _;
+use futures::StreamExt;
+use record_world::*;
 use roostr_core::Backend;
-use roostr_core::backend::{BackendEvent, JsonMap};
+use roostr_core::backend::BackendEvent;
+use roostr_core::devices::{DeviceRecord, record_id};
+use roostr_core::types::field_str;
+use roostr_nostr::Keys;
 use roostr_replica::local::{FileLocalKv, LocalKv};
 use roostr_replica::{RELAYS, ReplicaBackend, ReplicaParts};
-use roostr_replica_store::{ChangeStore, SqliteChangeStore};
-use serde_json::{Value, json};
+use roostr_replica_store::{
+    JournalItem, LegacyObject, LegacyStore, RecordBatch, RecordStore, SqliteStore, Store, StoreError, StoreFuture,
+};
+use serde_json::json;
+use support::eventually;
 
-fn params(value: Value) -> JsonMap {
-    value.as_object().cloned().unwrap()
+/// The replica's SQLite store, except that while `wedged` is set its records
+/// cannot be read, as with an IndexedDB that stopped answering.
+struct FlakyStore {
+    inner: SqliteStore,
+    wedged: AtomicBool,
 }
 
-async fn open(dir: &std::path::Path) -> (ReplicaBackend, Arc<SqliteChangeStore>) {
-    open_with(dir, &[]).await
+impl RecordStore for FlakyStore {
+    fn records(&self) -> StoreFuture<'_, Vec<(String, Vec<u8>)>> {
+        if self.wedged.load(Ordering::SeqCst) {
+            return Box::pin(async { Err(StoreError::Unavailable("wedged".into())) });
+        }
+        self.inner.records()
+    }
+    fn record(&self, object_id: String) -> StoreFuture<'_, Option<Vec<u8>>> {
+        self.inner.record(object_id)
+    }
+    fn write_records(&self, batch: RecordBatch) -> StoreFuture<'_, ()> {
+        self.inner.write_records(batch)
+    }
+    fn journal(&self) -> StoreFuture<'_, Vec<JournalItem>> {
+        self.inner.journal()
+    }
+    fn remove_journal(&self, keys: Vec<String>) -> StoreFuture<'_, ()> {
+        self.inner.remove_journal(keys)
+    }
+    fn record_meta(&self, key: String) -> StoreFuture<'_, Option<String>> {
+        self.inner.record_meta(key)
+    }
 }
 
-async fn open_with(
-    dir: &std::path::Path,
-    relays: &[&str],
-) -> (ReplicaBackend, Arc<SqliteChangeStore>) {
-    let store = Arc::new(
-        SqliteChangeStore::open(dir.join("replica.sqlite"))
-            .await
-            .unwrap(),
-    );
+impl LegacyStore for FlakyStore {
+    fn legacy_objects(&self) -> StoreFuture<'_, Vec<String>> {
+        self.inner.legacy_objects()
+    }
+    fn legacy_object(&self, object_id: String) -> StoreFuture<'_, LegacyObject> {
+        self.inner.legacy_object(object_id)
+    }
+    fn legacy_unsent(&self) -> StoreFuture<'_, HashSet<String>> {
+        self.inner.legacy_unsent()
+    }
+    fn drop_legacy(&self) -> StoreFuture<'_, ()> {
+        self.inner.drop_legacy()
+    }
+}
+
+impl Store for FlakyStore {
+    fn clear(&self) -> StoreFuture<'_, ()> {
+        self.inner.clear()
+    }
+    fn close(&self) -> StoreFuture<'_, ()> {
+        self.inner.close()
+    }
+}
+
+/// A store that stops answering must not silently drop objects from the
+/// view: the read fails loudly, and the next one reads what it left owing.
+#[test]
+fn a_store_that_stops_answering_is_retried_not_silently_dropped() {
+    let _turn = support::ENGINE_TURN.lock();
+    async_io::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = Keys::generate();
+        let (backend, _store) = record_replica(dir.path(), &[], &keys).await;
+        backend.mutate("create", params(json!({ "name": "Still here" }))).await.unwrap();
+        backend.stop();
+        drop(backend);
+
+        let inner = SqliteStore::open(dir.path().join("replica.sqlite")).await.unwrap();
+        let store = Arc::new(FlakyStore { inner, wedged: AtomicBool::new(true) });
+        let backend = ReplicaBackend::open(ReplicaParts {
+            engine: roostr_engine::Engine::native().unwrap(),
+            store: store.clone(),
+            kv: Arc::new(FileLocalKv::open(dir.path().join("local.json")).unwrap()),
+            label: "test replica".into(),
+        })
+        .await
+        .unwrap();
+        let error = backend.objects().await.unwrap_err();
+        assert!(matches!(error.downcast_ref(), Some(StoreError::Unavailable(_))), "{error:#}");
+        store.wedged.store(false, Ordering::SeqCst);
+        assert!(backend.objects().await.unwrap().iter().any(|o| o.name == "Still here"));
+        backend.stop();
+    });
+}
+
+/// A signed-out replica in `dir` with no relays.
+async fn open(dir: &std::path::Path) -> (ReplicaBackend, Arc<SqliteStore>) {
+    let store = Arc::new(SqliteStore::open(dir.join("replica.sqlite")).await.unwrap());
     let kv = Arc::new(FileLocalKv::open(dir.join("local.json")).unwrap());
     // A stored empty relay list is the user's choice of none: offline.
-    kv.set(RELAYS, Some(&serde_json::to_string(relays).unwrap()));
-    let backend = ReplicaBackend::new(ReplicaParts {
+    kv.set(RELAYS, Some("[]"));
+    let backend = ReplicaBackend::open(ReplicaParts {
         engine: roostr_engine::Engine::native().unwrap(),
-        legacy: None,
         store: store.clone(),
         kv,
         label: "test replica".into(),
-    });
+    })
+    .await
+    .unwrap();
     (backend, store)
 }
 
@@ -149,16 +230,14 @@ fn offline_replica_round_trip() {
         assert!(found.records.iter().any(|r| r.id == page_id), "{found:?}");
 
         let digest = backend.sync_digest().await.unwrap();
-        assert!(digest["changes"].as_u64().unwrap() >= 3);
         let serving = backend
             .serving(std::slice::from_ref(&page_id))
             .await
             .unwrap();
         assert_eq!(serving[&page_id]["reason"], "unserved");
 
-        // Every local change owes a publication (no relay took it).
-        let pending = store.pending_publishes().await.unwrap();
-        assert!(!pending.is_empty());
+        // Every local edit waits for a relay.
+        assert!(!store.journal().await.unwrap().is_empty());
 
         // Restart on the same files: the vault comes back as it was.
         backend.stop();
@@ -171,11 +250,11 @@ fn offline_replica_round_trip() {
         assert_eq!(again["digest"], digest["digest"]);
 
         // Logout refuses while changes are unpublished - once the reopened
-        // replica's background seeding has finished saving ("Wait for the
-        // current save" until then).
+        // replica's shared-space refresh ended ("Wait for the current save"
+        // until then).
         let account = backend.account().unwrap();
         let mut refused = None;
-        let settled = support::eventually(std::time::Duration::from_secs(10), async || {
+        let settled = eventually(std::time::Duration::from_secs(10), async || {
             let error = account.logout().await.unwrap_err().to_string();
             let saving = error.contains("Wait for the current save");
             refused = Some(error);
@@ -193,70 +272,6 @@ fn offline_replica_round_trip() {
     });
 }
 
-/// Settings → "Switch to Lite": refused while this device holds changes not
-/// sent yet (they would be lost); otherwise the local copy goes and the next
-/// start is lite, still signed in.
-#[test]
-fn switch_to_lite_keeps_unsent_changes_and_otherwise_starts_lite() {
-    use roostr_core::lite::LiteControl;
-    let _turn = support::ENGINE_TURN.lock();
-    async_io::block_on(async {
-        let dir = tempfile::tempdir().unwrap();
-        let (backend, store) = open(dir.path()).await;
-        let keys = roostr_nostr::Keys::generate();
-        backend
-            .mutate("nostr_key_import", params(json!({ "key": keys.nsec() })))
-            .await
-            .unwrap();
-        let kv = backend.kv();
-        // A browser that holds the whole vault.
-        kv.set(roostr_replica::HOLDING, Some("full"));
-        // Offline: the page is written here and not sent.
-        let page = backend
-            .mutate("create", params(json!({ "name": "Unsent" })))
-            .await
-            .unwrap();
-        let page_id = page["id"].as_str().unwrap().to_string();
-        // A save still settling (its shared-space refresh) answers "wait".
-        let switch = async || loop {
-            match backend.switch_to_lite().await {
-                Err(e) if e.to_string().starts_with("Wait for the current save") => {
-                    async_io::Timer::after(std::time::Duration::from_millis(20)).await;
-                }
-                other => return other,
-            }
-        };
-        let refused = switch().await.unwrap_err().to_string();
-        assert!(refused.contains("not sent yet"), "{refused}");
-        assert!(
-            backend.object(&page_id).await.is_ok(),
-            "the unsent page stays"
-        );
-        assert_eq!(kv.get(roostr_replica::HOLDING).as_deref(), Some("full"));
-
-        // Nothing owed: the copy goes, the next start is lite, the key stays.
-        for pending in store.pending_publishes().await.unwrap() {
-            store.mark_published(pending.key).await.unwrap();
-        }
-        switch().await.unwrap();
-        assert!(store.object_ids().await.unwrap().is_empty());
-        assert_eq!(kv.get(roostr_replica::HOLDING).as_deref(), Some("lite"));
-        assert!(
-            roostr_replica::identity::load(&*kv).is_some(),
-            "still signed in"
-        );
-        // The same running app (the iPhone, no page reload) opens again lite
-        // and empty: nothing of the dropped copy lingers in memory.
-        let listed = backend.objects().await.unwrap();
-        assert!(
-            listed.iter().all(|o| o.id != page_id),
-            "the dropped copy is gone in place"
-        );
-        assert!(backend.status().lite.is_some(), "reopened lite");
-    });
-}
-
-/// Device reminders read each recurring object's `repeat.next`.
 #[test]
 fn upcoming_occurrences_follow_repeat_next() {
     let _turn = support::ENGINE_TURN.lock();
@@ -355,117 +370,134 @@ fn upcoming_occurrences_follow_repeat_next() {
     });
 }
 
-async fn block_text(backend: &ReplicaBackend, id: &str) -> Option<String> {
-    let object = backend.object(id).await.ok()?;
-    Some(text_of(&object))
-}
-
 #[test]
 fn two_devices_of_one_key_meet_over_a_relay() {
     let _turn = support::ENGINE_TURN.lock();
-    let relay = support::relay::TestRelay::start();
-    let keys = roostr_nostr::Keys::generate();
-    let limit = std::time::Duration::from_secs(30);
+    let relay = LocalRelay::start();
+    let url = relay.url.as_str();
+    let keys = Keys::generate();
     async_io::block_on(async {
         // Device A: a fresh account writes a space, a page and its text.
         let a_dir = tempfile::tempdir().unwrap();
-        let (a, a_store) = open_with(a_dir.path(), &[relay.url.as_str()]).await;
-        a.mutate("nostr_key_import", params(json!({ "key": keys.nsec() })))
+        let (a, a_store) = record_replica(a_dir.path(), &[url], &keys).await;
+        let space = a.mutate("channel_create", params(json!({ "name": "Personal" }))).await.unwrap();
+        let space = space["id"].as_str().unwrap().to_string();
+        let page = json!({ "name": "Shared page", "fields": { "channel": { "stringValue": space } } });
+        let page = a.mutate("create", params(page)).await.unwrap();
+        let page = page["id"].as_str().unwrap().to_string();
+        let block = json!({ "content": { "text": { "text": "written on A" } } });
+        a.mutate("block_add", params(json!({ "object_id": page, "block": block, "target_id": "", "position": 0 })))
             .await
             .unwrap();
-        let space = a
-            .mutate("channel_create", params(json!({ "name": "Personal" })))
-            .await
-            .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let page = a
-            .mutate(
-                "create",
-                params(json!({ "name": "Shared page", "fields": { "channel": { "stringValue": space } } })),
-            )
-            .await
-            .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        a.mutate(
-            "block_add",
-            params(json!({
-                "object_id": page,
-                "block": { "content": { "text": { "text": "written on A" } } },
-                "target_id": "",
-                "position": 0,
-            })),
-        )
-        .await
-        .unwrap();
-        // Every obligation reaches the relay.
-        assert!(
-            support::eventually(limit, async || a_store
-                .pending_publishes()
-                .await
-                .unwrap()
-                .is_empty())
-            .await,
-            "A never published"
-        );
-        let a_digest = a.sync_digest().await.unwrap();
+        assert!(journal_drains(&a_store).await, "A never published");
         a.stop();
         drop(a);
 
-        // Device B: same key, empty store - the history walk brings it all.
+        // Device B: same key, empty store.
         let b_dir = tempfile::tempdir().unwrap();
-        let (b, _b_store) = open_with(b_dir.path(), &[relay.url.as_str()]).await;
-        b.mutate(
-            "nostr_key_import",
-            params(json!({ "key": keys.secret_hex() })),
-        )
-        .await
-        .unwrap();
-        b.start().await.unwrap();
-        assert!(
-            support::eventually(limit, async || {
-                block_text(&b, &page)
-                    .await
-                    .is_some_and(|t| t.contains("written on A"))
-            })
-            .await,
-            "B never saw A's page"
-        );
+        let (b, b_store) = record_replica(b_dir.path(), &[url], &keys).await;
+        let seen = eventually(WAIT, async || {
+            b.object(&page).await.is_ok_and(|o| text_of(&o).contains("written on A"))
+        })
+        .await;
+        assert!(seen, "B never saw A's page");
         let spaces = b.channels().await.unwrap();
         assert_eq!(spaces.iter().filter(|s| s.name == "Personal").count(), 1);
-        assert!(
-            support::eventually(limit, async || b.status().bootstrapped).await,
-            "B's first history walk never completed"
-        );
-        // A's whole change set arrived (B may add its own catalog changes on top).
-        let b_digest = b.sync_digest().await.unwrap();
-        assert!(b_digest["changes"].as_u64() >= a_digest["changes"].as_u64());
+        assert!(eventually(WAIT, async || b.status().bootstrapped).await);
 
         // B edits; A, back, gets it.
-        b.mutate(
-            "set_field",
-            params(json!({ "object_id": page, "key": "name", "value": { "stringValue": "Edited on B" } })),
-        )
-        .await
-        .unwrap();
-        b.await_idle().await;
+        let rename = json!({ "object_id": page, "key": "name", "value": { "stringValue": "Edited on B" } });
+        b.mutate("set_field", params(rename)).await.unwrap();
+        assert!(journal_drains(&b_store).await);
+        b.stop();
+        drop(b);
+        let (a, _store) = record_replica(a_dir.path(), &[url], &keys).await;
+        let seen = eventually(WAIT, async || {
+            a.object(&page).await.is_ok_and(|o| field_str(&o.fields, "name") == "Edited on B")
+        })
+        .await;
+        assert!(seen, "A never saw B's edit");
+        a.stop();
+    });
+}
+
+async fn devices(backend: &ReplicaBackend) -> Vec<DeviceRecord> {
+    let rows = backend.query(&json!({ "type": "device" })).await.unwrap();
+    rows.records.iter().map(DeviceRecord::from_row).collect()
+}
+
+/// Settings → "Your devices": each device's own line, written once it holds
+/// everything, so a name a person gave it meanwhile stays.
+#[test]
+fn a_device_lists_itself_once_caught_up_and_keeps_the_name_it_was_given() {
+    let _turn = support::ENGINE_TURN.lock();
+    let relay = LocalRelay::start();
+    let url = relay.url.as_str();
+    let keys = Keys::generate();
+    async_io::block_on(async {
+        let a_dir = tempfile::tempdir().unwrap();
+        let (a, a_store) = record_replica(a_dir.path(), &[url], &keys).await;
+        let a_line = record_id(&a.settings().await.unwrap().device_id);
+        assert!(eventually(WAIT, async || devices(&a).await.iter().any(|d| d.id == a_line)).await);
+        let line = devices(&a).await.remove(0);
+        assert!(line.name.starts_with("Desktop app") && !line.lite && line.percent == 100, "{line:?}");
+        assert!(journal_drains(&a_store).await);
+        a.stop();
+        drop(a);
+
+        // Named on another device while it is away.
+        let b_dir = tempfile::tempdir().unwrap();
+        let (b, b_store) = record_replica(b_dir.path(), &[url], &keys).await;
+        assert!(eventually(WAIT, async || devices(&b).await.len() == 2).await, "{:?}", devices(&b).await);
+        let rename = json!({ "object_id": a_line, "name": "Studio Mac" });
+        b.mutate("device_rename", params(rename)).await.unwrap();
+        assert!(journal_drains(&b_store).await);
         b.stop();
         drop(b);
 
-        let (a, _a_store) = open_with(a_dir.path(), &[relay.url.as_str()]).await;
-        a.start().await.unwrap();
-        assert!(
-            support::eventually(limit, async || {
-                a.object(&page).await.is_ok_and(|o| {
-                    roostr_core::types::field_str(&o.fields, "name") == "Edited on B"
-                })
-            })
-            .await,
-            "A never saw B's edit"
-        );
+        let (a, _store) = record_replica(a_dir.path(), &[url], &keys).await;
+        assert!(eventually(WAIT, async || devices(&a).await.len() == 2).await);
+        roostr_nostr::sleep(std::time::Duration::from_millis(500)).await;
+        let line = devices(&a).await.into_iter().find(|d| d.id == a_line).unwrap();
+        assert_eq!(line.name, "Studio Mac");
         a.stop();
+    });
+}
+
+/// With no relay to catch up from, nothing is written about the device.
+#[test]
+fn an_offline_device_writes_nothing_of_its_own() {
+    let _turn = support::ENGINE_TURN.lock();
+    async_io::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, store) = record_replica(dir.path(), &[], &Keys::generate()).await;
+        backend.objects().await.unwrap();
+        roostr_nostr::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(store.journal().await.unwrap().is_empty());
+        backend.stop();
+    });
+}
+
+/// The query cache holds text blocks only; planning still finds the rest.
+#[test]
+fn a_table_grows_by_a_row() {
+    let _turn = support::ENGINE_TURN.lock();
+    async_io::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _store) = record_replica(dir.path(), &[], &Keys::generate()).await;
+        let page = backend.mutate("create", params(json!({ "name": "Page" }))).await.unwrap();
+        let page = page["id"].as_str().unwrap().to_string();
+        let new = json!({ "object_id": page, "rows": 1, "cols": 2 });
+        let table = backend.mutate("table_create", params(new)).await.unwrap();
+        let rows = async || text_of(&backend.object(&page).await.unwrap()).matches("tableRow").count();
+        let before = rows().await;
+        let row = json!({ "object_id": page, "table_id": table["id"] });
+        backend.mutate("table_row_add", params(row)).await.unwrap();
+        let grown = rows().await;
+        assert_eq!(grown, before + 1);
+        let missing = json!({ "object_id": page, "table_id": "no such table" });
+        assert!(backend.mutate("table_row_add", params(missing)).await.is_err());
+        assert_eq!(rows().await, grown);
+        backend.stop();
     });
 }

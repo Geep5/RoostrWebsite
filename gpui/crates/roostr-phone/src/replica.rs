@@ -17,28 +17,21 @@ fn database_path() -> PathBuf {
     home.join("Library/Application Support/Roostr/roostr.sqlite")
 }
 
-/// Opens the replica (the store migrates the Swift app's schema in place).
+/// Opens the replica; what an older app left in its file is upgraded as it starts.
 pub fn open() -> anyhow::Result<ReplicaBackend> {
     let database = database_path();
     let dir = database
         .parent()
         .map_or_else(std::env::temp_dir, PathBuf::from);
     std::fs::create_dir_all(&dir)?;
-    let store = futures::executor::block_on(roostr_replica_store::SqliteChangeStore::open(
-        database.clone(),
-    ))
-    .map_err(|error| anyhow::anyhow!("{error}"))?;
     let kv = IosLocalKv::open(&dir.join("local.json"))?;
-    // A fresh install starts lite; the Swift app's vault, when there is one, stays full.
-    // Record sync unless `local.json` sets `roostr-records` to "0".
-    let store = Arc::new(store);
-    let backend = ReplicaBackend::new(ReplicaParts {
-        engine: roostr_engine::Engine::native().map_err(|error| anyhow::anyhow!("{error}"))?,
-        store: store.clone(),
-        legacy: Some(store.clone()),
-        kv: Arc::new(kv),
-        label: "this device's replica".into(),
+    futures::executor::block_on(async {
+        ReplicaBackend::open(ReplicaParts {
+            engine: roostr_engine::Engine::native()?,
+            store: Arc::new(roostr_replica_store::SqliteStore::open(database).await?),
+            kv: Arc::new(kv),
+            label: "this device's replica".into(),
+        })
+        .await
     })
-    .lite_by_default();
-    futures::executor::block_on(backend.records_if_flagged(store))
 }

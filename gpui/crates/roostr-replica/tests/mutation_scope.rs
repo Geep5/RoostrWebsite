@@ -11,9 +11,9 @@ mod support;
 
 use std::collections::HashMap;
 
-use roostr_engine::{
-    Change, Engine, MutationPlan, MutationRequest, MutationResponse, Op, QueryUpdate, StateInputs,
-};
+use roostr_engine::record::{Record, Stamp};
+use roostr_engine::{Engine, MutationPlan, MutationRequest, MutationResponse, Op, QueryUpdate};
+use roostr_replica::records::view_of;
 use serde_json::{Value, json};
 use support::{ENGINE_TURN, block_on};
 
@@ -106,38 +106,32 @@ async fn plan_over_cache(
     (plan_of(retried), vec![missing])
 }
 
-/// Planned changes committed into per-object histories, as a host commits them.
+/// Planned changes committed into per-object records, as the host commits them.
 #[derive(Default)]
-struct Histories {
-    by_id: HashMap<String, Vec<Change>>,
+struct Vault {
+    by_id: HashMap<String, Record>,
+    clock: u64,
 }
 
-impl Histories {
+impl Vault {
     /// Returns the ids of the objects `plan` touched.
     async fn commit(&mut self, engine: &Engine, plan: &MutationPlan) -> Vec<String> {
         let mut touched = Vec::new();
         for change in &plan.changes {
-            let mut change = change.clone();
-            let history = self.by_id.entry(change.object_id.clone()).or_default();
-            change.parent_ids = history.last().map(|c| c.id.clone()).into_iter().collect();
-            change.id = engine.change_id(&change).await.unwrap();
+            self.clock += 1;
+            let stamp = Stamp { time: self.clock, device: 1 };
+            let held = self.by_id.get(&change.object_id);
+            let (_, record) = engine.record_patch(held, change, stamp).await.unwrap();
+            self.by_id.insert(change.object_id.clone(), record);
             if !touched.contains(&change.object_id) {
                 touched.push(change.object_id.clone());
             }
-            history.push(change);
         }
         touched
     }
 
-    async fn state(&self, engine: &Engine, id: &str) -> Value {
-        engine
-            .replay_from_base(&StateInputs {
-                changes: self.by_id[id].clone(),
-                ..StateInputs::default()
-            })
-            .await
-            .unwrap()
-            .unwrap()
+    fn state(&self, id: &str) -> Value {
+        view_of(&self.by_id[id])
     }
 }
 
@@ -159,19 +153,19 @@ fn block_add(target: &Value) -> Value {
     })
 }
 
-/// A note with one text block, replayed from the planner's own changes.
-async fn note(engine: &Engine, histories: &mut Histories, name: &str, seed: &str) -> Value {
+/// A note with one text block, made of the planner's own changes.
+async fn note(engine: &Engine, vault: &mut Vault, name: &str, seed: &str) -> Value {
     let params = json!({ "name": name });
     let created = snapshot_plan(engine, request("create", &params, seed, 1_000), &[]).await;
     let id = created.result["id"].as_str().unwrap().to_string();
-    histories.commit(engine, &created).await;
+    vault.commit(engine, &created).await;
     let params = json!({
         "object_id": id,
         "block": { "content": { "text": { "text": "first" } } },
         "target_id": "",
         "position": 0,
     });
-    let state = histories.state(engine, &id).await;
+    let state = vault.state(&id);
     let block_seed = format!("{seed}-b");
     let added = snapshot_plan(
         engine,
@@ -179,8 +173,8 @@ async fn note(engine: &Engine, histories: &mut Histories, name: &str, seed: &str
         &[state],
     )
     .await;
-    histories.commit(engine, &added).await;
-    histories.state(engine, &id).await
+    vault.commit(engine, &added).await;
+    vault.state(&id)
 }
 
 #[test]
@@ -189,9 +183,9 @@ fn a_mutation_plans_over_the_cache_with_no_states_shipped() {
     let engine = Engine::native().unwrap();
     block_on(async {
         engine.reset_all().await;
-        let mut histories = Histories::default();
-        let target = note(&engine, &mut histories, "Target", "target").await;
-        let big = note(&engine, &mut histories, "Big", "big").await;
+        let mut vault = Vault::default();
+        let target = note(&engine, &mut vault, "Target", "target").await;
+        let big = note(&engine, &mut vault, "Big", "big").await;
         let template = text_block(&big).clone();
         let filler = "lorem ipsum ".repeat(25);
         // ~10 MB of blocks: the object that used to overrun the per-request arena.
@@ -220,8 +214,8 @@ fn an_object_the_cache_lacks_is_fetched_and_planned_again_once() {
     let engine = Engine::native().unwrap();
     block_on(async {
         engine.reset_all().await;
-        let mut histories = Histories::default();
-        let target = note(&engine, &mut histories, "Uncached", "uncached").await;
+        let mut vault = Vault::default();
+        let target = note(&engine, &mut vault, "Uncached", "uncached").await;
         let target_id = target["id"].as_str().unwrap().to_string();
         let params = block_add(&target);
         let req = request("block_add", &params, "seed-missing", 1_000);
@@ -254,7 +248,7 @@ fn consecutive_mutations_see_each_other_through_the_cache() {
     let engine = Engine::native().unwrap();
     block_on(async {
         engine.reset_all().await;
-        let mut histories = Histories::default();
+        let mut vault = Vault::default();
         let mut fetched = Vec::new();
         let params = json!({ "type_key": "channel", "name": "Home" });
         let (space, f) =
@@ -265,10 +259,10 @@ fn consecutive_mutations_see_each_other_through_the_cache() {
         fetched.extend(f);
         let space_id = space.result["id"].as_str().unwrap().to_string();
         // What the backend's dirty set holds between a commit and the next plan.
-        let pending = histories.commit(&engine, &space).await;
+        let pending = vault.commit(&engine, &space).await;
         let mut states = Vec::new();
         for id in &pending {
-            states.push(histories.state(&engine, id).await);
+            states.push(vault.state(id));
         }
         sync_cache(&engine, &states).await;
 
@@ -291,10 +285,10 @@ fn consecutive_mutations_see_each_other_through_the_cache() {
                 _ => None,
             });
         assert_eq!(channel, Some(json!({ "stringValue": space_id })));
-        let pending = histories.commit(&engine, &created).await;
+        let pending = vault.commit(&engine, &created).await;
         let mut states = Vec::new();
         for id in &pending {
-            states.push(histories.state(&engine, id).await);
+            states.push(vault.state(id));
         }
         sync_cache(&engine, &states).await;
 

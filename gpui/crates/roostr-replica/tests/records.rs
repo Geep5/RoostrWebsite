@@ -14,50 +14,33 @@
 //! relay's Blossom, announces it (kind 31081) and deletes the patches it
 //! covers (retention), then writes more. Then:
 //! 1. a fresh replica B loads pack + catch-up: its fingerprint root is A's;
-//! 2. a Lite read fetches one object from its pack bucket by Range;
-//! 3. B edits while the relay is down and sends the patch on reconnect.
+//! 2. B edits while the relay is down and sends the patch on reconnect.
 #![cfg(not(target_family = "wasm"))]
 
 #[path = "support/record_world.rs"]
 mod record_world;
 mod support;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt as _;
 use roostr_core::Backend;
-use roostr_core::backend::JsonMap;
-use roostr_engine::pack::pack_build;
-use roostr_engine::record::{Record, record_canonical, record_view};
-use roostr_nostr::relay::SubscriptionItem;
-use roostr_nostr::{EventTemplate, Filter, Keys, Relay};
+use roostr_engine::record::{Record, record_view};
+use roostr_nostr::{EventTemplate, Keys, Relay};
 use roostr_replica::keyring::SPACE_KEYS;
 use roostr_replica::local::{FileLocalKv, LocalKv};
 use roostr_replica::records::{
-    PACK_KIND, PATCH_KIND, PackAnnouncement, RecordHost, RecordSync, Records, StreamKey, seal_pack,
+    PackAnnouncement, RecordHost, RecordSync, Records,
 };
-use roostr_replica::{RELAYS, ReplicaBackend, ReplicaParts};
-use roostr_replica_store::{RecordStore, SqliteChangeStore};
+use roostr_replica_store::{RecordStore, SqliteStore};
 use serde_json::{Value, json};
 use record_world::*;
 use support::{ENGINE_TURN, block_on, eventually};
 
-
-/// The objects' spaces, as a full replica learned them: where a Lite read looks.
-struct Spaces(HashMap<String, String>);
-
-impl RecordHost for Spaces {
-    fn on_records(&self, _: Vec<String>) {}
-    fn space_of(&self, object_id: &str) -> Option<String> {
-        self.0.get(object_id).cloned()
-    }
-}
 
 /// Replica A's vault: pages before the pack, the pack, edits after it.
 struct World {
@@ -68,7 +51,6 @@ struct World {
     /// Created after the pack.
     late: String,
     root: [u8; 32],
-    records: Vec<Record>,
     pack: PackAnnouncement,
 }
 
@@ -87,7 +69,7 @@ async fn world() -> World {
     }
     assert!(journal_drains(&store).await, "A's patches reach the relay");
     // A record per page, as a view.
-    let records = a.records().unwrap();
+    let records = a.records();
     for id in &pages {
         let view = records.view(id).await.unwrap().unwrap();
         assert_eq!(
@@ -122,8 +104,7 @@ async fn world() -> World {
         after > head && oldest > head,
         "patches after the pack only: head {after}, oldest {oldest}"
     );
-    let root = records.root(|_| true).await.unwrap();
-    let all = records.all().await.unwrap();
+    let root = records.root(shared).await.unwrap();
     a.stop();
     drop(a);
     World {
@@ -132,9 +113,13 @@ async fn world() -> World {
         edited: pages[0].clone(),
         late,
         root,
-        records: all,
         pack,
     }
+}
+
+/// Not what each device writes about itself once caught up.
+fn shared(id: &str) -> bool {
+    !id.starts_with("__device__:") && id != "__directory__"
 }
 
 #[test]
@@ -144,9 +129,9 @@ fn a_new_device_loads_the_pack_and_catches_up_to_the_builders_root() {
         let w = world().await;
         let dir = tempfile::tempdir().unwrap();
         let (b, _store) = record_replica(dir.path(), &[w.relay.url.as_str()], &w.keys).await;
-        let records = b.records().unwrap();
+        let records = b.records();
         assert!(
-            eventually(WAIT, async || records.root(|_| true).await.unwrap()
+            eventually(WAIT, async || records.root(shared).await.unwrap()
                 == w.root)
             .await,
             "B's fingerprint root is A's"
@@ -187,43 +172,15 @@ fn a_new_device_loads_the_pack_and_catches_up_to_the_builders_root() {
 }
 
 #[test]
-fn a_lite_read_takes_one_object_from_its_pack_bucket() {
-    let _turn = ENGINE_TURN.lock();
-    block_on(async {
-        let w = world().await;
-        let lite = bare_sync(&w.keys, &w.relay.url).await;
-        let stream = lite.streams()[0].clone();
-        let announcement = lite.announcement(&stream).await.unwrap().unwrap();
-        assert_eq!(announcement, w.pack);
-        let want = w.records.iter().find(|r| r.object_id == w.edited).unwrap();
-        // The bucket alone (Range requests), then the object's patches after the pack.
-        let bucket = usize::from(roostr_engine::record::record_bucket(&w.edited));
-        let from_pack = roostr_replica::records::fetch_pack_bucket(
-            &roostr_core::blossom::blossom_server(&[w.relay.url.clone()]).await,
-            &stream,
-            &announcement,
-            bucket,
-        )
-        .await
-        .unwrap();
-        assert!(from_pack.iter().any(|r| r.object_id == w.edited));
-        let fetched = lite.fetch_object(&w.edited).await.unwrap().unwrap();
-        assert_eq!(record_canonical(&fetched), record_canonical(want));
-        // Nothing was stored: a Lite read is not a load.
-        assert!(lite.records().all().await.unwrap().is_empty());
-    });
-}
-
-#[test]
 fn an_offline_edit_is_sent_on_reconnect() {
     let _turn = ENGINE_TURN.lock();
     block_on(async {
         let mut w = world().await;
         let dir = tempfile::tempdir().unwrap();
         let (b, store) = record_replica(dir.path(), &[w.relay.url.as_str()], &w.keys).await;
-        let records = b.records().unwrap();
+        let records = b.records();
         assert!(
-            eventually(WAIT, async || records.root(|_| true).await.unwrap()
+            eventually(WAIT, async || records.root(shared).await.unwrap()
                 == w.root)
             .await
         );
@@ -245,7 +202,7 @@ fn an_offline_edit_is_sent_on_reconnect() {
 
         w.relay.up();
         assert!(journal_drains(&store).await, "sent once the relay is back");
-        let root = records.root(|_| true).await.unwrap();
+        let root = records.root(shared).await.unwrap();
         b.stop();
 
         // Another device sees it: pack, then the patches after it.
@@ -256,7 +213,7 @@ fn an_offline_edit_is_sent_on_reconnect() {
             view["fields"]["name"]["stringValue"], "Written offline",
             "{view}"
         );
-        assert_eq!(other.records().root(|_| true).await.unwrap(), root);
+        assert_eq!(other.records().root(shared).await.unwrap(), root);
         other.stop();
     });
 }
@@ -428,7 +385,7 @@ fn a_device_behind_a_retention_cut_reloads_the_pack_while_the_window_looks_open(
             .unwrap();
         let dir_a = tempfile::tempdir().unwrap();
         let (a, a_store) = record_replica(dir_a.path(), &[relay.url.as_str()], &keys).await;
-        let records = a.records().unwrap();
+        let records = a.records();
         let page = a
             .mutate("create", params(json!({ "name": "Before" })))
             .await
@@ -439,10 +396,10 @@ fn a_device_behind_a_retention_cut_reloads_the_pack_while_the_window_looks_open(
         // B catches up, then is away.
         let dir_b = tempfile::tempdir().unwrap();
         let (b, b_store) = record_replica(dir_b.path(), &[relay.url.as_str()], &keys).await;
-        let before = records.root(|_| true).await.unwrap();
-        let b_records = b.records().unwrap();
+        let before = records.root(shared).await.unwrap();
+        let b_records = b.records();
         assert!(
-            eventually(WAIT, async || b_records.root(|_| true).await.unwrap()
+            eventually(WAIT, async || b_records.root(shared).await.unwrap()
                 == before)
             .await
         );
@@ -469,14 +426,14 @@ fn a_device_behind_a_retention_cut_reloads_the_pack_while_the_window_looks_open(
             away_at + 1 >= oldest,
             "the profile holds the window open: oldest {oldest}, B at {away_at}"
         );
-        let root = records.root(|_| true).await.unwrap();
+        let root = records.root(shared).await.unwrap();
         a.stop();
 
         // B returns: the edit is only in the pack.
         let (b, _store) = record_replica(dir_b.path(), &[relay.url.as_str()], &keys).await;
-        let b_records = b.records().unwrap();
+        let b_records = b.records();
         assert!(
-            eventually(WAIT, async || b_records.root(|_| true).await.unwrap()
+            eventually(WAIT, async || b_records.root(shared).await.unwrap()
                 == root)
             .await,
             "B loaded the pack"
@@ -534,7 +491,7 @@ fn a_replica_reaches_the_daemons_root() {
             ),
         );
         let (b, _store) = record_replica(dir.path(), &[relay.as_str()], &keys).await;
-        let records = b.records().unwrap();
+        let records = b.records();
         let roots = async || {
             let all = records.all().await.unwrap();
             let in_space: HashSet<String> = all
@@ -558,31 +515,6 @@ fn a_replica_reaches_the_daemons_root() {
             b.record_sync().unwrap().streams()
         );
 
-        // Lite reads of the same objects: the daemon's pack buckets by Range,
-        // then each object's patches after the pack, nothing stored.
-        let spaces: HashMap<String, String> = records
-            .all()
-            .await
-            .unwrap()
-            .iter()
-            .filter_map(|r| Some((r.object_id.clone(), space_of_record(r)?)))
-            .collect();
-        let store: Arc<dyn RecordStore> = Arc::new(SqliteChangeStore::in_memory().await.unwrap());
-        let lite = RecordSync::new(
-            keys.clone(),
-            vec![relay.clone()],
-            Arc::new(Records::open(store).await.unwrap()),
-            Arc::new(Spaces(spaces)),
-        )
-        .unwrap();
-        lite.set_spaces(vec![(
-            space.clone(),
-            space_key.clone(),
-            keys.pubkey().to_string(),
-        )])
-        .await
-        .unwrap();
-
         for (id, want) in daemon["views"].as_object().unwrap() {
             let mut view = records
                 .view(id)
@@ -591,24 +523,10 @@ fn a_replica_reaches_the_daemons_root() {
                 .unwrap_or_else(|| panic!("the replica holds {id}"));
             view.as_object_mut().unwrap().remove("heads");
             assert_eq!(&view, want, "the replica's view of {id} is the daemon's");
-            let fetched = lite
-                .fetch_object(id)
-                .await
-                .unwrap()
-                .unwrap_or_else(|| panic!("a Lite read finds {id}"));
-            assert_eq!(
-                &record_view(&fetched),
-                want,
-                "the Lite read of {id} is the daemon's view"
-            );
         }
         for id in daemon["vanished"].as_array().unwrap() {
             let id = id.as_str().unwrap();
             assert!(records.get(id).await.unwrap().is_none(), "{id} vanished");
-            assert!(
-                lite.fetch_object(id).await.unwrap().is_none(),
-                "a Lite read of {id} sees the vanish"
-            );
         }
         b.stop();
     });
@@ -616,14 +534,14 @@ fn a_replica_reaches_the_daemons_root() {
 
 /// The statuses a record sync reports, kept.
 #[derive(Default)]
-struct Statuses(parking_lot::Mutex<Vec<roostr_replica::sync::SyncStatus>>);
+struct Statuses(parking_lot::Mutex<Vec<roostr_replica::status::SyncStatus>>);
 
 impl RecordHost for Statuses {
     fn on_records(&self, _: Vec<String>) {}
     fn space_of(&self, _: &str) -> Option<String> {
         None
     }
-    fn on_status(&self, status: roostr_replica::sync::SyncStatus) {
+    fn on_status(&self, status: roostr_replica::status::SyncStatus) {
         self.0.lock().push(status);
     }
 }
@@ -633,11 +551,11 @@ impl RecordHost for Statuses {
 /// Spaces list doesn't sit on "Loading your vault" while the streams are checked.
 #[test]
 fn a_reopened_device_catches_up_without_reading_as_the_first_load() {
-    use roostr_replica::sync::Phase;
+    use roostr_replica::status::Phase;
     let _turn = ENGINE_TURN.lock();
     block_on(async {
         let w = world().await;
-        let store: Arc<dyn RecordStore> = Arc::new(SqliteChangeStore::in_memory().await.unwrap());
+        let store: Arc<dyn RecordStore> = Arc::new(SqliteStore::in_memory().await.unwrap());
         let records = Arc::new(Records::open(store).await.unwrap());
         let start = async |records: &Arc<Records>| {
             let host = Arc::new(Statuses::default());
