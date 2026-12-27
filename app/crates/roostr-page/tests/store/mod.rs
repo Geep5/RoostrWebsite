@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use roostr_core::types::{Block, BlockContent, LayoutContent, layout, pos};
-use roostr_doc::{Op, Place, apply_op, parent_of, root_order};
+use roostr_doc::{Op, Place, root_order};
 
 fn is(block: &Block, style: u32) -> bool {
     block.content.layout.as_ref().is_some_and(|l| l.style == style)
@@ -13,6 +13,101 @@ fn is(block: &Block, style: u32) -> bool {
 fn list(id: String, style: u32, children_ids: Vec<String>) -> Block {
     let content = BlockContent { layout: Some(LayoutContent { style }), ..Default::default() };
     Block { id, content, children_ids, ..Default::default() }
+}
+
+fn parent_of<'a>(blocks: &'a [Block], id: &str) -> Option<&'a Block> {
+    blocks
+        .iter()
+        .find(|b| b.children_ids.iter().any(|c| c == id))
+}
+
+fn detach(blocks: &mut [Block], id: &str) {
+    for b in blocks.iter_mut() {
+        if let Some(j) = b.children_ids.iter().position(|c| c == id) {
+            b.children_ids.remove(j);
+        }
+    }
+}
+
+/// Put an already-present-or-new block at `at` (block must not be listed anywhere yet).
+fn place(blocks: &mut Vec<Block>, block: Block, at: &Place) {
+    if let Some(existing) = blocks.iter().position(|b| b.id == block.id) {
+        blocks.remove(existing);
+    }
+    let ref_idx = if at.target.is_empty() {
+        None
+    } else {
+        blocks.iter().position(|b| b.id == at.target)
+    };
+    let Some(ref_idx) = ref_idx else {
+        blocks.push(block);
+        return;
+    };
+    if at.position == pos::INNER || at.position == pos::INNER_FIRST {
+        if at.position == pos::INNER {
+            blocks[ref_idx].children_ids.push(block.id.clone());
+        } else {
+            blocks[ref_idx].children_ids.insert(0, block.id.clone());
+        }
+        blocks.insert(ref_idx + 1, block);
+        return;
+    }
+    let before = at.position == pos::TOP;
+    let id = block.id.clone();
+    blocks.insert(if before { ref_idx } else { ref_idx + 1 }, block);
+    if let Some(parent_idx) = blocks
+        .iter()
+        .position(|b| b.children_ids.contains(&at.target))
+        && blocks[parent_idx].id != id
+    {
+        let parent = &mut blocks[parent_idx];
+        let at_ix = parent
+            .children_ids
+            .iter()
+            .position(|c| *c == at.target)
+            .unwrap_or(0);
+        parent.children_ids.insert(at_ix + usize::from(!before), id);
+    }
+}
+
+/// Applies `op` to `blocks`; one that names a block that is gone does nothing.
+pub fn apply_op(blocks: &mut Vec<Block>, op: &Op) {
+    match op {
+        Op::Content { id, content } => {
+            if let Some(b) = blocks.iter_mut().find(|b| b.id == *id) {
+                b.content = content.clone();
+            }
+        }
+        Op::Attrs { id, align, background } => {
+            if let Some(b) = blocks.iter_mut().find(|b| b.id == *id) {
+                b.align = *align;
+                b.background_color = background.clone();
+            }
+        }
+        Op::Insert { block, at } => {
+            if !blocks.iter().any(|b| b.id == block.id) {
+                place(blocks, block.clone(), at);
+            }
+        }
+        Op::Remove { id } => {
+            detach(blocks, id);
+            let mut gone = vec![id.clone()];
+            while let Some(id) = gone.pop() {
+                if let Some(at) = blocks.iter().position(|b| b.id == id) {
+                    gone.extend(blocks.remove(at).children_ids);
+                }
+            }
+        }
+        Op::Move { id, to } => {
+            if to.target == *id {
+                return;
+            }
+            if let Some(b) = blocks.iter().find(|b| b.id == *id).cloned() {
+                detach(blocks, id);
+                place(blocks, b, to);
+            }
+        }
+    }
 }
 
 pub fn apply(blocks: &mut Vec<Block>, ops: &[Op]) {

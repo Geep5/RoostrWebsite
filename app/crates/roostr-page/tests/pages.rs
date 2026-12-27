@@ -10,7 +10,7 @@ use nsh_base::rich_editor::state::{EditorState, EditorStateConfig, Transaction};
 use nsh_base::rich_editor::tables::fix_tables;
 use nsh_base::rich_editor::transform::Transform;
 use roostr_core::types::Block;
-use roostr_doc::{Op, apply_all};
+use roostr_doc::Op;
 use roostr_page::columns::{Side, carry, tidy};
 use roostr_page::{Page, adopted, baseline, diff, moved, read, schema, to_doc};
 use serde_json::{Value, json};
@@ -238,7 +238,7 @@ fn deleting_a_parent_keeps_a_child_moved_out_of_it() {
     edited.blocks.retain(|b| b.id != "c" && b.id != "c2");
     let ops = diff(&baseline(&blocks), &edited);
     let mut saved = blocks.clone();
-    apply_all(&mut saved, &ops);
+    ops.iter().for_each(|op| store::apply_op(&mut saved, op));
     assert_eq!(baseline(&saved).roots, ["c1", "h", "m", "t", "b", "side", "new"]);
     assert!(saved.iter().any(|b| b.id == "c1a") && !saved.iter().any(|b| b.id == "c2"));
 }
@@ -401,7 +401,7 @@ fn a_block_s_menu_saves_what_it_changes() {
         assert!(change(&mut tr, &[0], what), "{what:?}");
         let ops = check("menu", &page(), tr.doc());
         let mut saved = page();
-        apply_all(&mut saved, &ops);
+        ops.iter().for_each(|op| store::apply_op(&mut saved, op));
         (saved, ops)
     };
     let (saved, ops) = after(Change::Align(2));
