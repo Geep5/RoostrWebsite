@@ -39,17 +39,6 @@ pub const ROW_FIELDS: &[&str] = &[
     "tool_runtime",
 ];
 
-/// Icons for the built-in columns, matching the filter and sort menus.
-pub fn special_emoji(key: &str) -> Option<&'static str> {
-    match key {
-        "type" => Some("▦"),
-        "createdAt" | "updatedAt" => Some("🗓️"),
-        "serving" => Some("🖥️"),
-        "repeat" => Some("↻"),
-        _ => None,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct ServingInfo {
     pub text: String,

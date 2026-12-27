@@ -495,7 +495,7 @@ fn a_column_is_added_made_and_reached_with_the_arrows() {
     until(&mut app, "scrolled to the end", |app| app.screen().layout("label:Due of Task 0").unwrap().is_none_or(|l| l.bounds.origin.x.0 < before - 600.0));
     app.press("label:Add column").unwrap();
     app.type_text("label:Search", "Done\n").unwrap();
-    until(&mut app, "added", |_| roostr_views::config::visible_keys(&vault.objects.lock()[1].fields).contains(&"done".into()));
+    until(&mut app, "added", |_| roostr_views::config::card_columns(&vault.objects.lock()[1].fields).iter().any(|c| c.visible && c.key == "done"));
     app.press_key("escape").unwrap();
     app.wait_for_gone("label:Search", Duration::from_secs(2)).unwrap();
     until(&mut app, "the + past the new column", |app| {
@@ -506,7 +506,7 @@ fn a_column_is_added_made_and_reached_with_the_arrows() {
     app.type_text("label:Search", "Size").unwrap();
     app.press("text:New property “Size”").unwrap();
     app.press("text:Number").unwrap();
-    until(&mut app, "made and added", |_| roostr_views::config::visible_keys(&vault.objects.lock()[1].fields).contains(&"size".into()));
+    until(&mut app, "made and added", |_| roostr_views::config::card_columns(&vault.objects.lock()[1].fields).iter().any(|c| c.visible && c.key == "size"));
 }
 
 #[test]
