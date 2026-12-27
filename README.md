@@ -1,102 +1,96 @@
 # Roostr
 
-Roostr's app and website, in Rust on [Rune](https://github.com/anomalyco/rune)
-(pinned to the `dev` rev `8e3fc8e`). One
-workspace (`gpui/`, named for the framework it used before) builds the desktop app and, compiled to WebAssembly, all of
-roostr.space: the landing (`/`), the guide (`/guide`), the privacy policy
-(`/privacy`), the office (`/office`), the space join page (`/j#r2.<blob>`) and the workspace
-(`/app`, `/app/object/<id>`, `/app/graph`, `/app/chat/<id>`).
+Roostr's app and website. The app is one Rust codebase on
+[NSH](https://crates.io/crates/nsh-core) (every `nsh` crate pinned to exactly
+0.10.1) for the Mac, the iPhone and iPad, and, as WebAssembly, the workspace on
+roostr.space (`/app`, `/app/object/<id>`, `/app/graph`, `/app/chat/<id>`, and
+the join page `/j#r2.<blob>`). The site's other pages (`/`, `/guide`,
+`/privacy`, `/office`) are plain HTML.
 
 | Path | What |
 |---|---|
-| `gpui/` | The Cargo workspace - crates, `scripts/build-web.sh`, and its own [README](gpui/README.md) (modes, architecture, crates, development) |
-| `static/` | The shared Odin engine (`engine.wasm` + `engine-core.json`), the files the site's pages link (`favicon.png`, `logo.png`, `manifest.json`, `robots.txt`), and fonts, images and spelling dictionaries the crates embed |
-| `Dockerfile`, `Caddyfile`, `fly.toml` | The roostr.space image: builds the web app, serves it with Caddy on Fly |
+| `app/crates/roostr` | The app: every screen, `src/boot/` for each platform, `nsh.json` for its name, icon, links and permissions |
+| `app/crates/roostr-*` | What the screens stand on, without any drawing (below) |
+| `app/scripts/` | Building and shipping: `bundle-mac.sh`, `ship-ios.sh`, `build-web.sh`, `ship-web.sh` |
+| `static/` | The shared Odin engine for the browser (`engine.wasm` + `engine-core.json`), the website's pages (`site/`), images, fonts and spelling dictionaries |
+| `Dockerfile`, `Caddyfile`, `fly.toml` | roostr.space: Caddy on Fly, serving what `ship-web.sh` built |
 
-## Run
+## Two ways to run
 
-The desktop app, against the glonOdin daemon or as its own replica:
+- **With this computer's Roostr** (the Mac's default when it is there): the
+  glonOdin store owns storage, signing and sync, and the app reads and writes
+  through its API; its harness serves the computer features.
+- **On its own** (the browser's default, the iPhone's only way): `roostr-replica`
+  keeps the account on the device - the Odin engine replays, queries and plans,
+  SQLite or IndexedDB keeps the records, Nostr relays carry them.
+
+Both sync the same encrypted records, so one key's account is the same
+everywhere.
+
+## Crates
+
+| Crate | What |
+|---|---|
+| `roostr-core` | The model: wire types, the `Backend` trait and its store and harness clients, the app `State`, navigation and tabs |
+| `roostr-rt` | The async runtime `State` runs on |
+| `roostr-engine` | The Odin engine: linked natively (its `build.rs` compiles the sibling `glonOdin`), `static/engine.wasm` in the browser |
+| `roostr-replica`, `roostr-replica-store` | The account on this device, its sync and its storage |
+| `roostr-nostr` | Keys, signing, encryption, space keys and the relay client |
+| `roostr-direct` | An agent's live progress straight from the computer running it (WebRTC) |
+| `roostr-page` | A page's text between Roostr's blocks and the editor |
+| `roostr-doc`, `roostr-lint`, `roostr-spell` | Block edits and undo, checking a tool's code, spelling |
+| `roostr-views`, `roostr-props`, `roostr-chat`, `roostr-files`, `roostr-finder`, `roostr-map`, `roostr-account`, `roostr-sheets` | The rules behind tables and boards, properties, chats, files, Finder, the graph, the account and exports |
+| `roostr-phone` | The iPhone's Keychain, notifications and storage places |
+
+## Build
+
+Needs Rust (stable, through rustup), Odin and glonOdin as `../glonOdin` (or
+`GLON_ODIN_DIR`), and `cargo install nsh-cli --version 0.10.1 --locked`.
 
 ```sh
-cd gpui
-cargo run --release -p roostr                 # the workspace
-cargo run --release -p roostr -- --replica    # no daemon: this device's own replica
-cargo run --release -p roostr -- /guide       # any site path
+app/scripts/bundle-mac.sh --install    # Roostr.app into ~/Applications
+app/scripts/build-web.sh               # app/web-dist; also needs `brew install llvm`
+app/scripts/ship-web.sh                # build and release roostr.space; needs fly and brotli
+app/scripts/ship-ios.sh <build>        # signed iPhone app; --upload sends it to TestFlight
 ```
 
-The `Dockerfile` builds the browser app with a pinned nightly, kept from the
-GPUI build, which needed it on wasm. Pin the same toolchain for this folder
-only, so your default toolchain stays as it is:
+A Roostr service installed with `--web <this repo>` serves `app/web-dist` on
+`http://127.0.0.1:5190/app` and builds it first when its sources are newer.
+
+| Variable | Meaning |
+|---|---|
+| `ROOSTR_API`, `ROOSTR_API_TOKEN` | The store, `http://127.0.0.1:7333` and its token file unless set |
+| `ROOSTR_HARNESS` | The harness, `http://127.0.0.1:7334` unless set |
+| `ROOSTR_REPLICA_DIR` | Where the Mac keeps an account of its own |
+| `ROOSTR_UI_STATE` | The file for this device's tabs, theme and panes |
+
+## Check
 
 ```sh
-rustup toolchain install nightly-2026-10-24 --profile minimal --target wasm32-unknown-unknown
-rustup override set nightly-2026-10-24 --path gpui
-gpui/scripts/build-web.sh     # → gpui/web-dist/ (first build a few minutes)
+cd app
+cargo test --workspace                 # needs no store
+cargo test -p roostr -- --include-ignored   # also the live_* tests: a store of their own, ROOSTR_TEST_STORE and ROOSTR_TEST_TOKEN, never 7333
 ```
 
-Keep the date in step with `RUST_TOOLCHAIN` in the `Dockerfile`. A Roostr
-service started with `--web <this repo>` runs this build itself whenever
-`web-dist/` is older than its sources, so the override must be set there too.
+`roostr-replica`'s sync tests start a relay: `ROOSTR_RELAY_BIN`, or
+`../RoostrRelay` built with Odin.
 
-`web-dist/` is the whole site. Serve it at the root with every unknown path
-answered by `200.html` (`/guide` by `guide.html`, and so on) - the Caddyfile
-does exactly that, so the quickest local server is the production image:
+## The shared engine
 
-```sh
-docker build -t roostr-web .
-docker run --rm -p 8080:8080 roostr-web     # http://localhost:8080
-```
-
-The browser app draws into one canvas with Rune's web target (WebGPU, else
-WebGL2). By default a tab is its own replica: the engine, IndexedDB `roostr-replica`,
-and the identity in `localStorage` `roostr-key`. The website pages show on
-their own; "Open Roostr" starts the vault. A tab can pair with the daemon and
-harness on its own computer instead (see the gpui README, "Browser (roostr.space)").
-
-## Shared Odin engine
-
-Protobuf and hashing, replay, queries, mutation planning, the relay receive
-session and shared-space authority run in the same Odin sources as the
-glonOdin daemon and the iOS app. The desktop links them natively (built from
-the sibling `glonOdin` checkout by `gpui/crates/roostr-engine/build.rs`); the
-browser loads `static/engine.wasm`, checked against the sha256 in
-`static/engine-core.json` both at build time (`build-web.sh`) and when the
-tab loads it.
-
-After changing the shared Odin sources, regenerate and commit both files (needs
-Odin and Node):
+Encoding, replay, queries, mutation planning and the records merge are the same
+Odin sources in the store and in every app. After changing them, make the
+browser's copy again and commit both files:
 
 ```sh
 node ../glonOdin/build-wasm.mjs .
 ```
 
-Never hand-edit the manifest to get past the check.
+`build-web.sh` and the tab itself refuse an `engine.wasm` that is not the one
+`engine-core.json` names. Never edit the manifest by hand.
 
-Sync follows glonOdin `docs/state-sync.md`: NIP-77 negentropy against each
-relay per stream (personal, each space), bases first, then legacy
-checkpoints, then deltas, with a per-stream floor. Local changes enter a
-durable outbox before they are published; logging out refuses while any are
-unpublished.
+## Releasing the website
 
-## Check
-
-```sh
-cd gpui
-cargo test --workspace
-cargo clippy --workspace --all-targets
-cargo clippy -p roostr-web --target wasm32-unknown-unknown
-cargo fmt --all --check
-```
-
-## Deploy
-
-```sh
-fly deploy --remote-only
-```
-
-The image (`Dockerfile`) builds `gpui/web-dist/` with a pinned nightly, checks the engine,
-precompresses the large files (brotli and gzip) and serves them with Caddy:
-no-cache everywhere (nothing is content-hashed), 301s from the old `/gpui/`
-preview paths and from `getroostr.fly.dev` / `www.roostr.space` to
-`roostr.space` - except the workspace and its files, since a browser vault's
-key and outbox live in that origin's storage.
+`ship-web.sh` builds here, because the build needs Odin and glonOdin, and puts
+only `app/web-dist` in the image. `getroostr.fly.dev` and `www.roostr.space`
+redirect to `roostr.space`, except the workspace and its files: a browser's
+account lives in that address's storage.

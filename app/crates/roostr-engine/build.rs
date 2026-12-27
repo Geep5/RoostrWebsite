@@ -46,7 +46,7 @@ fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let root = match env::var_os("GLON_ODIN_DIR") {
         Some(dir) => PathBuf::from(dir),
-        // crates/roostr-engine → gpui → RoostrWebsite, whose sibling is glonOdin.
+        // app/crates/roostr-engine, in RoostrWebsite, whose sibling is glonOdin.
         None => manifest_dir.join("../../../../glonOdin"),
     };
     let found = root.canonicalize();
