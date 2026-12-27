@@ -9,24 +9,25 @@ publish = false
 
 [workspace.dependencies]
 roostr-page = { path = "crates/roostr-page" }
-# The engine and the app's model, shared with the Rune app until the switch.
-roostr-account = { path = "../gpui/crates/roostr-account" }
-roostr-core = { path = "../gpui/crates/roostr-core" }
-roostr-replica = { path = "../gpui/crates/roostr-replica" }
-roostr-nostr = { path = "../gpui/crates/roostr-nostr" }
-roostr-engine = { path = "../gpui/crates/roostr-engine" }
-roostr-chat = { path = "../gpui/crates/roostr-chat" }
-roostr-doc = { path = "../gpui/crates/roostr-doc" }
-roostr-lint = { path = "../gpui/crates/roostr-lint" }
-roostr-map = { path = "../gpui/crates/roostr-map" }
-roostr-props = { path = "../gpui/crates/roostr-props" }
-roostr-files = { path = "../gpui/crates/roostr-files" }
-roostr-finder = { path = "../gpui/crates/roostr-finder" }
-roostr-phone = { path = "../gpui/crates/roostr-phone" }
-roostr-spell = { path = "../gpui/crates/roostr-spell" }
-roostr-sheets = { path = "../gpui/crates/roostr-sheets" }
-roostr-views = { path = "../gpui/crates/roostr-views" }
-roostr-rt = { path = "../gpui/crates/roostr-rt" }
+roostr-account = { path = "crates/roostr-account" }
+roostr-core = { path = "crates/roostr-core" }
+roostr-replica = { path = "crates/roostr-replica" }
+roostr-nostr = { path = "crates/roostr-nostr" }
+roostr-engine = { path = "crates/roostr-engine" }
+roostr-chat = { path = "crates/roostr-chat" }
+roostr-doc = { path = "crates/roostr-doc" }
+roostr-lint = { path = "crates/roostr-lint" }
+roostr-map = { path = "crates/roostr-map" }
+roostr-props = { path = "crates/roostr-props" }
+roostr-files = { path = "crates/roostr-files" }
+roostr-finder = { path = "crates/roostr-finder" }
+roostr-phone = { path = "crates/roostr-phone" }
+roostr-spell = { path = "crates/roostr-spell" }
+roostr-sheets = { path = "crates/roostr-sheets" }
+roostr-views = { path = "crates/roostr-views" }
+roostr-rt = { path = "crates/roostr-rt" }
+roostr-direct = { path = "crates/roostr-direct" }
+roostr-replica-store = { path = "crates/roostr-replica-store" }
 # NSH is pre-1.0: every crate pinned to one exact version.
 nsh-core = "=0.10.1"
 nsh-engine = { version = "=0.10.1", default-features = false }
@@ -42,6 +43,26 @@ anyhow = "1"
 chrono = "0.4"
 url = "2"
 base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+ureq = { version = "3", default-features = false, features = ["json"] }
+dirs = "6"
+parking_lot = "0.12"
+# debug-embed: compile the assets in for every profile. Without it a debug
+# build reads them from the source tree at run time, which a browser tab
+# (`build-web.sh --debug`) or a phone cannot: every icon drew blank.
+rust-embed = { version = "8", features = ["debug-embed"] }
+regex = "1"
+fancy-regex = "0.16"
+percent-encoding = "2"
+web-time = "1"
+# Browser build (wasm32-unknown-unknown). wasm-bindgen must match the
+# `wasm-bindgen` CLI that nsh runs (it reads Cargo.lock).
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = "0.3"
+wasm-bindgen-test = "0.3"
+sha2 = "0.10"
 
 [profile.dev]
 debug = "line-tables-only"

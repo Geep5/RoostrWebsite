@@ -2,7 +2,7 @@
 # Seed a TEST vault with realistic data covering every feature the Roostr UI
 # renders, through the daemon API only (POST /api/mutate, POST /api/query).
 #
-#   GLON_DATA=/tmp/roostr-gpui-vault scripts/seed-test-vault.sh
+#   GLON_DATA=/tmp/roostr-vault scripts/seed-test-vault.sh
 #
 # Env:
 #   GLON_DATA   REQUIRED, must not be ~/.glon (the real vault). The service

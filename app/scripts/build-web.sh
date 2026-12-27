@@ -54,5 +54,5 @@ cp scripts/start-over.js "$OUT/main.js"
 cp scripts/start-over.js "$OUT/roostr_web.js"
 # The fonts a person can pick (fonts.rs), and the landing page's own.
 mkdir -p "$OUT/fonts"
-cp "$APP/../gpui/crates/roostr-ui/fonts/"{IBMPlexSans,Intern,Geist,Allo,Satoshi,Sentient}*.ttf "$STATIC/fonts/"*.ttf "$OUT/fonts/"
+cp "$APP/crates/roostr/fonts/"*.ttf "$STATIC/fonts/"*.ttf "$OUT/fonts/"
 echo "Built $OUT"

@@ -10,7 +10,7 @@ macro_rules! faces {
             #[cfg(target_family = "wasm")]
             file: $file,
             #[cfg(not(target_family = "wasm"))]
-            data: include_bytes!(concat!("../../../../gpui/crates/roostr-ui/fonts/", $file)),
+            data: include_bytes!(concat!("../fonts/", $file)),
         }),*]
     };
 }

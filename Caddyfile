@@ -9,10 +9,6 @@
 		not path /app /app/* /main.js /roostr_web.js /nsh* /browser.* /snippets.* /snippets.*/* /manifest.webmanifest /engine.wasm /engine-core.json /fonts/* /api/claude /api/openai-live
 	}
 	redir @legacy https://roostr.space{uri} permanent
-	# The app was previewed under /gpui/ before it served the whole site.
-	redir /gpui /{?query} permanent
-	@preview path_regexp preview ^/gpui(/.*)$
-	redir @preview {re.preview.1}{?query} permanent
 	# Finder in the browser asks Claude through here: Anthropic refuses browser
 	# (CORS) calls for organizations that turned them off, so the tab posts to
 	# its own origin and this passes the request on without the browser's
