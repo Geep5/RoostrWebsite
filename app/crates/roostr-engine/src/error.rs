@@ -9,8 +9,6 @@ pub enum EngineError {
     AbiMismatch(u32),
     /// The encoded JSON request exceeds [`crate::REQUEST_LIMIT`].
     RequestTooLarge(usize),
-    /// The blob exceeds [`crate::BLOB_LIMIT`] (or the engine refused its reservation).
-    BlobTooLarge(usize),
     /// The engine rejected the request: invalid JSON, unknown method or a
     /// domain rule (`{error}` envelope). The message is the engine's, verbatim.
     Domain(String),
@@ -36,9 +34,6 @@ impl fmt::Display for EngineError {
             }
             EngineError::RequestTooLarge(length) => {
                 write!(f, "engine request of {length} bytes exceeds 16 MiB")
-            }
-            EngineError::BlobTooLarge(length) => {
-                write!(f, "engine blob of {length} bytes exceeds 32 MiB")
             }
             EngineError::Domain(message) => f.write_str(message),
             EngineError::Runtime(message) => write!(f, "engine fault: {message}"),

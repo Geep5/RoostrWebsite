@@ -48,9 +48,7 @@ impl Engine {
             &Resolve {
                 action: "resolve",
                 inputs,
-            },
-            None,
-        )
+            })
         .await
     }
 }

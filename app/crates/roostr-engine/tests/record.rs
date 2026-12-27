@@ -391,6 +391,20 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// An object's DAG as a stamped record: who last wrote each entry from the
+/// engine's replay, the stamping done here.
+fn converted(
+    engine: &Engine,
+    changes: &[Change],
+    checkpoint: Option<&[u8]>,
+    devices: &BTreeMap<String, u32>,
+) -> Result<Record, String> {
+    let replayed = block_on(engine.record_writers(changes, checkpoint)).map_err(|e| e.to_string())?;
+    let mut writers = replayed.writers;
+    writers.seed = replayed.seed;
+    from_object_state(&replayed.state, &writers, |author| devices.get(author).copied()).map_err(|e| e.to_string())
+}
+
 /// Devices in first-seen author order; "" (a seed checkpoint) included.
 fn device_table(changes: &[Change]) -> BTreeMap<String, u32> {
     let mut devices = BTreeMap::from([(String::new(), 0)]);
@@ -445,8 +459,8 @@ fn drop_repeated_refs(state: &mut serde_json::Value) -> bool {
 }
 
 /// For every replay fixture and conversion vector (participants.json's
-/// included): view(convert(replay)) is today's replay state, and the Rust
-/// conversion is byte-identical to the engine's own.
+/// included): the converted record's view is the object's expected state, and
+/// the Rust conversion is byte-identical to the engine's own.
 #[test]
 fn converted_view_equals_replay() {
     let engine = engine();
@@ -466,21 +480,23 @@ fn converted_view_equals_replay() {
                 continue;
             }
             let devices = device_table(&changes);
-            let record = block_on(engine.record_from_changes(&changes, None, |author| {
-                devices.get(author).copied()
-            }))
+            let record = converted(&engine, &changes, None, &devices)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-            let mut state = block_on(engine.replay(&changes, None)).unwrap().expect("state");
-            let repeated = drop_repeated_refs(&mut state);
-            assert!(
-                !repeated || name.contains("legacy child root serialized once"),
-                "{name}: only the legacy graph fixture repeats a block"
-            );
-            assert_eq!(comparable(record_view(&record)), comparable(state), "{name}: view");
-            let theirs = block_on(engine.engine_record_from_changes(&changes, None, &devices))
+            // The conversion vectors pin records, the replay fixtures states.
+            if fixture["expected"].get("typeKey").is_some() {
+                let mut state = fixture["expected"].clone();
+                let repeated = drop_repeated_refs(&mut state);
+                assert!(
+                    !repeated || name.contains("legacy child root serialized once"),
+                    "{name}: only the legacy graph fixture repeats a block"
+                );
+                assert_eq!(comparable(record_view(&record)), comparable(state), "{name}: view");
+            }
+            let request = json!({"action": "from_changes", "changes": changes, "devices": devices});
+            let theirs = block_on(engine.call("record", request))
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
-            assert_eq!(hex(&record_canonical(&record)), theirs.canonical, "{name}: canonical");
-            assert_eq!(hex(&record_hash(&record)), theirs.hash, "{name}: hash");
+            assert_eq!(hex(&record_canonical(&record)), theirs["canonical"], "{name}: canonical");
+            assert_eq!(hex(&record_hash(&record)), theirs["hash"], "{name}: hash");
             checked += 1;
         }
     }
@@ -627,9 +643,7 @@ fn vectors_conversion() {
             use base64::Engine as _;
             base64::engine::general_purpose::STANDARD.decode(text).expect("checkpoint")
         });
-        let result = block_on(engine.record_from_changes(&changes, checkpoint.as_deref(), |author| {
-            devices.get(author).copied()
-        }));
+        let result = converted(&engine, &changes, checkpoint.as_deref(), &devices);
         match case["expected"].get("error") {
             Some(_) => assert!(result.is_err(), "{name}: expected an error"),
             None => {
@@ -652,9 +666,7 @@ fn vectors_participants() {
             serde_json::from_value(case["changes"].clone()).expect("changes");
         let devices: BTreeMap<String, u32> =
             serde_json::from_value(case["devices"].clone()).expect("devices");
-        let record = block_on(engine.record_from_changes(&changes, None, |author| {
-            devices.get(author).copied()
-        }))
+        let record = converted(&engine, &changes, None, &devices)
         .unwrap_or_else(|error| panic!("{name}: {error}"));
         expect_record(&record, &case["expected"], name);
     }

@@ -5,7 +5,7 @@
 //! by the shared vectors in `glonOdin/core/testdata/record_vectors/`.
 //!
 //! Pure library: nothing here touches the linked engine except
-//! `Engine::record_writers` (`replay.rs`), which asks the engine's replay who last wrote
+//! `Engine::record_writers` (`upgrade.rs`), which asks the engine's replay who last wrote
 //! each entry so [`from_object_state`] can stamp a converted record.
 
 use std::collections::BTreeMap;

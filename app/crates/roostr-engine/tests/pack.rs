@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use roostr_engine::deflate::{deflate, inflate};
 use roostr_engine::pack::{
-    FRAME, PACK_BUCKETS, frame_range, frames_decrypt, frames_encrypt, pack_bucket_bytes,
+    FRAME, PACK_BUCKETS, frames_decrypt, frames_encrypt, pack_bucket_bytes,
     pack_build, pack_decrypt, pack_encrypt, pack_header_encode, pack_key, pack_read_bucket,
     pack_read_header,
 };
@@ -137,34 +137,6 @@ fn pack_encryption_matches_harness() {
     assert_eq!(hex(&Sha256::digest(&cipher)), encrypted["cipherSha256"], "cipher sha256");
     assert_eq!(pack_decrypt(&cipher, &stream_key, cursor).unwrap(), plaintext);
     assert!(pack_decrypt(&cipher, &stream_key, cursor + 1).is_err(), "another cursor's key fails");
-
-    // Lite: one bucket through its frame range.
-    let (header, payload_start) = pack_read_header(&plaintext).unwrap();
-    let key = pack_key(&stream_key, cursor);
-    for (index, bucket) in header.buckets.iter().enumerate().filter(|(_, b)| b.count > 0) {
-        let range = frame_range(payload_start as u64 + bucket.offset, bucket.length, plaintext.len() as u64);
-        let frames = frames_decrypt(&cipher[range.cipher_start as usize..range.cipher_end as usize], &key, range.first)
-            .unwrap();
-        let data = &frames[range.skip as usize..(range.skip + bucket.length) as usize];
-        assert_eq!(pack_read_bucket(data, &header, index).unwrap().len(), bucket.count as usize);
-    }
-}
-
-#[test]
-fn frame_ranges_match_harness() {
-    let root = vectors();
-    for case in root["frames"].as_array().expect("frame cases") {
-        let range = frame_range(
-            case["offset"].as_u64().unwrap(),
-            case["length"].as_u64().unwrap(),
-            case["total"].as_u64().unwrap(),
-        );
-        assert_eq!(
-            json!({"firstFrame": range.first, "lastFrame": range.last, "cipherStart": range.cipher_start, "cipherEnd": range.cipher_end, "skip": range.skip}),
-            case["expected"],
-            "{case}"
-        );
-    }
 }
 
 #[test]
@@ -179,15 +151,12 @@ fn frames_span_several_and_refuse_tampering() {
         .collect();
     let cipher = frames_encrypt(&plain, &key);
     assert_eq!(cipher.len() as u64, 2 * FRAME + 5 + 3 * 16);
-    assert_eq!(frames_decrypt(&cipher, &key, 0).unwrap(), plain);
-    let range = frame_range(FRAME + 3, 10, plain.len() as u64);
-    let middle = frames_decrypt(&cipher[range.cipher_start as usize..range.cipher_end as usize], &key, range.first).unwrap();
-    assert_eq!(&middle[range.skip as usize..range.skip as usize + 10], &plain[FRAME as usize + 3..FRAME as usize + 13]);
+    assert_eq!(frames_decrypt(&cipher, &key).unwrap(), plain);
     let mut tampered = cipher.clone();
     tampered[FRAME as usize + 40] ^= 1;
-    assert!(frames_decrypt(&tampered, &key, 0).is_err());
-    assert!(frames_decrypt(&cipher[..cipher.len() - 20], &key, 0).is_err(), "truncated");
-    assert_eq!(frames_decrypt(&frames_encrypt(&[], &key), &key, 0).unwrap(), Vec::<u8>::new());
+    assert!(frames_decrypt(&tampered, &key).is_err());
+    assert!(frames_decrypt(&cipher[..cipher.len() - 20], &key).is_err(), "truncated");
+    assert_eq!(frames_decrypt(&frames_encrypt(&[], &key), &key).unwrap(), Vec::<u8>::new());
 }
 
 #[test]

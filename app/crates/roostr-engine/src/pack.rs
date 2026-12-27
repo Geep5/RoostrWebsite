@@ -424,10 +424,8 @@ pub fn frames_encrypt(plaintext: &[u8], key: &[u8; 32]) -> Vec<u8> {
     out
 }
 
-/// Decrypts consecutive frames starting at frame `first` (a whole blob from
-/// 0, or the cipher bytes of a [`FrameRange`]). Every frame but the last
-/// given must be full.
-pub fn frames_decrypt(cipher: &[u8], key: &[u8; 32], first: u64) -> Result<Vec<u8>, PackError> {
+/// Decrypts a whole blob.
+pub fn frames_decrypt(cipher: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, PackError> {
     let whole = (FRAME + TAG) as usize;
     let tail = cipher.len() % whole;
     if cipher.len() < TAG as usize || (tail != 0 && tail < TAG as usize) {
@@ -437,8 +435,8 @@ pub fn frames_decrypt(cipher: &[u8], key: &[u8; 32], first: u64) -> Result<Vec<u
     let mut out = Vec::with_capacity(cipher.len());
     for (index, frame) in cipher.chunks(whole).enumerate() {
         let opened = aes
-            .decrypt(Nonce::from_slice(&frame_nonce(first + index as u64)), frame)
-            .map_err(|_| PackError::Decrypt(format!("frame {} failed authentication", first + index as u64)))?;
+            .decrypt(Nonce::from_slice(&frame_nonce(index as u64)), frame)
+            .map_err(|_| PackError::Decrypt(format!("frame {index} failed authentication")))?;
         out.extend_from_slice(&opened);
     }
     Ok(out)
@@ -451,37 +449,5 @@ pub fn pack_encrypt(plaintext: &[u8], stream_key: &[u8], cursor: u64) -> Vec<u8>
 
 /// The pack plaintext from the whole blob.
 pub fn pack_decrypt(cipher: &[u8], stream_key: &[u8], cursor: u64) -> Result<Vec<u8>, PackError> {
-    frames_decrypt(cipher, &pack_key(stream_key, cursor), 0)
-}
-
-/// The frames holding plaintext bytes `[offset, offset + length)` of a pack
-/// whose plaintext is `total` bytes, and their bytes in the blob.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FrameRange {
-    pub first: u64,
-    pub last: u64,
-    /// Blob bytes `[cipher_start, cipher_end)`: an HTTP Range of
-    /// `bytes=cipher_start-(cipher_end - 1)`.
-    pub cipher_start: u64,
-    pub cipher_end: u64,
-    /// Where `offset` lands in the decrypted frames.
-    pub skip: u64,
-}
-
-/// Maps a plaintext range (`length` >= 1; a bucket: `payload_start +
-/// offset`, `length`) to the frames covering it: frame i holds plaintext
-/// `[i * FRAME, (i + 1) * FRAME)` and sits at blob bytes
-/// `[i * (FRAME + TAG), (i + 1) * (FRAME + TAG))`, the last frame shorter.
-pub fn frame_range(offset: u64, length: u64, total: u64) -> FrameRange {
-    let frames = total.div_ceil(FRAME).max(1);
-    let cipher_total = total + frames * TAG;
-    let first = offset / FRAME;
-    let last = (offset + length.max(1) - 1) / FRAME;
-    FrameRange {
-        first,
-        last,
-        cipher_start: first * (FRAME + TAG),
-        cipher_end: ((last + 1) * (FRAME + TAG)).min(cipher_total),
-        skip: offset - first * FRAME,
-    }
+    frames_decrypt(cipher, &pack_key(stream_key, cursor))
 }

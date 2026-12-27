@@ -334,14 +334,13 @@ async fn convert(
                 bases: object.bases.iter().map(|base| base.bytes.clone()).collect(),
                 pending: changes.iter().filter(|c| is_edit(c)).map(|c| c.id.clone()).collect(),
                 changes,
-                ..StateInputs::default()
             };
             let classes = engine.classify(&input).await?;
             // Written on an older base: applied on top of the current one.
             let rebased = if classes.rebase.is_empty() {
                 Vec::new()
             } else {
-                engine.rebase(&input, None).await?.changes
+                engine.rebase(&input).await?
             };
             let live: HashSet<String> = classes.live.into_iter().collect();
             let (mut edits, synced): (Vec<Change>, Vec<Change>) = input
@@ -349,7 +348,7 @@ async fn convert(
                 .into_iter()
                 .filter(|change| live.contains(&change.id))
                 .partition(is_edit);
-            edits.extend(rebased.into_iter().map(|rebased| rebased.change));
+            edits.extend(rebased);
             (Some(current.bytes.clone()), synced, edits)
         }
         None => {

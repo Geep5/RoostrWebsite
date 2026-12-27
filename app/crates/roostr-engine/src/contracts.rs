@@ -1,6 +1,5 @@
-//! Serde forms of the engine contracts in `src/lib/engine/contracts.ts`, in
-//! the engine's ordered-pair encoding (what `codec decode` emits and every
-//! host hands back): schema maps inside values, blocks and snapshots stay
+//! Serde forms of the engine's changes, in its ordered-pair encoding (what
+//! `codec decode` emits and every host hands back): schema maps inside values, blocks and snapshots stay
 //! `[key, value]` arrays in the [`Value`]s below.
 
 use serde::{Deserialize, Serialize};
@@ -27,8 +26,7 @@ pub struct Change {
     /// Snapshot state (`{id, typeKey, fields, content, blocks, deleted, createdAt, updatedAt}`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<Value>,
-    /// Hex hash of the base its event named (`["b", …]`); `None` =
-    /// pre-migration or not on a base. Host metadata, not encoded.
+    /// Old sync: hex hash of the base it was made on. Not encoded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub b: Option<String>,
 }
@@ -110,25 +108,6 @@ pub struct BlockWire {
     /// Every other member (`align`, `backgroundColor`, `fields`), untouched.
     #[serde(flatten)]
     pub rest: Map<String, Value>,
-}
-
-/// Authenticated transport context of a shared-space event, never inferred
-/// from the inner author.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SharedProvenance {
-    pub space_id: String,
-    pub key_id: i64,
-    /// Hex pubkey that signed the event.
-    pub signer: String,
-}
-
-/// One object's raw history for a corpus load (`ObjectHistory`): every held
-/// change of one object as stored protobuf, plus its checkpoint when held.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ObjectHistory {
-    pub checkpoint: Option<Vec<u8>>,
-    pub changes: Vec<Vec<u8>>,
 }
 
 #[cfg(test)]

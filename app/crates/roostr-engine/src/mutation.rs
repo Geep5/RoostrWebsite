@@ -1,4 +1,4 @@
-//! `mutation`: the planner (`mutate.ts planMutation`, Engine.swift `mutation`).
+//! `mutation`: the planner.
 //!
 //! The planner reads states from the engine's query cache, which the host
 //! brings up to date ([`Engine::query`] without a body) right before each
@@ -11,8 +11,6 @@ use serde_json::Value;
 
 use crate::values::Packed;
 use crate::{Change, Engine, EngineError};
-
-pub use crate::query::Applied;
 
 /// One planner request. Entropy is explicit: the planner reads no clock and
 /// draws no randomness.
@@ -58,12 +56,11 @@ struct Payload<'a> {
     absent: &'a [String],
 }
 
-/// A plan: the changes to address, commit and publish in order, the
+/// A plan: the changes to commit in order, the
 /// action's result, and the vanish ledger work.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MutationPlan {
-    /// Unaddressed (`id` empty); the host sets `parentIds` to the object's
-    /// heads ([`crate::Engine::object_heads`]) and encodes each.
+    /// Without ids or parents: the host writes each as a record patch.
     pub changes: Vec<Change>,
     pub result: Value,
     pub vanish_ids: Vec<String>,
@@ -110,7 +107,7 @@ impl Engine {
             overlay: request.overlay.iter().map(Packed::new).collect(),
             absent: request.absent,
         };
-        let raw: RawResponse = self.call_as("mutation", &payload, None).await?;
+        let raw: RawResponse = self.call_as("mutation", &payload).await?;
         Ok(match raw.missing {
             Some(missing) => MutationResponse::Missing(missing),
             None => MutationResponse::Plan(MutationPlan {

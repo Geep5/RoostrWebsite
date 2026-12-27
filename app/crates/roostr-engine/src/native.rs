@@ -1,4 +1,4 @@
-//! The linked static library (`build.rs`): `glon.h` of the xcframework.
+//! The linked static library (`build.rs`).
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,15 +10,11 @@ unsafe extern "C" {
     fn core_abi_version() -> u32;
     fn core_init();
     fn core_reserve(length: u32) -> *mut c_void;
-    fn core_reserve_blob(length: u32) -> *mut c_void;
     fn core_execute() -> u32;
     fn core_response_pointer() -> *const c_void;
     fn core_response_length() -> u32;
     fn core_reset(reset_all: u32);
 }
-
-/// `GLON_SOURCE_FINGERPRINT` from `build.rs`.
-const SOURCE_FINGERPRINT: &str = env!("GLON_SOURCE_FINGERPRINT");
 
 /// Serialises every call: the engine's buffers and caches are process-global.
 static LOCK: Mutex<()> = Mutex::new(());
@@ -46,10 +42,6 @@ impl Host {
         Ok(Host)
     }
 
-    pub(crate) fn source_fingerprint(&self) -> &str {
-        SOURCE_FINGERPRINT
-    }
-
     pub(crate) fn generation(&self) -> u64 {
         GENERATION.load(Ordering::Acquire)
     }
@@ -63,17 +55,16 @@ impl Host {
 
     /// One single-flight request. `decode` reads the response in place,
     /// before the reset invalidates it. A runtime fault resets the whole
-    /// engine and bumps the generation, as `core.ts` does after a trap.
+    /// engine and bumps the generation.
     pub(crate) fn execute<R>(
         &self,
         request: &[u8],
-        blob: Option<&[u8]>,
         decode: impl FnOnce(&[u8]) -> Result<R, EngineError>,
     ) -> Result<R, EngineError> {
         let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        // SAFETY: lengths are bounded by REQUEST_LIMIT / BLOB_LIMIT (checked by
-        // the caller, so they fit u32); the engine owns the reserved buffers
-        // until `core_reset`, and the response slice is dropped before it.
+        // SAFETY: the length is bounded by REQUEST_LIMIT (checked by the caller,
+        // so it fits u32); the engine owns the reserved buffer until
+        // `core_reset`, and the response slice is dropped before it.
         let result = unsafe {
             let pointer = core_reserve(request.len() as u32);
             if pointer.is_null() {
@@ -86,21 +77,21 @@ impl Host {
                     pointer.cast::<u8>(),
                     request.len(),
                 );
-                reserve_blob(blob).and_then(|()| {
-                    if core_execute() != 0 {
-                        return Err(EngineError::Runtime(
-                            "engine rejected the request state".into(),
-                        ));
-                    }
+                if core_execute() != 0 {
+                    Err(EngineError::Runtime(
+                        "engine rejected the request state".into(),
+                    ))
+                } else {
                     let output = core_response_pointer().cast::<u8>();
                     let length = core_response_length() as usize;
                     if output.is_null() || length == 0 {
-                        return Err(EngineError::Runtime(
+                        Err(EngineError::Runtime(
                             "invalid engine response bounds".into(),
-                        ));
+                        ))
+                    } else {
+                        decode(std::slice::from_raw_parts(output, length))
                     }
-                    decode(std::slice::from_raw_parts(output, length))
-                })
+                }
             }
         };
         let fault = matches!(result, Err(EngineError::Runtime(_)));
@@ -111,19 +102,4 @@ impl Host {
         }
         result
     }
-}
-
-/// # Safety
-/// Called between `core_reserve` and `core_execute` under the engine lock.
-unsafe fn reserve_blob(blob: Option<&[u8]>) -> Result<(), EngineError> {
-    let Some(bytes) = blob else { return Ok(()) };
-    // SAFETY: see the caller; the reservation holds `bytes.len()` bytes.
-    unsafe {
-        let pointer = core_reserve_blob(bytes.len() as u32);
-        if pointer.is_null() {
-            return Err(EngineError::BlobTooLarge(bytes.len()));
-        }
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer.cast::<u8>(), bytes.len());
-    }
-    Ok(())
 }

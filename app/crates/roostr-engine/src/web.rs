@@ -1,6 +1,6 @@
 //! The browser engine: the site's `engine.wasm`, verified against its
-//! `engine-core.json` (`core.ts initCore`), instantiated with the headless
-//! Odin runtime of `odin-runtime.ts` ported to Rust closures.
+//! `engine-core.json`, instantiated with a headless Odin runtime of Rust
+//! closures.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -39,7 +39,6 @@ impl WebSource {
 struct Manifest {
     abi_version: u32,
     sha256: String,
-    source_fingerprint: String,
 }
 
 /// Odin's diagnostics (`odin_env.write`), kept for the trap message.
@@ -80,7 +79,6 @@ impl Runtime {
 struct Exports {
     memory: WebAssembly::Memory,
     reserve: Function,
-    reserve_blob: Function,
     execute: Function,
     response_pointer: Function,
     response_length: Function,
@@ -90,7 +88,6 @@ struct Exports {
 pub(crate) struct Host {
     exports: Exports,
     runtime: Rc<Runtime>,
-    fingerprint: String,
     generation: Cell<u64>,
     active: Cell<bool>,
     /// The import closures live as long as the instance that calls them.
@@ -223,7 +220,6 @@ impl Host {
         let exports = Exports {
             memory: memory.clone(),
             reserve: function(&api, "core_reserve")?,
-            reserve_blob: function(&api, "core_reserve_blob")?,
             execute: function(&api, "core_execute")?,
             response_pointer: function(&api, "core_response_pointer")?,
             response_length: function(&api, "core_response_length")?,
@@ -244,15 +240,10 @@ impl Host {
         Ok(Host {
             exports,
             runtime,
-            fingerprint: manifest.source_fingerprint,
             generation: Cell::new(0),
             active: Cell::new(false),
             _imports: closures,
         })
-    }
-
-    pub(crate) fn source_fingerprint(&self) -> &str {
-        &self.fingerprint
     }
 
     pub(crate) fn generation(&self) -> u64 {
@@ -292,13 +283,12 @@ impl Host {
         })
     }
 
-    /// One single-flight request (`core.ts call`). The response is copied out
+    /// One single-flight request. The response is copied out
     /// of linear memory before the reset; a trap resets the whole engine and
     /// bumps the generation.
     pub(crate) fn execute<R>(
         &self,
         request: &[u8],
-        blob: Option<&[u8]>,
         decode: impl FnOnce(&[u8]) -> Result<R, EngineError>,
     ) -> Result<R, EngineError> {
         if self.active.replace(true) {
@@ -308,7 +298,7 @@ impl Host {
         }
         self.runtime.diagnostic.borrow_mut().clear();
         let result = self
-            .run(request, blob)
+            .run(request)
             .and_then(|response| decode(&response));
         let fault = matches!(result, Err(EngineError::Runtime(_)));
         let _ = self
@@ -322,7 +312,7 @@ impl Host {
         result
     }
 
-    fn run(&self, request: &[u8], blob: Option<&[u8]>) -> Result<Vec<u8>, EngineError> {
+    fn run(&self, request: &[u8]) -> Result<Vec<u8>, EngineError> {
         let pointer = unsigned(&self.call(&self.exports.reserve, Some(request.len() as u32))?);
         if pointer == 0 {
             return Err(EngineError::Runtime(
@@ -330,14 +320,6 @@ impl Host {
             ));
         }
         self.write(pointer, request);
-        if let Some(bytes) = blob {
-            let pointer =
-                unsigned(&self.call(&self.exports.reserve_blob, Some(bytes.len() as u32))?);
-            if pointer == 0 {
-                return Err(EngineError::BlobTooLarge(bytes.len()));
-            }
-            self.write(pointer, bytes);
-        }
         if unsigned(&self.call(&self.exports.execute, None)?) != 0 {
             return Err(EngineError::Runtime(
                 "engine rejected the request state".into(),
@@ -356,7 +338,7 @@ impl Host {
     }
 }
 
-/// `odin-runtime.ts`: the headless `odin_env` imports. No DOM, eval,
+/// The headless `odin_env` imports. No DOM, eval,
 /// filesystem or network capability is supplied to the core.
 fn odin_imports(
     runtime: &Rc<Runtime>,

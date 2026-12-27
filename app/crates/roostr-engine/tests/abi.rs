@@ -7,7 +7,7 @@
 
 use futures::executor::block_on;
 use roostr_engine::{Engine, EngineError, MessageKind, QueryUpdate, REQUEST_LIMIT};
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn engine() -> Engine {
     Engine::native().expect("native engine")
@@ -20,12 +20,9 @@ fn domain(result: Result<impl std::fmt::Debug, EngineError>, context: &str) -> S
     }
 }
 
-fn empty_replay_answers(engine: &Engine) {
-    assert_eq!(
-        block_on(engine.call("replay", json!({"changes": []}), None)).unwrap(),
-        Value::Null,
-        "the engine still answers"
-    );
+fn still_answers(engine: &Engine) {
+    let encoded = block_on(engine.encode_message(MessageKind::Conversation, &json!({"id": "x"})));
+    assert!(encoded.is_ok(), "the engine still answers: {encoded:?}");
 }
 
 #[test]
@@ -33,12 +30,12 @@ fn domain_errors_leave_the_engine_usable() {
     let engine = engine();
     assert_eq!(
         domain(
-            block_on(engine.call("not-a-method", json!({}), None)),
+            block_on(engine.call("not-a-method", json!({}))),
             "unknown method"
         ),
         "unknown core method"
     );
-    empty_replay_answers(&engine);
+    still_answers(&engine);
 }
 
 #[test]
@@ -47,7 +44,7 @@ fn request_bytes_and_parser_depth_are_bounded() {
     let oversized = json!({"data": "x".repeat(REQUEST_LIMIT)});
     assert!(
         matches!(
-            block_on(engine.call("replay", oversized, None)),
+            block_on(engine.call("query", oversized)),
             Err(EngineError::RequestTooLarge(_))
         ),
         "a request past 16 MiB is refused"
@@ -56,12 +53,12 @@ fn request_bytes_and_parser_depth_are_bounded() {
     for _ in 0..130 {
         nested = json!({"next": nested});
     }
-    let message = domain(block_on(engine.call("replay", nested, None)), "nesting");
+    let message = domain(block_on(engine.call("query", nested)), "nesting");
     assert!(
         message.contains("nesting exceeds 128"),
         "parser depth: {message}"
     );
-    empty_replay_answers(&engine);
+    still_answers(&engine);
 }
 
 #[test]
@@ -127,7 +124,7 @@ fn malformed_message_requests_are_refused() {
         json!({"action": "frobnicate", "type": "conversation"}),
     ] {
         domain(
-            block_on(engine.call("codec", payload.clone(), None)),
+            block_on(engine.call("codec", payload.clone())),
             &payload.to_string(),
         );
     }
