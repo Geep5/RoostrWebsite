@@ -1,4 +1,4 @@
-//! Whole-vault export (`src/lib/export.ts`), modeled on Anytype's export
+//! Whole-vault export, modeled on Anytype's export
 //! popup: Markdown (readable notes) or JSON (the full computed objects —
 //! fields, blocks, provenance), one file per object grouped by type, zipped.
 //! Everything is read through the backend and written to the Downloads
@@ -41,12 +41,6 @@ pub enum ExportFormat {
 }
 
 impl ExportFormat {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Markdown => "Markdown",
-            Self::Json => "JSON",
-        }
-    }
 
     fn slug(self) -> &'static str {
         match self {

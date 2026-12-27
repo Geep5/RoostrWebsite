@@ -18,9 +18,8 @@
 
 use anyhow::Result;
 use roostr_rt::Task;
-use serde_json::json;
 
-use crate::types::{Fields, Object, QueryRow, Value, field_str};
+use crate::types::{Fields, Object, Value, field_str};
 use crate::{State, api};
 
 pub const COVER: &str = "cover";
@@ -207,66 +206,10 @@ pub fn dismiss(object: &Object, s: &mut State) -> Task<Result<()>> {
     })
 }
 
-/// The space's OpenAI credential (the harness seeds one, blank, per space).
-#[derive(Clone, PartialEq, Debug)]
-pub struct OpenAiCredential {
-    pub id: String,
-    /// Whether its `key_api_key` holds anything.
-    pub has_key: bool,
-}
-
-/// Of a space's credentials, the OpenAI one the serving computer uses: an
-/// active one first, else the oldest.
-pub fn pick_openai_credential(mut rows: Vec<QueryRow>) -> Option<OpenAiCredential> {
-    rows.retain(|r| field_str(&r.fields, "service") == "openai");
-    rows.sort_by(|a, b| {
-        let active = |r: &QueryRow| field_str(&r.fields, "status") == "active";
-        active(b)
-            .cmp(&active(a))
-            .then(a.created_at.cmp(&b.created_at))
-    });
-    rows.into_iter().next().map(|r| OpenAiCredential {
-        has_key: !field_str(&r.fields, "key_api_key").trim().is_empty(),
-        id: r.id,
-    })
-}
-
-/// Look up `space_id`'s OpenAI credential.
-pub fn openai_credential(space_id: &str, s: &State) -> Task<Result<Option<OpenAiCredential>>> {
-    let rows = api::query_all(
-        json!({
-            "type": "credential",
-            "filters": [{ "key": "channel", "condition": "equal", "value": space_id }],
-        }),
-        s,
-    );
-    s.rt.spawn(async move |_| Ok(pick_openai_credential(rows.await?)))
-}
-
-/// The phone's ⋯ menu asks the page showing `object_id` to open its cover menu.
-#[derive(Clone, PartialEq, Debug)]
-pub struct CoverAsk {
-    pub object_id: String,
-}
-
-/// Carries [`CoverAsk`]s from the shell's menus to the object page
-/// ([`crate::State::covers`]; listen with [`crate::State::on_cover_ask`]).
-#[derive(Default)]
-pub struct CoverAsks {
-    /// Asked, not yet handed to the listeners ([`State::poll`]).
-    pub(crate) asks: Vec<CoverAsk>,
-}
-
-/// Ask the page showing `object_id` to open its cover menu.
-pub fn ask(object_id: &str, s: &mut State) {
-    s.covers.asks.push(CoverAsk {
-        object_id: object_id.to_string(),
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn fields(json: serde_json::Value) -> Fields {
         serde_json::from_value(json).unwrap()
@@ -326,46 +269,5 @@ mod tests {
         } } } }));
         assert!(generating(&painting));
         assert!(!generating(&Fields::new()));
-    }
-
-    #[test]
-    fn the_openai_credential_prefers_active_then_oldest() {
-        let row = |id: &str, service: &str, status: &str, key: &str, created_at: i64| QueryRow {
-            id: id.into(),
-            type_key: "credential".into(),
-            created_at,
-            fields: fields(json!({
-                "service": { "stringValue": service },
-                "status": { "stringValue": status },
-                "key_api_key": { "stringValue": key },
-            })),
-            ..QueryRow::default()
-        };
-        assert_eq!(
-            pick_openai_credential(vec![row("a", "anthropic", "active", "k", 1)]),
-            None
-        );
-        let picked = pick_openai_credential(vec![
-            row("old", "openai", "", "", 1),
-            row("new", "openai", "", "sk", 2),
-        ]);
-        assert_eq!(
-            picked,
-            Some(OpenAiCredential {
-                id: "old".into(),
-                has_key: false
-            })
-        );
-        let picked = pick_openai_credential(vec![
-            row("old", "openai", "", "", 1),
-            row("live", "openai", "active", "sk", 2),
-        ]);
-        assert_eq!(
-            picked,
-            Some(OpenAiCredential {
-                id: "live".into(),
-                has_key: true
-            })
-        );
     }
 }

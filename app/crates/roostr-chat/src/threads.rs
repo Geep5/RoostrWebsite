@@ -1,30 +1,18 @@
-//! Pure projections of the conversations stored in an object's own DAG
-//! (`src/lib/threads.ts`), plus the names and recipient discovery of
-//! `src/lib/conversations.ts`.
+//! Pure projections of the conversations stored in an object's own DAG,
+//! plus names and the agents that can be addressed there.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 use roostr_core::{AgentEndpoint, Fields, Object, QueryRow, State, Store, guest_agents};
 use roostr_rt::Task;
 use serde_json::json;
 
-use crate::chat::{DISCUSSION, mailbox_entries};
-
 /// One agent that may be @-addressed on an object.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectAgentOption {
     pub endpoint: AgentEndpoint,
-    /// The object's name (where the agent is reached).
-    pub name: String,
     pub agent_name: String,
     pub icon: String,
-}
-
-impl ObjectAgentOption {
-    /// One guest = object + agent: every guest on a task shares the task's object id.
-    pub fn key(&self) -> String {
-        format!("{}:{}", self.endpoint.object_id, self.endpoint.agent_id)
-    }
 }
 
 /// Who may be @-addressed on `object`: every agent of its space (spawned
@@ -37,7 +25,6 @@ pub fn object_agent_options(
     type_key: &str,
     fields: &Fields,
     records: &[QueryRow],
-    name_of: impl Fn(&str) -> String,
 ) -> Vec<ObjectAgentOption> {
     let space = if type_key == "channel" {
         object_id
@@ -70,16 +57,11 @@ pub fn object_agent_options(
             "" => "Agent".to_string(),
             name => name.to_string(),
         };
-        let name = match name_of(object_id) {
-            n if n.is_empty() => agent_name.clone(),
-            n => n,
-        };
         out.push(ObjectAgentOption {
             endpoint: AgentEndpoint {
                 object_id: object_id.to_string(),
                 agent_id,
             },
-            name,
             icon: roostr_core::field_str(&agent.fields, "iconEmoji").to_string(),
             agent_name,
         });
@@ -152,22 +134,6 @@ fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
         .then_with(|| a.cmp(b))
 }
 
-/// How many exchange threads `objectThreads` lists: every conversation and
-/// every mailbox thread on the object except the human discussion.
-pub fn object_thread_count(object: &Object) -> usize {
-    let mut ids: BTreeSet<&str> = object
-        .conversations
-        .iter()
-        .flatten()
-        .map(|c| c.id.as_str())
-        .collect();
-    let entries = mailbox_entries(object, None);
-    let threads: Vec<&str> = entries.iter().map(|e| e.thread_id.as_str()).collect();
-    ids.extend(threads);
-    ids.remove(DISCUSSION);
-    ids.len()
-}
-
 /// A display name for any id: object summaries, then spaces, then agents.
 pub fn name_of(store: &Store, id: &str) -> String {
     if let Some(s) = store.summary(id)
@@ -220,24 +186,12 @@ pub fn load_object_agents(
         }),
         s,
     );
-    let (object_id, type_key, fields, object_name) = (
+    let (object_id, type_key, fields) = (
         object.id.clone(),
         object.type_key.clone(),
         object.fields.clone(),
-        object.name().to_string(),
     );
-    s.rt.spawn(async move |cx| {
-        let rows = rows.await?;
-        Ok(cx.read(|s| {
-            object_agent_options(&object_id, &type_key, &fields, &rows, |id| {
-                if id == object_id {
-                    object_name.clone()
-                } else {
-                    name_of(&s.store, id)
-                }
-            })
-        }))
-    })
+    s.rt.spawn(async move |_| Ok(object_agent_options(&object_id, &type_key, &fields, &rows.await?)))
 }
 
 #[cfg(test)]
@@ -270,7 +224,7 @@ mod tests {
         f: &Fields,
         records: &[QueryRow],
     ) -> Vec<ObjectAgentOption> {
-        object_agent_options(id, type_key, f, records, |id| id.to_string())
+        object_agent_options(id, type_key, f, records)
     }
 
     fn endpoint(object_id: &str, agent_id: &str) -> AgentEndpoint {

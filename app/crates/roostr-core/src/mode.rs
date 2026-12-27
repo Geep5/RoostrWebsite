@@ -27,7 +27,7 @@ impl Mode {
     }
 }
 
-/// `localStorage` key of the browser's choice.
+/// `localStorage` key of the browser's choice. An old name kept: people's browsers hold it.
 #[cfg(target_family = "wasm")]
 const STORAGE_KEY: &str = "roostr-gpui.mode";
 

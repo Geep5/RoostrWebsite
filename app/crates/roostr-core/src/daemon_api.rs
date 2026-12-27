@@ -52,10 +52,6 @@ impl<T: Transport> DaemonApi<T> {
         Self { transport }
     }
 
-    pub fn transport(&self) -> &T {
-        &self.transport
-    }
-
     fn request<R: DeserializeOwned + MaybeSend + 'static>(
         &self,
         method: &'static str,

@@ -1,15 +1,14 @@
-//! Roostr's async runtime on Rune.
+//! Roostr's async runtime.
 //!
-//! Rune keeps the whole app in one state value `S` and hands it to handlers as `&mut S`.
-//! This crate lets async code reach that state the way GPUI's `AsyncApp` did:
+//! The app keeps its model in one state value `S`; this crate lets async code reach it:
 //!
-//! - [`Executor::spawn`] runs a future on the UI thread. Rune's `poll` hook calls
-//!   [`Executor::run`] each frame; between awaits the future calls [`AsyncCx::update`] to
+//! - [`Executor::spawn`] runs a future on the UI thread, when the app calls
+//!   [`Executor::run`]; between awaits the future calls [`AsyncCx::update`] to
 //!   read and change the state.
 //! - [`Executor::background`] runs blocking work (ureq requests) on a worker thread on the
 //!   desktop. The browser has one thread, so there it is just another UI-thread future.
-//! - [`Executor::timer`] completes after a duration of the executor's clock, which `run`
-//!   reports so the poll hook can ask Rune to wake it (`Tx::wake_after`).
+//! - [`Executor::timer`] completes after a duration of the executor's clock; `run` reports
+//!   when the next one is due, so the app can run it again then.
 //!
 //! A [`Task`] is the handle to a spawned future: await it for the output, drop it to cancel
 //! the future, or [`Task::detach`] it to let it run to the end.
@@ -27,7 +26,7 @@ use std::time::Duration;
 use futures::Stream;
 use web_time::Instant;
 
-/// Rune's `Waker`: asks the window for a frame, whose `poll` runs the executor.
+/// Asks the app to call [`Executor::run`] soon, from any thread.
 pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 
 #[cfg(not(target_family = "wasm"))]
@@ -84,13 +83,12 @@ where
 pub struct Ran {
     /// A future changed the state (called [`AsyncCx::update`]): the view must re-run.
     pub updated: bool,
-    /// How long until the earliest pending timer is due, if any: the poll hook asks Rune to
-    /// wake it then.
+    /// How long until the earliest pending timer is due, if any: run again then.
     pub next_timer: Option<Duration>,
 }
 
-/// Rune's poll hook passes this many rounds before yielding the frame, so a future that wakes
-/// itself forever cannot freeze the window.
+/// One [`Executor::run`] makes at most this many rounds, so a future that wakes itself forever
+/// cannot freeze the window.
 const MAX_ROUNDS: usize = 64;
 
 type LocalFuture = Pin<Box<dyn Future<Output = ()>>>;
@@ -211,7 +209,7 @@ impl<S: 'static> Executor<S> {
         }
     }
 
-    /// Rune's waker, from `AppSpec::setup`. Without one, futures still run on each `run`.
+    /// What woken futures call. Without one, they still run on each `run`.
     pub fn set_waker(&self, wake: WakeFn) {
         *self.inner.shared.wake.lock() = Some(wake);
         if !self.inner.shared.ready.lock().is_empty() {
@@ -237,8 +235,9 @@ impl<S: 'static> Executor<S> {
         self.inner.shared.ring();
     }
 
-    /// Whether any future is still pending.
-    pub fn is_idle(&self) -> bool {
+    /// Whether no future is pending.
+    #[cfg(test)]
+    fn is_idle(&self) -> bool {
         self.inner.tasks.borrow().is_empty()
     }
 
@@ -331,8 +330,7 @@ impl<S: 'static> Executor<S> {
     }
 
     /// Polls every woken future with `state` reachable through [`AsyncCx::update`]. Call it
-    /// from Rune's `poll` hook; return [`Ran::updated`] from the hook and ask Rune to wake at
-    /// [`Ran::next_timer`].
+    /// again when the waker asks and at [`Ran::next_timer`].
     pub fn run(&self, state: &mut S) -> Ran {
         let inner = &*self.inner;
         let previous = inner.state.replace(state as *mut S);
@@ -431,18 +429,6 @@ impl<S: 'static> AsyncCx<S> {
         f(unsafe { &*state })
     }
 
-    pub fn executor(&self) -> &Executor<S> {
-        &self.executor
-    }
-
-    pub fn spawn<T, Fut>(&self, f: impl FnOnce(AsyncCx<S>) -> Fut) -> Task<T>
-    where
-        T: 'static,
-        Fut: Future<Output = T> + 'static,
-    {
-        self.executor.spawn(f)
-    }
-
     pub fn background<T>(&self, future: impl Future<Output = T> + MaybeSend + 'static) -> Task<T>
     where
         T: MaybeSend + 'static,
@@ -511,8 +497,7 @@ impl<T> Task<T> {
 }
 
 impl<T: 'static, E: std::fmt::Display + 'static> Task<Result<T, E>> {
-    /// Lets the future run to the end and logs its error, if any (GPUI's
-    /// `detach_and_log_err`).
+    /// Lets the future run to the end and logs its error, if any.
     #[track_caller]
     pub fn detach_and_log_err<S: 'static>(self, rt: &Executor<S>) {
         let at = std::panic::Location::caller();

@@ -11,7 +11,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use roostr_core::State;
 use roostr_core::StoreEvent;
-use roostr_core::nav::{self, NavEvent, Route, SitePage};
+use roostr_core::nav::{self, Route, SitePage};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::closure::Closure;
 
@@ -108,7 +108,7 @@ pub(crate) fn name_shown(s: &mut State) {
     show(s, &route);
 }
 
-fn on_nav(s: &mut State, _: &NavEvent) {
+fn on_nav(s: &mut State) {
     if s.nav.space().is_empty() {
         // No space yet: the only routes are the website pages shown before
         // a vault opens. Anything else is the shell starting.

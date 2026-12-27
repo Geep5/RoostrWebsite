@@ -1,6 +1,5 @@
-//! Calls to this computer's harness that the settings screens make
-//! (`client-profile.ts`, `client-identity.ts`, Settings' `/auth/*` and
-//! `/claude-plan*`), with their wire shapes.
+//! Calls to this computer's harness that the settings screens make (profile,
+//! identity, `/auth/*`, `/claude-plan*`), with their wire shapes.
 
 use anyhow::{Result, anyhow};
 use roostr_core::State;
@@ -56,8 +55,6 @@ pub struct AgentAuth {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct PlanSpace {
-    #[serde(default)]
-    pub id: String,
     #[serde(default)]
     pub name: String,
     #[serde(default)]

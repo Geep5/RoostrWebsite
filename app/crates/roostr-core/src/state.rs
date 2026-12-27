@@ -1,11 +1,9 @@
-//! The app state Rune hands every view and handler: the model of every
-//! former GPUI global of the app, as plain fields, plus typed slots for the
+//! The app's state: its model as plain fields, plus typed slots for the
 //! feature crates' own state.
 //!
-//! Async work runs on [`State::rt`]; [`State::poll`] (Rune's poll hook)
-//! runs it, then hands the events the store, the navigator and the cover
-//! asks queued meanwhile to the listeners registered with [`State::on_store`],
-//! [`State::on_nav`] and [`State::on_cover_ask`].
+//! Async work runs on [`State::rt`]; [`State::poll`] runs it, then tells the
+//! listeners registered with [`State::on_store`] and [`State::on_nav`] what
+//! the store and the navigator did meanwhile.
 
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, HashSet};
@@ -14,11 +12,10 @@ use std::sync::Arc;
 use roostr_rt::{AsyncCx, BoxFuture, BoxStream, Executor, Ran, boxed, boxed_stream};
 
 use crate::backend::{Backend, BackendEvent, JsonMap};
-use crate::cover::{CoverAsk, CoverAsks};
 use crate::create::{AddFile, FileBytes, PickFile};
 use crate::harness::Harness;
 use crate::layout::SyncNow;
-use crate::nav::{NavEvent, Navigator};
+use crate::nav::Navigator;
 use crate::pane::PaneState;
 use crate::profile::{self, ProfileCache};
 use crate::store::{Store, StoreEvent};
@@ -48,11 +45,9 @@ pub struct State {
     pub harness: Option<Arc<Harness>>,
     /// This identity's profile (name, avatar).
     pub profile: ProfileCache,
-    /// The phone menu's requests to open an object page's cover menu.
-    pub covers: CoverAsks,
-    /// How a picked file becomes a File object; installed by the editor.
+    /// How a picked file becomes a File object; installed by `roostr-files`.
     pub add_file: Option<AddFile>,
-    /// How a File object's bytes load; installed by the editor.
+    /// How a File object's bytes load; installed by `roostr-files`.
     pub file_bytes: Option<FileBytes>,
     /// The host's file dialog; installed by the app (no picker: no file adds).
     pub pick_file: Option<PickFile>,
@@ -63,8 +58,7 @@ pub struct State {
     pub(crate) lite_requested: HashSet<String>,
     slots: HashMap<TypeId, Box<dyn Any>>,
     store_listeners: Vec<fn(&mut State, &StoreEvent)>,
-    nav_listeners: Vec<fn(&mut State, &NavEvent)>,
-    cover_listeners: Vec<fn(&mut State, &CoverAsk)>,
+    nav_listeners: Vec<fn(&mut State)>,
     poll_listeners: Vec<fn(&mut State) -> bool>,
 }
 
@@ -95,7 +89,6 @@ impl State {
             rt,
             harness: None,
             profile: ProfileCache::default(),
-            covers: CoverAsks::default(),
             add_file: None,
             file_bytes: None,
             pick_file: None,
@@ -104,7 +97,6 @@ impl State {
             slots: HashMap::new(),
             store_listeners: Vec::new(),
             nav_listeners: Vec::new(),
-            cover_listeners: Vec::new(),
             poll_listeners: Vec::new(),
         }
     }
@@ -161,41 +153,31 @@ impl State {
         self.slots.get(&TypeId::of::<T>())?.downcast_ref()
     }
 
-    /// Stores `value` as the slot of its type, replacing any there: for slot
-    /// values the host builds (Rune's image cache needs the window's waker).
+    /// Stores `value` as the slot of its type, replacing any there.
     pub fn put<T: 'static>(&mut self, value: T) {
         self.slots.insert(TypeId::of::<T>(), Box::new(value));
     }
 
-    /// Call `f` with every [`StoreEvent`] (what `cx.subscribe(&store, ..)` did).
+    /// Call `f` with every [`StoreEvent`].
     pub fn on_store(&mut self, f: fn(&mut State, &StoreEvent)) {
         self.store_listeners.push(f);
     }
 
-    /// Call `f` with every [`NavEvent`].
-    pub fn on_nav(&mut self, f: fn(&mut State, &NavEvent)) {
+    /// Call `f` when the route shown, the space or the tabs changed.
+    pub fn on_nav(&mut self, f: fn(&mut State)) {
         self.nav_listeners.push(f);
     }
 
-    /// Call `f` with every [`CoverAsk`] ([`crate::cover::ask`]).
-    pub fn on_cover_ask(&mut self, f: fn(&mut State, &CoverAsk)) {
-        self.cover_listeners.push(f);
-    }
-
-    /// Call `f` at the end of every [`State::poll`] (Rune polls before every
-    /// frame, so right after any handler); `f` returns true when it changed
-    /// what the view shows. For work that follows state Rune keeps itself, such
-    /// as committing a text field once its `TextEdit::focused` went false (Rune
-    /// has no blur event): a crate notes its dirty fields in its slot and
-    /// commits those no longer focused here.
+    /// Call `f` at the end of every [`State::poll`]; `f` returns true when it
+    /// changed what the view shows.
     pub fn on_poll(&mut self, f: fn(&mut State) -> bool) {
         self.poll_listeners.push(f);
     }
 
-    /// Rune's poll hook: runs the futures that can move, hands the navigator
-    /// what the store learned about the tabs, then hands the queued events
-    /// to their listeners (and runs what those started), then runs the
-    /// [`State::on_poll`] listeners.
+    /// Runs the futures that can move, hands the navigator what the store
+    /// learned about the tabs, then hands the queued events to their listeners
+    /// (and runs what those started), then runs the [`State::on_poll`]
+    /// listeners.
     /// `updated` when anything may have changed what the view shows.
     pub fn poll(&mut self) -> Ran {
         let rt = self.rt.clone();
@@ -227,34 +209,26 @@ impl State {
     }
 
     fn has_events(&self) -> bool {
-        !self.store.events.is_empty() || !self.nav.events.is_empty() || !self.covers.asks.is_empty()
+        !self.store.events.is_empty() || self.nav.moved
     }
 
     /// Hands every queued event to its listeners: the store's, then the
-    /// navigator's, then the cover asks. False when none was queued.
+    /// navigator's. False when none was queued.
     fn dispatch(&mut self) -> bool {
         if !self.has_events() {
             return false;
         }
         let store = std::mem::take(&mut self.store.events);
-        let nav = std::mem::take(&mut self.nav.events);
-        let covers = std::mem::take(&mut self.covers.asks);
+        let moved = std::mem::take(&mut self.nav.moved);
         let listeners = self.store_listeners.clone();
         for event in &store {
             for f in &listeners {
                 f(self, event);
             }
         }
-        let listeners = self.nav_listeners.clone();
-        for event in &nav {
-            for f in &listeners {
-                f(self, event);
-            }
-        }
-        let listeners = self.cover_listeners.clone();
-        for ask in &covers {
-            for f in &listeners {
-                f(self, ask);
+        if moved {
+            for f in &self.nav_listeners.clone() {
+                f(self);
             }
         }
         true

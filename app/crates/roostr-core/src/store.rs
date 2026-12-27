@@ -1,4 +1,4 @@
-//! The reactive data store (`src/lib/data.svelte.ts`): spaces, object
+//! The reactive data store: spaces, object
 //! summaries, relation/type definitions, agents and the user's preferences,
 //! plus a cache of full object states. Kept live by the backend's commit
 //! stream: every commit refetches the cached object it names and schedules a
@@ -27,7 +27,7 @@ use crate::types::{
     SyncStatus, field_str,
 };
 
-/// Fixed id of the personal preferences object (`USER_PREFS_ID` in api.ts).
+/// Fixed id of the personal preferences object.
 pub const USER_PREFS_ID: &str = "__user_prefs__";
 /// `connectEvents`: a commit schedules one refresh this far out (throttle, not debounce).
 const REFRESH_THROTTLE: Duration = Duration::from_millis(800);
@@ -48,8 +48,6 @@ pub struct TypeDef {
     pub default_template_id: String,
     /// Owning space id; "" = bundled/system type, present in every space.
     pub space: String,
-    /// Built into Roostr (`bundled`) or a Roostr default (`system`).
-    pub builtin: bool,
 }
 
 /// Agents never appear in `summaries` (hidden list type), but discussions name them.
@@ -650,20 +648,6 @@ impl Store {
         best
     }
 
-    /// The type definition for `key`, preferring `space`'s own.
-    pub fn type_def(&self, key: &str, space: &str) -> Option<&TypeDef> {
-        let mut best = None;
-        for def in self.types.iter().filter(|t| t.key == key) {
-            if def.space == space {
-                return Some(def);
-            }
-            if def.space.is_empty() || best.is_none() {
-                best = Some(def);
-            }
-        }
-        best
-    }
-
     /// `layoutOf`: the type object's layout, else the legacy fallback.
     pub fn layout_of(&self, type_key: &str) -> String {
         self.types
@@ -758,7 +742,6 @@ async fn fetch_defs(backend: Arc<dyn Backend>) -> Result<(Vec<TypeDef>, HashSet<
                 },
                 default_template_id: s("default_template_id"),
                 space: s("channel"),
-                builtin: builtin_ids.contains(&r.id),
             }
         })
         .filter(|t| !t.key.is_empty())

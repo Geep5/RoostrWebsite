@@ -1,5 +1,5 @@
-//! Navigation: routes, the per-space tab strip (`src/lib/tabs.svelte.ts`) and
-//! one global back/forward history (the browser history the web app uses).
+//! Navigation: routes, the per-space tab strip and one global back/forward
+//! history.
 //!
 //! Navigating replaces the active tab's route (browser model). Which tabs
 //! each space has, in order, is shared by this person's devices: the strips
@@ -15,9 +15,9 @@
 //! or closing a tab changes the strip.
 //!
 //! The navigator is [`crate::State::nav`]; methods that persist take the
-//! state's [`crate::State::ui`] (`s.nav.back(&mut s.ui)`), and what it emits
-//! ([`NavEvent`]) reaches the [`crate::State::on_nav`] listeners at the next
-//! [`crate::State::poll`].
+//! state's [`crate::State::ui`] (`s.nav.back(&mut s.ui)`), and a change of
+//! route, space or tabs reaches the [`crate::State::on_nav`] listeners at the
+//! next [`crate::State::poll`].
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
@@ -177,8 +177,8 @@ impl Route {
 
     /// Whether the address bar's `url` already names this route: the same
     /// pathname, parsing to the same web path. Its query and any parameter
-    /// [`Self::path`] drops stay, as the Svelte pages never rewrote their
-    /// URL (`/j?utm=x#r2.…`, `/app/graph?focus=<id>`).
+    /// [`Self::path`] drops stay in the address (`/j?utm=x#r2.…`,
+    /// `/app/graph?focus=<id>`).
     pub fn shown_by(&self, url: &str) -> bool {
         fn pathname(url: &str) -> &str {
             url.split(['?', '#']).next().unwrap_or_default()
@@ -187,7 +187,7 @@ impl Route {
         pathname(url) == pathname(&path) && Self::parse(url).path() == path
     }
 
-    /// The browser tab's title, the Svelte pages' `<title>`s. An object page
+    /// The browser tab's title. An object page
     /// names its object (`object_name`: `None` until it has loaded); pages
     /// that set none (the space home, a chat) show the app shell's `Roostr`.
     pub fn title(&self, object_name: Option<&str>) -> String {
@@ -237,17 +237,6 @@ struct Saved {
     synced: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NavEvent {
-    /// The visible route changed (navigation, tab switch, back/forward).
-    Navigated,
-    /// The active space changed.
-    SpaceChanged,
-    /// The tab strip changed while the visible route stayed (a tab opened in
-    /// the background or closed, another device's change).
-    TabsChanged,
-}
-
 pub struct Navigator {
     tabs: Vec<Tab>,
     active: usize,
@@ -272,8 +261,9 @@ pub struct Navigator {
     /// On a phone, the route shown outside the tabs (a screen opened from a
     /// list, the space home); `None` while a tab shows.
     loose: Option<Route>,
-    /// Emitted, not yet handed to the listeners ([`State::poll`]).
-    pub(crate) events: Vec<NavEvent>,
+    /// The route, the space or the tabs changed since the listeners were last
+    /// told ([`State::poll`]).
+    pub(crate) moved: bool,
     /// Roostr Ext's side panel frames one page ([`Self::set_alone`]): no space's tabs are
     /// restored over it and none are saved from it.
     alone: bool,
@@ -302,7 +292,7 @@ impl Navigator {
             binned: HashSet::new(),
             phone: false,
             loose: None,
-            events: Vec::new(),
+            moved: false,
             alone: false,
         }
     }
@@ -331,11 +321,6 @@ impl Navigator {
 
     pub fn active_index(&self) -> usize {
         self.active
-    }
-
-    /// A tab shows (not, on a phone, a screen opened outside the tabs).
-    pub fn in_tab(&self) -> bool {
-        self.loose.is_none()
     }
 
     pub fn space(&self) -> &str {
@@ -381,7 +366,7 @@ impl Navigator {
             self.put(route, in_place);
             self.save(ui);
         }
-        self.events.push(NavEvent::Navigated);
+        self.moved = true;
     }
 
     /// Put `route` in the browsing tab and show it there; with `in_place`, in the active tab.
@@ -448,13 +433,12 @@ impl Navigator {
             let uid = self.uid();
             self.tabs[BROWSING].route = Route::Home;
             self.tabs.push(Tab { uid, route });
-            if following {
-                self.active = self.tabs.len() - 1;
+            if following || background {
+                if following {
+                    self.active = self.tabs.len() - 1;
+                }
                 self.save(ui);
-                self.events.push(NavEvent::TabsChanged);
-            } else if background {
-                self.save(ui);
-                self.events.push(NavEvent::TabsChanged);
+                self.moved = true;
             } else {
                 self.activate(self.tabs.len() - 1, ui);
             }
@@ -467,13 +451,13 @@ impl Navigator {
         });
         if background {
             self.save(ui);
-            self.events.push(NavEvent::TabsChanged);
+            self.moved = true;
         } else {
             self.active = self.tabs.len() - 1;
             self.loose = None;
             self.push_history(route);
             self.save(ui);
-            self.events.push(NavEvent::Navigated);
+            self.moved = true;
         }
     }
 
@@ -487,7 +471,7 @@ impl Navigator {
         self.loose = None;
         self.push_history(self.route().clone());
         self.save(ui);
-        self.events.push(NavEvent::Navigated);
+        self.moved = true;
     }
 
     /// Reorder: `to` is the index in the list without the moved tab. The browsing tab stays
@@ -553,7 +537,7 @@ impl Navigator {
         }
         if self.alone {
             self.space = space.to_string();
-            self.events.push(NavEvent::SpaceChanged);
+            self.moved = true;
             return;
         }
         let opened = (self.space.is_empty() && self.route().is_workspace_page())
@@ -592,8 +576,7 @@ impl Navigator {
             self.save(ui);
         }
         self.push_history(self.route().clone());
-        self.events.push(NavEvent::SpaceChanged);
-        self.events.push(NavEvent::Navigated);
+        self.moved = true;
     }
 
     /// Drop a space's saved strip (space deleted or left).
@@ -647,7 +630,7 @@ impl Navigator {
             ..Self::new(ui)
         };
         self.tabs[0].uid = uid;
-        self.events = vec![NavEvent::SpaceChanged, NavEvent::Navigated];
+        self.moved = true;
     }
 
     /// A new vault opened: its preferences are unread.
@@ -819,10 +802,8 @@ impl Navigator {
     fn strip_changed(&mut self, before: Route) {
         if *self.route() != before {
             self.push_history(self.route().clone());
-            self.events.push(NavEvent::Navigated);
-        } else {
-            self.events.push(NavEvent::TabsChanged);
         }
+        self.moved = true;
     }
 
     fn push_history(&mut self, route: Route) {
@@ -1226,7 +1207,7 @@ mod tests {
     }
 
     #[test]
-    fn titles_match_the_svelte_pages() {
+    fn every_page_has_its_title() {
         let site = |page| Route::Site(page).title(None);
         assert_eq!(
             site(SitePage::Landing),

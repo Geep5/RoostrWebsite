@@ -1,4 +1,4 @@
-//! The data surface the UI needs (`LocalBackend` in `src/lib/local-backend.ts`).
+//! The data surface the UI needs.
 //!
 //! Every call returns a future. The [`crate::Store`] runs them through
 //! [`roostr_rt::Executor::background`]. The daemon's API is one implementation,

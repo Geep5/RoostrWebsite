@@ -14,19 +14,10 @@ const DAY_MS: i64 = 86_400_000;
 /// How long a record made in a timeline is, as in Anytype.
 const TIMELINE_DAYS: i64 = 5;
 
-/// Makes a record in the view `object` shows ([`crate::view::shown`]). `template`: `None` = the type's default, `Some(None)` =
-/// blank, `Some(Some(id))` = that one. Resolves to its id; `None` for a type that opens by itself.
-pub fn create_in_view(
-    object: &Object,
-    kind: DataViewKind,
-    name: String,
-    template: Option<Option<String>>,
-    s: &mut State,
-) -> Task<anyhow::Result<Option<String>>> {
-    create_with(object, kind, name, template, Fields::new(), s)
-}
-
-/// [`create_in_view`], with `own` for where in the view it is made: a board's column, a day.
+/// Makes a record in the view `object` shows ([`crate::view::shown`]), with `own` for where in
+/// the view it is made: a board's column, a day. `template`: `None` = the type's default,
+/// `Some(None)` = blank, `Some(Some(id))` = that one. Resolves to its id; `None` for a type that
+/// opens by itself.
 fn create_with(
     object: &Object,
     kind: DataViewKind,
@@ -103,18 +94,7 @@ fn create_with(
     })
 }
 
-/// [`create_in_view`], and puts what it made in the collection it was made in.
-pub fn add_to_view(
-    object: &Object,
-    kind: DataViewKind,
-    name: String,
-    template: Option<Option<String>>,
-    s: &mut State,
-) -> Task<anyhow::Result<Option<String>>> {
-    add_with(object, kind, name, template, Fields::new(), s)
-}
-
-/// [`add_to_view`], with `own` for where in the view it is made: a board's column, a day.
+/// [`create_with`], and puts what it made in the collection it was made in.
 pub fn add_with(
     object: &Object,
     kind: DataViewKind,

@@ -9,7 +9,6 @@ use serde::Deserialize;
 pub struct AgentPresence {
     pub id: String,
     pub name: String,
-    pub icon: String,
     /// "idle" | "working" | "error"
     pub state: String,
     pub surface: String,

@@ -1,5 +1,4 @@
-//! The identity a daemon-less backend keeps on this device (browser mode's
-//! `keys.ts`, `engine/profile.ts`, sync.ts join requests). A daemon's
+//! The identity a daemon-less backend keeps on this device. A daemon's
 //! harness serves the same features over HTTP; the UI asks
 //! [`crate::Backend::account`] first and falls back to the harness.
 

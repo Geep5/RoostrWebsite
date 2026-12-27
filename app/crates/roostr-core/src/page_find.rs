@@ -4,13 +4,10 @@
 //!
 //! The app indexes the page's texts in reading order ([`PageFind::index`]),
 //! each under a *spot* (`"title"`, [`block`], [`cell`], [`prop_name`],
-//! [`prop_value`]); the views that draw those texts ask [`marks`] for the
-//! ranges to wash, by the same spot and the text as they show it. Matching
-//! ignores case.
+//! [`prop_value`]); the views that draw those texts wash the hits at the same
+//! spot. Matching ignores case.
 
 use std::ops::Range;
-
-use crate::State;
 
 /// The page title's spot.
 pub const TITLE: &str = "title";
@@ -45,11 +42,6 @@ pub fn prop_value(key: &str, index: usize) -> String {
 /// Whether `spot` is in the Properties pane.
 pub fn in_properties(spot: &str) -> bool {
     spot.starts_with("prop:")
-}
-
-/// The body block a spot names, if any.
-pub fn block_of(spot: &str) -> Option<&str> {
-    spot.strip_prefix("block:")
 }
 
 /// One match: `range` (UTF-8 bytes) of the text shown at `spot`.
@@ -134,31 +126,6 @@ impl PageFind {
             format!("{} of {}", self.current + 1, self.hits.len())
         }
     }
-
-    /// The ranges of `text` (shown at `spot`) to highlight, each with whether it
-    /// is the current match.
-    pub fn marks_in(&self, spot: &str, text: &str) -> Vec<(Range<usize>, bool)> {
-        let current = self.current_hit().filter(|h| h.spot == spot);
-        matches(text, &self.needle)
-            .into_iter()
-            .map(|r| {
-                let is_current = current.is_some_and(|h| h.range == r);
-                (r, is_current)
-            })
-            .collect()
-    }
-}
-
-/// The open search over `object`'s page, if one has a needle.
-pub fn active<'a>(s: &'a State, object: &str) -> Option<&'a PageFind> {
-    s.get::<PageFind>()
-        .filter(|f| f.is_open_on(object) && !f.needle.is_empty())
-}
-
-/// The ranges of `text` (shown at `spot` of `object`'s page) to highlight, each
-/// with whether it is the current match. Empty while no search is open there.
-pub fn marks(s: &State, object: &str, spot: &str, text: &str) -> Vec<(Range<usize>, bool)> {
-    active(s, object).map_or_else(Vec::new, |find| find.marks_in(spot, text))
 }
 
 /// Every non-overlapping occurrence of `needle` in `hay`, ignoring case, as
@@ -254,7 +221,6 @@ mod tests {
         );
         assert_eq!(find.count_text(), "1 of 5");
         assert!(in_properties(&find.hits[3].spot));
-        assert_eq!(block_of(&find.hits[1].spot), Some("b2"));
         assert_eq!(cell_of(&cell("r1", "name")), Some(("r1", "name")));
         assert_eq!(cell_of(&block("b1")), None);
     }

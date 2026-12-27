@@ -571,7 +571,7 @@ mod tests {
 
         let fresh = view_of_nothing();
         assert_eq!((fresh.layout, fresh.name.as_str()), (Layout::Table, "Table"));
-        assert_eq!(fresh.columns, config::stored_columns(&Fields::new()));
+        assert_eq!(fresh.columns, config::all_columns(&Fields::new()));
     }
 
     fn view_of_nothing() -> View {

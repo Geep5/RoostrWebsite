@@ -47,12 +47,7 @@ serde = { version = "1", features = ["derive"] }
 ureq = { version = "3", default-features = false, features = ["json"] }
 dirs = "6"
 parking_lot = "0.12"
-# debug-embed: compile the assets in for every profile. Without it a debug
-# build reads them from the source tree at run time, which a browser tab
-# (`build-web.sh --debug`) or a phone cannot: every icon drew blank.
-rust-embed = { version = "8", features = ["debug-embed"] }
 regex = "1"
-fancy-regex = "0.16"
 percent-encoding = "2"
 web-time = "1"
 # Browser build (wasm32-unknown-unknown). wasm-bindgen must match the

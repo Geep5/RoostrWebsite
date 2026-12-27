@@ -1,6 +1,6 @@
 //! English spellcheck: the word lists, loaded once on a background thread, and the words a
-//! person added to them. Those live in device UI state under the web's `spell-ignore` key; the
-//! editor adds them, Settings lists and removes them.
+//! person added to them. Those live in device UI state under the `spell-ignore` key: the
+//! editor adds them, Settings takes them out.
 
 mod words;
 
@@ -50,8 +50,7 @@ pub fn added(ui: &UiState) -> Vec<String> {
     words
 }
 
-/// The added words as the dictionary looks them up. Read again every time, so what Settings
-/// changes applies.
+/// The added words as the dictionary looks them up.
 pub fn ignored(ui: &UiState) -> HashSet<String> {
     added(ui).into_iter().map(|w| w.to_lowercase()).collect()
 }
@@ -64,11 +63,4 @@ pub fn add(word: &str, ui: &mut UiState) {
         words.push(word);
         ui.set(ADDED_KEY, &words);
     }
-}
-
-/// Takes an added word back: it is flagged again.
-pub fn remove(word: &str, ui: &mut UiState) {
-    let mut words = added(ui);
-    words.retain(|w| !w.eq_ignore_ascii_case(word));
-    ui.set(ADDED_KEY, &words);
 }

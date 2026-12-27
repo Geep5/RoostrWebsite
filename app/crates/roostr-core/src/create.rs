@@ -1,4 +1,4 @@
-//! Object creation (`src/lib/create.ts`), space-aware, shared by the home
+//! Object creation, space-aware, shared by the home
 //! page, the sidebar New menu, search's "Create object" and collections.
 //! Flows that open the new object navigate the active tab to it.
 
@@ -564,19 +564,18 @@ fn create_file(_channel_id: String, _s: &mut State) -> Task<Result<String>> {
     Task::ready(Err(anyhow!(crate::io::NO_FILE_PICKER)))
 }
 
-/// How a picked file becomes a File object (files.ts `uploadFile`): the
-/// editor installs it in [`State::add_file`] (`roostr_editor::files::upload_file`,
-/// harness or Blossom). Called with the file's name, MIME type, bytes and
-/// space; resolves to the new object's id.
+/// How a picked file becomes a File object, through the harness or Blossom:
+/// `roostr_files::register` installs it in [`State::add_file`]. Called with
+/// the file's name, MIME type, bytes and space; resolves to the new object's id.
 #[derive(Clone)]
 #[allow(clippy::type_complexity)]
 pub struct AddFile(
     pub std::rc::Rc<dyn Fn(String, String, Vec<u8>, String, &mut State) -> Task<Result<String>>>,
 );
 
-/// How a File object's bytes load (files.ts `fetchFileBlob`): the editor installs it in
-/// [`State::file_bytes`] (`roostr_editor::files::fetch_file_blob`: Blossom, else this
-/// computer's harness). Called with the File's fields; resolves (bytes, mime).
+/// How a File object's bytes load, from Blossom, else this computer's harness:
+/// `roostr_files::register` installs it in [`State::file_bytes`]. Called with the File's
+/// fields; resolves (bytes, mime).
 #[derive(Clone)]
 #[allow(clippy::type_complexity)]
 pub struct FileBytes(pub std::rc::Rc<dyn Fn(Fields, &State) -> Task<Result<(Vec<u8>, String)>>>);
@@ -593,17 +592,6 @@ pub enum PickSource {
     Camera,
 }
 
-impl PickSource {
-    /// The menu label.
-    pub fn label(self) -> &'static str {
-        match self {
-            PickSource::Files => "Files",
-            PickSource::Photos => "Photos",
-            PickSource::Camera => "Camera",
-        }
-    }
-}
-
 /// One request to the host's picker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pick {
@@ -617,22 +605,6 @@ impl Pick {
         source: PickSource::Files,
         multiple: false,
     };
-    /// One image: the photo library where there is one, else the file browser.
-    pub fn one_image(s: &State) -> Pick {
-        let source = if s
-            .pick_file
-            .as_ref()
-            .is_some_and(|p| p.offers(PickSource::Photos))
-        {
-            PickSource::Photos
-        } else {
-            PickSource::Files
-        };
-        Pick {
-            source,
-            multiple: false,
-        }
-    }
 }
 
 /// The host's pickers, installed by the app in [`State::pick_file`]: `pick` resolves to the
@@ -643,12 +615,6 @@ impl Pick {
 pub struct PickFile {
     pub pick: std::rc::Rc<dyn Fn(&mut State, Pick) -> Task<Vec<std::path::PathBuf>>>,
     pub sources: &'static [PickSource],
-}
-
-impl PickFile {
-    pub fn offers(&self, source: PickSource) -> bool {
-        self.sources.contains(&source)
-    }
 }
 
 /// A file is its bytes: pick first, then add it (through the harness, or

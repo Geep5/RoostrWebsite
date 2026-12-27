@@ -1,8 +1,7 @@
-//! A credential's harness actions (`credential-actions.ts`) and the progress
-//! of reconnects and Checks started in this window
-//! (`credential-reconnect.svelte.ts`): table cells, cards, the cell popover
-//! and the Properties pane's Status row all read the same progress, and it
-//! outlives the popover.
+//! A credential's harness actions and the progress of reconnects and Checks
+//! started in this window: table cells, cards, the cell popover and the
+//! Properties pane's Status row all read the same progress, and it outlives
+//! the popover.
 //!
 //! Connect runs on this computer's harness: the sign-in window opens here
 //! and the login is saved on the credential. Check works from any device:
@@ -403,7 +402,6 @@ pub enum ReconnectPhase {
 pub struct ReconnectState {
     pub phase: ReconnectPhase,
     pub error: String,
-    pub fields: Fields,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -423,21 +421,19 @@ pub struct CheckState {
 }
 
 /// A credential's status after a sign-in, as a reconnect outcome.
-fn settled(fields: Fields, fallback_error: &str) -> ReconnectState {
-    let status = field_str(&fields, "status").to_string();
+fn settled(fields: &Fields, fallback_error: &str) -> ReconnectState {
+    let status = field_str(fields, "status").to_string();
     match status.as_str() {
         "connecting" => ReconnectState {
             phase: ReconnectPhase::Waiting,
             error: String::new(),
-            fields,
         },
         "active" => ReconnectState {
             phase: ReconnectPhase::Connected,
             error: String::new(),
-            fields,
         },
         _ => {
-            let own = field_str(&fields, "error").to_string();
+            let own = field_str(fields, "error").to_string();
             let error = if !own.is_empty() {
                 own
             } else if !fallback_error.is_empty() {
@@ -448,7 +444,6 @@ fn settled(fields: Fields, fallback_error: &str) -> ReconnectState {
             ReconnectState {
                 phase: ReconnectPhase::Failed,
                 error,
-                fields,
             }
         }
     }
@@ -512,7 +507,6 @@ impl Progress {
                     ReconnectPhase::Starting
                 },
                 error: String::new(),
-                fields: Fields::new(),
             },
         );
         let task = s.rt.spawn(async move |cx| {
@@ -524,10 +518,9 @@ impl Progress {
                     Err(error) => ReconnectState {
                         phase: ReconnectPhase::Failed,
                         error: error.to_string(),
-                        fields: Fields::new(),
                     },
                     Ok(r) => settled(
-                        Fields::from([("status".to_string(), Value::string(r.status))]),
+                        &Fields::from([("status".to_string(), Value::string(r.status))]),
                         &r.error,
                     ),
                 };
@@ -547,7 +540,6 @@ impl Progress {
                     let state = ReconnectState {
                         phase: ReconnectPhase::Failed,
                         error: CONNECT_TIMEOUT_TEXT.into(),
-                        fields: last.clone(),
                     };
                     cx.update(|s| set_reconnect(s, &id, state));
                     break;
@@ -556,7 +548,7 @@ impl Progress {
                 let Some(fresh) = read.await else { continue };
                 if harness_fields_moved(&fresh, &last) {
                     last = fresh.clone();
-                    let state = settled(fresh.clone(), "");
+                    let state = settled(&fresh, "");
                     cx.update(|s| {
                         set_reconnect(s, &id, state);
                         changed(&id, s);
@@ -1078,12 +1070,12 @@ mod tests {
 
     #[test]
     fn a_connect_answer_settles_waiting_connected_or_failed() {
-        let phase = |status: &str| settled(fields([("status", s(status))]), "").phase;
+        let phase = |status: &str| settled(&fields([("status", s(status))]), "").phase;
         assert_eq!(phase("connecting"), ReconnectPhase::Waiting);
         // Active at once (database, Google already signed in): connected without a poll.
         assert_eq!(phase("active"), ReconnectPhase::Connected);
         let signed_out = settled(
-            fields([
+            &fields([
                 ("status", s("needs_auth")),
                 ("error", s("Window closed before sign-in")),
             ]),

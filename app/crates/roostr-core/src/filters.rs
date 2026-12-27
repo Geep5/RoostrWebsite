@@ -1,4 +1,4 @@
-//! `viewFilters` → engine filter conversion (`src/lib/filters.ts`), shared by
+//! `viewFilters` → engine filter conversion, shared by
 //! the object page and the pinned sidebar widget so both show the same records.
 
 use serde_json::{Value as Json, json};

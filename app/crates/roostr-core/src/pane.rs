@@ -1,14 +1,9 @@
-//! The right "Chat & properties" pane (`discussionUI` in data.svelte.ts): the
-//! object page publishes whether it has one and its counts. On a desktop it is
-//! two columns beside the page, Chat then Properties, each expanded or
-//! collapsed to a strip and each its own width; both persist in [`UiState`].
-//! On a phone it is one full-screen sheet with a Chat / Properties switch.
-//!
-//! Migration from the single-pane state: the old pane opened on every start
-//! and never stored its open flag or tab, so with no stored state both
-//! columns start expanded; the old width (`disc-drawer-w`) is the Chat width.
+//! The right "Chat & properties" pane: the object page publishes whether it
+//! has one and whether it has a chat. It is two columns beside the page, Chat
+//! then Properties, each expanded or collapsed to a strip and each its own
+//! width; both persist in [`UiState`]. With no stored state both start
+//! expanded.
 
-use crate::State;
 use crate::ui_state::UiState;
 
 const CHAT_WIDTH_KEY: &str = "disc-drawer-w";
@@ -32,7 +27,7 @@ pub fn max_width(room: f32) -> f32 {
     (room - PAGE_MIN).clamp(MIN_WIDTH, MAX_WIDTH)
 }
 
-/// One of the pane's two parts: a desktop column, a tab of the phone's sheet.
+/// One of the pane's two parts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum PaneTab {
     Chat,
@@ -51,17 +46,6 @@ impl PaneTab {
         match self {
             Self::Chat => Self::Properties,
             Self::Properties => Self::Chat,
-        }
-    }
-
-    /// The tab's icon: the chat type's (of the current space), the puzzle piece.
-    pub fn icon(self, s: &State) -> String {
-        match self {
-            Self::Chat => {
-                let icon = crate::objects::type_icon(&s.store, "chat", s.nav.space());
-                if icon.is_empty() { "•".into() } else { icon }
-            }
-            Self::Properties => "🧩".into(),
         }
     }
 }
@@ -84,10 +68,6 @@ impl Column {
             Self::Strip => STRIP_WIDTH,
             Self::Open(width) => width,
         }
-    }
-
-    pub fn is_open(self) -> bool {
-        matches!(self, Self::Open(_))
     }
 }
 
@@ -117,10 +97,6 @@ impl PaneLayout {
             PaneTab::Properties => self.properties = column,
         }
     }
-
-    pub fn width(&self) -> f32 {
-        self.chat.width() + self.properties.width()
-    }
 }
 
 /// The pane as the object page last published it, and the persisted
@@ -135,18 +111,12 @@ pub struct PaneState {
     pub chat_width: f32,
     pub props_width: f32,
     /// The column expanded last: it keeps its place when the window has
-    /// room for one only, and Escape collapses it first.
+    /// room for one only.
     pub last: PaneTab,
-    /// Phone: the full-screen sheet is up (each object opens without it).
-    pub sheet: bool,
     /// The open object has a pane.
     pub available: bool,
     /// The open object has a discussion: the pane has a Chat part.
     pub chat: bool,
-    /// Chat messages in the object's discussion (header badge).
-    pub count: usize,
-    /// Conversations (threads + the discussion).
-    pub conv_count: usize,
 }
 
 impl PaneState {
@@ -163,11 +133,8 @@ impl PaneState {
             chat_width: width(CHAT_WIDTH_KEY, DEFAULT_WIDTH),
             props_width: width(PROPS_WIDTH_KEY, DEFAULT_PROPS_WIDTH),
             last: PaneTab::Chat,
-            sheet: false,
             available: false,
             chat: false,
-            count: 0,
-            conv_count: 0,
         }
     }
 
@@ -188,15 +155,6 @@ impl PaneState {
     /// The pane has this part for the open object.
     pub fn has(&self, tab: PaneTab) -> bool {
         self.available && (tab == PaneTab::Properties || self.chat)
-    }
-
-    /// The part the header's pane button opens: Chat, else Properties.
-    pub fn primary(&self) -> PaneTab {
-        if self.chat {
-            PaneTab::Chat
-        } else {
-            PaneTab::Properties
-        }
     }
 
     /// Expand (or collapse) a desktop column; expanding makes it [`Self::last`].
@@ -228,29 +186,10 @@ impl PaneState {
             .any(|tab| self.has(tab) && self.is_open(tab))
     }
 
-    /// Escape on a desktop: collapse the column expanded last if it is open,
-    /// else the other one.
-    pub fn collapse_last(&mut self, ui: &mut UiState) {
-        let last = self.last;
-        if let Some(tab) = [last, last.other()]
-            .into_iter()
-            .find(|tab| self.has(*tab) && self.is_open(*tab))
-        {
-            self.set_open(tab, false, ui);
-        }
-    }
-
-    /// The phone's sheet.
-    pub fn set_sheet(&mut self, open: bool) {
-        self.sheet = open;
-    }
-
     /// Published by the object page for the object it shows.
-    pub fn publish(&mut self, available: bool, chat: bool, count: usize, conv_count: usize) {
+    pub fn publish(&mut self, available: bool, chat: bool) {
         self.available = available;
         self.chat = chat;
-        self.count = count;
-        self.conv_count = conv_count;
     }
 
     /// A column's width while a resizer drags (see [`Self::save_width`]).
@@ -340,11 +279,8 @@ mod tests {
             chat_width: 380.,
             props_width: 320.,
             last: PaneTab::Chat,
-            sheet: false,
             available: true,
             chat: true,
-            count: 0,
-            conv_count: 0,
         }
     }
 
@@ -374,7 +310,6 @@ mod tests {
         // The one expanded last keeps all it can; the other gets the rest.
         assert_eq!(layout.chat, Column::Open(1400. - PAGE_MIN - MIN_WIDTH));
         assert_eq!(layout.properties, Column::Open(MIN_WIDTH));
-        assert_eq!(layout.width(), 1400. - PAGE_MIN);
     }
 
     #[test]

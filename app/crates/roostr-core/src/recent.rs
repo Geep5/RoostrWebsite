@@ -1,4 +1,4 @@
-//! Objects this device opened, most recent first (`src/lib/recent-opened.ts`).
+//! Objects this device opened, most recent first.
 //! Device-local on purpose: kept in [`UiState`], never synced.
 
 use std::collections::HashMap;

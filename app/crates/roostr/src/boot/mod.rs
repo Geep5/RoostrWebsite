@@ -102,7 +102,7 @@ pub(crate) fn register(s: &mut State, path: Option<String>) {
     s.slot::<Asked>().0 = path.map(|p| Route::parse(&p));
     s.on_poll(settle);
     // What was opened lately comes first where objects are looked up.
-    s.on_nav(|s, _| {
+    s.on_nav(|s| {
         if let Route::Object(id) = s.nav.route().clone() {
             roostr_core::recent::mark_opened(&id, s);
         }

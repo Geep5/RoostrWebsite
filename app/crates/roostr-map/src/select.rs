@@ -88,7 +88,6 @@ impl Built {
         }
         Derived {
             any: sel.is_some(),
-            sel: sel.cloned(),
             sel_type,
             sel_prop,
             sel_obj,
@@ -103,7 +102,6 @@ impl Built {
 pub struct Derived {
     /// Something is hovered or pinned (`!!sel`).
     pub any: bool,
-    pub sel: Option<Sel>,
     pub sel_type: Option<usize>,
     /// Index into `props`.
     pub sel_prop: Option<usize>,

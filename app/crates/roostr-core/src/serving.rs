@@ -1,4 +1,4 @@
-//! Per-object serving (`src/lib/serving.ts`): which machine's harness does the
+//! Per-object serving: which machine's harness does the
 //! work for an object. The engine owns the rule; native asks the daemon
 //! (`POST /api/serving`) instead of running the resolver in WASM, and this
 //! module turns the answer into copy.
@@ -29,9 +29,6 @@ pub struct Serving {
     /// Catalog keys of the machine skills the object's Skills need.
     #[serde(default)]
     pub skills: Vec<String>,
-    /// Machine ids that have every one of `skills` working, sorted.
-    #[serde(default)]
-    pub candidates: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -42,9 +39,6 @@ pub struct MachineRow {
     pub machine_id: String,
     pub name: String,
 }
-
-/// Type keys whose objects are never served by a machine on their own row.
-pub const UNSERVED_TYPES: &[&str] = &["channel", "machine", "agent", "relation", "type", "skill"];
 
 /// Catalog key → Skill object name, refreshed by every resolve.
 static SKILL_NAMES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);

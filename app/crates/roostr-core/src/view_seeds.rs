@@ -1,5 +1,5 @@
-//! What a saved view's filters say about anything made inside it
-//! (`src/lib/view-seeds.ts`): every equal / in / allIn filter on a property
+//! What a saved view's filters say about anything made inside it: every
+//! equal / in / allIn filter on a property
 //! becomes that property's value, so a record born in a filtered view
 //! satisfies the view.
 

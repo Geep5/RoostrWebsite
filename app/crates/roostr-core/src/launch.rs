@@ -12,14 +12,10 @@
 //!
 //! Either hand-over may add `&roostr-embed=1`: the panel frames a site's chat
 //! page (`/app/chat/<id>`) under its own header, so the page shows its
-//! messages and composer alone - no tab strip, back button or title
-//! ([`Embedded`]).
+//! messages and composer alone - no tab strip, back button or title.
 
 use percent_encoding::percent_decode_str;
 use serde_json::Value as Json;
-
-use crate::State;
-use crate::nav::Route;
 
 /// What the fragment starts with when it carries a session.
 pub const PAIR_FRAGMENT: &str = "#roostr-pair=";
@@ -100,16 +96,6 @@ pub fn embed_in_fragment(hash: &str) -> Option<bool> {
             .skip(1)
             .any(|param| param == EMBED_PARAM),
     )
-}
-
-/// Present (`s.put(Embedded)`) while Roostr Ext's side panel frames the app under its own
-/// header: the chat page (`/app/chat/<id>`) shows its messages and composer alone.
-pub struct Embedded;
-
-/// Whether the shown route is the chat page framed by Roostr Ext's side panel, whose header
-/// stands in for the app's tab strip, back button and title.
-pub fn chat_alone(s: &State) -> bool {
-    s.get::<Embedded>().is_some() && matches!(s.nav.route(), Route::Chat(_))
 }
 
 #[cfg(test)]

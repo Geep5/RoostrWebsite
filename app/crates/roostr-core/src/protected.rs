@@ -1,4 +1,4 @@
-//! Types, properties and tools the UI refuses to delete (`src/lib/protected.ts`):
+//! Types, properties and tools the UI refuses to delete:
 //! Roostr's own (`bundled`, `system`, `tool_builtin`) and any type/property a
 //! query, template or property in the same space depends on. UI-level only.
 

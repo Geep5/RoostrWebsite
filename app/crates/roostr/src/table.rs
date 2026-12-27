@@ -103,7 +103,7 @@ fn spec(id: &str, view: Shape, kind: DataViewKind, search: &str, s: &State) -> O
     let object = views_bar::shown(id, s)?;
     let relations = scoped_relations(s, &object);
     // The commits say when to ask again.
-    let input = ViewInput { updated_at: 0, ..ViewInput::new(&object, kind, search, &relations, s) };
+    let input = ViewInput::new(&object, kind, search, &relations, s);
     Some(Spec { input, view })
 }
 

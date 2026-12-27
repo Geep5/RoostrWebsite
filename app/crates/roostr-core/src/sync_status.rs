@@ -1,4 +1,4 @@
-//! The sync dot's words (`src/lib/sync-status.ts`).
+//! The sync dot's words.
 
 use crate::types::{SyncPhase, SyncStatus};
 

@@ -1,4 +1,4 @@
-//! Space join links (`src/lib/invite.ts`): a public, key-free URL naming the
+//! Space join links: a public, key-free URL naming the
 //! space, its owner and the relays to knock on. Blob is `r2.` +
 //! base64url(JSON), no padding.
 

@@ -1,9 +1,6 @@
 //! This identity's Nostr profile (name + avatar) through the local harness
-//! (`client-profile.ts` in local mode: `GET`/`POST /profile`), or, in replica
-//! mode, straight from the relays (`engine/profile.ts`). The last answer is
-//! kept in [`crate::State::profile`] so Settings and the rail avatar share it.
-
-use std::sync::Arc;
+//! (`GET`/`POST /profile`), or, in replica mode, straight from the relays. The
+//! last answer is kept in [`crate::State::profile`].
 
 use anyhow::{Result, anyhow};
 use roostr_rt::Task;
@@ -12,9 +9,8 @@ use serde_json::{Value as Json, json};
 
 use crate::State;
 use crate::harness::HarnessError;
-use crate::objects::{DataImage, data_url_image};
 
-/// A Nostr kind-0 profile (`Profile` in engine/profile.ts).
+/// A Nostr kind-0 profile.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Profile {
     #[serde(default)]
@@ -24,19 +20,13 @@ pub struct Profile {
     pub picture: Option<String>,
 }
 
-/// The last profile the harness answered, with its decoded avatar.
+/// The last profile the harness answered.
 #[derive(Default)]
 pub struct ProfileCache {
     profile: Option<Profile>,
-    avatar: Option<Arc<DataImage>>,
 }
 
 impl ProfileCache {
-    /// `None` before the first answer.
-    pub fn profile(&self) -> Option<&Profile> {
-        self.profile.as_ref()
-    }
-
     /// The display name, "" when unset.
     pub fn name(&self) -> &str {
         self.profile
@@ -52,16 +42,6 @@ impl ProfileCache {
             .and_then(|p| p.picture.as_deref())
             .unwrap_or("")
     }
-
-    /// The avatar's bytes, when it is a `data:image/` URL (load web URLs by address).
-    pub fn avatar(&self) -> Option<Arc<DataImage>> {
-        self.avatar.clone()
-    }
-}
-
-/// The profile as last fetched or saved, empty before the first answer.
-pub fn cached(s: &State) -> Profile {
-    s.profile.profile.clone().unwrap_or_default()
 }
 
 fn remember(path: &'static str, body: Option<Json>, s: &mut State) -> Task<Result<Profile>> {
@@ -89,11 +69,7 @@ fn remember(path: &'static str, body: Option<Json>, s: &mut State) -> Task<Resul
     s.rt.spawn(async move |cx| {
         let profile = request.await?;
         cx.update(|s| {
-            let cache = &mut s.profile;
-            if cache.profile.as_ref() != Some(&profile) {
-                cache.avatar = profile.picture.as_deref().and_then(data_url_image);
-                cache.profile = Some(profile.clone());
-            }
+            s.profile.profile = Some(profile.clone());
         });
         Ok(profile)
     })

@@ -1,11 +1,7 @@
-//! Device-local UI state: the native counterpart of the web app's
-//! `localStorage` keys (`rail-width`, `side-width`, `nav-hidden`,
-//! `section-collapsed`, `glon.channel`, `roostr.tabs.spaces`, `disc-drawer-w`,
-//! `pane-props-w`, `pane-chat-open`, ...). One JSON object in the platform
-//! config dir, rewritten on every change. Never synced.
-//!
-//! In the browser the object lives in `localStorage` under its own key
-//! ([`WEB_KEY`]), apart from the Svelte app's keys on the same origin.
+//! Device-local UI state (`side-width`, `section-collapsed`, `glon.channel`,
+//! `roostr.tabs.spaces`, `disc-drawer-w`, ...). One JSON object in the
+//! platform config dir, rewritten on every change; in the browser it lives in
+//! `localStorage` under [`WEB_KEY`]. Never synced.
 
 #[cfg(not(target_family = "wasm"))]
 use std::path::PathBuf;
@@ -14,7 +10,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value as Json};
 
-/// The `localStorage` key of the browser build's UI state.
+/// The `localStorage` key of the browser build's UI state. An old name kept: it is what
+/// people's browsers hold.
 #[cfg(target_family = "wasm")]
 pub const WEB_KEY: &str = "roostr-gpui.ui-state";
 
@@ -97,8 +94,8 @@ impl UiState {
         }
     }
 
-    /// The colour theme the person picked in Settings (`"dark"`, `"light"` or `"system"`;
-    /// roostr-ui's `ThemePref::from_name` reads it). `"dark"`, today's look, until one is picked.
+    /// The colour theme the person picked in Settings (`"dark"`, `"light"` or `"system"`);
+    /// `"dark"` until one is picked.
     pub fn theme_name(&self) -> &str {
         self.values
             .get(THEME_KEY)
@@ -111,8 +108,8 @@ impl UiState {
         self.set(THEME_KEY, &name);
     }
 
-    /// The UI font the person picked in Settings (roostr-ui's `UiFont::from_name` reads it);
-    /// empty until one is picked, which reads as the default.
+    /// The UI font the person picked in Settings; empty until one is picked, which reads as
+    /// the default.
     pub fn font_name(&self) -> &str {
         self.values
             .get(FONT_KEY)

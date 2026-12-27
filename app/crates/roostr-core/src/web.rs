@@ -1,8 +1,8 @@
-//! The browser transport (`src/lib/local-transport.ts`): a tab on
+//! The browser transport: a tab on
 //! roostr.space (or a localhost dev server) pairs with the daemon on the
 //! visitor's own computer by its one-use code or by signing the harness's
 //! challenge with the vault owner key, keeps the session in
-//! `localStorage` (`roostr-local-pairing`, shared with the Svelte app), and
+//! `localStorage` (`roostr-local-pairing`), and
 //! sends it as `Authorization: Bearer` to the daemon and the harness; the
 //! browser adds the page's `Origin`, which the session is bound to. Any 401
 //! drops the session. The commit stream is a streamed `fetch` (EventSource
@@ -34,7 +34,7 @@ use roostr_rt::{BoxFuture, BoxStream};
 /// The daemon on the visitor's computer.
 pub const LOCAL_API: &str = "http://127.0.0.1:7333";
 /// Its harness.
-pub const HARNESS_API: &str = crate::harness::DEFAULT_HARNESS;
+const HARNESS_API: &str = crate::harness::DEFAULT_HARNESS;
 const SESSION_KEY: &str = "roostr-local-pairing";
 
 // ------------------------------------------------------------------- fetch
@@ -285,13 +285,12 @@ pub async fn pair(code: &str) -> Result<PairedSession> {
 }
 
 /// `localStorage` key of the Nostr secret key (hex) a browser tab of this
-/// origin signs in with (`src/lib/engine/keys.ts`), shared with the hosted
-/// Svelte app at roostr.space/app.
+/// origin signs in with.
 const KEY_STORAGE: &str = "roostr-key";
 /// NIP-98 HTTP auth: the harness accepts exactly this kind for owner pairing.
 const OWNER_PAIR_KIND: u32 = 27235;
 
-/// An nsec1… or 64-hex secret key (`parseKey`), with the Svelte app's error.
+/// An nsec1… or 64-hex secret key.
 pub fn parse_key(input: &str) -> Result<roostr_nostr::Keys> {
     roostr_nostr::Keys::parse(input.trim())
         .map_err(|_| anyhow!("invalid key: expected nsec1… or 64 hex chars"))
@@ -606,7 +605,8 @@ impl Drop for AbortOnDrop {
 // ------------------------------------------------------------------ bridge
 
 /// `sessionStorage` flag: this framed tab was opened in bridge mode, so a
-/// reload (whose address no longer carries the fragment) stays in it.
+/// reload (whose address no longer carries the fragment) stays in it. The
+/// `roostr-gpui.*` keys keep their old name: open tabs hold them.
 const BRIDGE_FLAG: &str = "roostr-gpui.bridge";
 
 /// Take `#roostr-bridge=1` ([`crate::launch`]) out of the address, keeping
@@ -654,9 +654,9 @@ fn framed(window: &web_sys::Window) -> bool {
 const EMBED_FLAG: &str = "roostr-gpui.embed";
 
 /// Whether Roostr Ext's side panel frames this page under its own header
-/// ([`crate::launch::Embedded`]): its hand-over asked for it, or - a reload,
-/// whose address carries no hand-over - the last one in this tab's session
-/// did. Read before the hand-over is taken out of the address.
+/// ([`crate::launch`]): its hand-over asked for it, or - a reload, whose
+/// address carries no hand-over - the last one in this tab's session did.
+/// Read before the hand-over is taken out of the address.
 pub fn embedded() -> bool {
     let Some(window) = web_sys::window() else {
         return false;

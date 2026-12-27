@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use roostr_core::filters::{engine_rule, quick_needs_value};
+use roostr_core::filters::engine_rule;
 use roostr_core::{Fields, RelationDef, Value, views};
 
 /// An enum stored by a word: `ALL` its values in the order they are offered, `id` the word, and
@@ -115,8 +115,6 @@ impl Col {
 
 pub const DEFAULT_WIDTH: f32 = 150.;
 pub const MIN_WIDTH: f32 = 60.;
-/// Name's share when it has no width of its own.
-pub const NAME_MIN_WIDTH: f32 = 180.;
 /// Anytype default grid columns for a fresh view.
 const DEFAULT_COLUMNS: &[&str] = &["type", "updatedAt"];
 
@@ -254,11 +252,6 @@ fn parse_col(item: &Value) -> Option<Col> {
     })
 }
 
-/// The columns shown (`viewRelations`), defaults for a fresh view.
-pub fn stored_columns(fields: &Fields) -> Vec<Col> {
-    all_columns(fields).into_iter().filter(|c| c.visible).collect()
-}
-
 /// The Name column, which always comes first: its width (0: its own share), whether a card says
 /// it (a table always does), its formula and side.
 pub fn name_column(fields: &Fields) -> Col {
@@ -275,22 +268,12 @@ pub fn name_column(fields: &Fields) -> Col {
     col
 }
 
-/// The Name column's persisted width; `None` = auto.
-pub fn stored_name_width(fields: &Fields) -> Option<f32> {
-    Some(name_column(fields).width).filter(|w| *w > 0.)
-}
-
 /// What a card says of its record, hidden properties too: only what was chosen for it, with no
 /// usual columns (nor an old table's list of bare names).
 pub fn card_columns(fields: &Fields) -> Vec<Col> {
     let stored = fields.get("viewRelations").map(Value::items).unwrap_or_default();
     let chosen = stored.iter().filter(|i| i.entries().is_some());
     chosen.filter_map(parse_col).filter(|c| c.key != "name").collect()
-}
-
-/// The visible relation keys a gallery card shows ([`card_columns`]).
-pub fn visible_keys(fields: &Fields) -> Vec<String> {
-    card_columns(fields).into_iter().filter(|c| c.visible).map(|c| c.key).collect()
 }
 
 /// `cols` and the Name column as `viewRelations`.
@@ -312,16 +295,6 @@ pub fn columns_value(cols: &[Col], name: &Col) -> Value {
     let plain = Col { width: 0., ..Col::new("name") };
     let name = Some(name).filter(|n| **n != plain);
     Value::values(cols.iter().chain(name).map(item).collect())
-}
-
-/// `cols` with the visible ones in `order`, those it doesn't name after them; the hidden ones
-/// stay where they are.
-pub fn with_order(cols: Vec<Col>, order: &[String]) -> Vec<Col> {
-    let slots: Vec<bool> = cols.iter().map(|c| c.visible).collect();
-    let (mut shown, hidden): (Vec<Col>, Vec<Col>) = cols.into_iter().partition(|c| c.visible);
-    shown.sort_by_key(|c| order.iter().position(|k| *k == c.key).unwrap_or(usize::MAX));
-    let (mut shown, mut hidden) = (shown.into_iter(), hidden.into_iter());
-    slots.into_iter().filter_map(|visible| if visible { shown.next() } else { hidden.next() }).collect()
 }
 
 /// `cols` with `key` shown or hidden; one the view doesn't have yet goes last.
@@ -406,13 +379,7 @@ pub struct ConditionDef {
     pub id: &'static str,
     /// The quick option it starts with (`""` = none).
     pub quick: &'static str,
-    /// The menu row's label in [`flat_conditions_for`].
-    pub label: &'static str,
-    /// The condition button's label once chosen there (the value follows it).
-    pub chip: &'static str,
-    /// Text after the value field there (`days ago`).
-    pub unit: &'static str,
-    /// Whether it compares with something; see [`needs_value`] for a rule.
+    /// Whether it compares with something.
     pub needs_value: bool,
     /// What Anytype calls it.
     pub name: &'static str,
@@ -420,17 +387,8 @@ pub struct ConditionDef {
     pub short: &'static str,
 }
 
-impl ConditionDef {
-    /// Is this the condition `f` stores? A date stored without a quick option is a date chosen.
-    pub fn matches(&self, f: &FilterRule) -> bool {
-        self.id == f.condition
-            && (self.quick == f.quick_option || (self.quick == EXACT_DATE && f.quick_option.is_empty()))
-    }
-}
-
 const fn c(
     id: &'static str,
-    label: &'static str,
     needs_value: bool,
     name: &'static str,
     short: &'static str,
@@ -438,9 +396,6 @@ const fn c(
     ConditionDef {
         id,
         quick: "",
-        label,
-        chip: label,
-        unit: "",
         needs_value,
         name,
         short,
@@ -453,97 +408,72 @@ pub const DAYS_AGO: &str = "numberOfDaysAgo";
 pub const EXACT_DATE: &str = "exactDate";
 
 /// A date's condition; `quick` is what it compares with until something else is chosen.
-const fn d(id: &'static str, quick: &'static str, label: &'static str, name: &'static str, short: &'static str) -> ConditionDef {
-    ConditionDef { quick, ..c(id, label, true, name, short) }
+const fn d(id: &'static str, quick: &'static str, name: &'static str, short: &'static str) -> ConditionDef {
+    ConditionDef { quick, ..c(id, true, name, short) }
 }
 
-/// A relative-date condition: `less` = before the start of the day N days
-/// ago, `greaterOrEqual` = within the last N days (`quick_option_range`).
-const fn days(
-    id: &'static str,
-    label: &'static str,
-    chip: &'static str,
-    unit: &'static str,
-) -> ConditionDef {
-    ConditionDef {
-        chip,
-        unit,
-        ..d(id, DAYS_AGO, label, label, "")
-    }
-}
-
-const EMPTY: ConditionDef = c("empty", "is empty", false, "Is empty", "Is empty");
-const NOT_EMPTY: ConditionDef = c("notEmpty", "is not empty", false, "Is not empty", "isn't empty");
+const EMPTY: ConditionDef = c("empty", false, "Is empty", "Is empty");
+const NOT_EMPTY: ConditionDef = c("notEmpty", false, "Is not empty", "isn't empty");
 const TEXT_CONDITIONS: &[ConditionDef] = &[
-    c("like", "contains", true, "Contains", ""),
-    c("notLike", "doesn't contain", true, "Doesn't contain", "Not"),
-    c("equal", "is", true, "Is", "Is"),
-    c("notEqual", "is not", true, "Is not", "Is not"),
-    c("in", "is any of", true, "Is any of", "Is any of"),
-    c("notIn", "is none of", true, "Is none of", "Is none of"),
+    c("like", true, "Contains", ""),
+    c("notLike", true, "Doesn't contain", "Not"),
+    c("equal", true, "Is", "Is"),
+    c("notEqual", true, "Is not", "Is not"),
+    c("in", true, "Is any of", "Is any of"),
+    c("notIn", true, "Is none of", "Is none of"),
     EMPTY,
     NOT_EMPTY,
 ];
 const NUMBER_CONDITIONS: &[ConditionDef] = &[
-    c("equal", "=", true, "=", "="),
-    c("notEqual", "≠", true, "≠", "≠"),
-    c("greater", ">", true, ">", ">"),
-    c("less", "<", true, "<", "<"),
-    c("greaterOrEqual", "≥", true, "≥", "≥"),
-    c("lessOrEqual", "≤", true, "≤", "≤"),
+    c("equal", true, "=", "="),
+    c("notEqual", true, "≠", "≠"),
+    c("greater", true, ">", ">"),
+    c("less", true, "<", "<"),
+    c("greaterOrEqual", true, "≥", "≥"),
+    c("lessOrEqual", true, "≤", "≤"),
     EMPTY,
     NOT_EMPTY,
 ];
 /// Dates (and Created / Updated): each but the last two with a quick option.
 const DATE_CONDITIONS: &[ConditionDef] = &[
-    d("equal", EXACT_DATE, "=", "Is", ""),
-    d("notEqual", EXACT_DATE, "≠", "Is not", "Not"),
-    d("greater", EXACT_DATE, ">", "Is after", "After"),
-    d("less", EXACT_DATE, "<", "Is before", "Before"),
-    d("greaterOrEqual", EXACT_DATE, "≥", "Is on or after", "From"),
-    d("lessOrEqual", EXACT_DATE, "≤", "Is on or before", "Until"),
-    d("in", "today", "is within", "Is within", ""),
+    d("equal", EXACT_DATE, "Is", ""),
+    d("notEqual", EXACT_DATE, "Is not", "Not"),
+    d("greater", EXACT_DATE, "Is after", "After"),
+    d("less", EXACT_DATE, "Is before", "Before"),
+    d("greaterOrEqual", EXACT_DATE, "Is on or after", "From"),
+    d("lessOrEqual", EXACT_DATE, "Is on or before", "Until"),
+    d("in", "today", "Is within", ""),
     EMPTY,
     NOT_EMPTY,
 ];
-/// Conditions of dates that count days, for the menus without a choice of quick option.
-const DAY_CONDITIONS: &[ConditionDef] = &[
-    days("less", "is more than … days ago", "more than", "days ago"),
-    days(
-        "greaterOrEqual",
-        "is within the last … days",
-        "within the last",
-        "days",
-    ),
-];
 const SELECT_CONDITIONS: &[ConditionDef] = &[
-    c("in", "has any of", true, "Contains any", ""),
-    c("allIn", "has all of", true, "Contains all", "All"),
-    c("exactIn", "is exactly", true, "Is exactly", "Exactly"),
-    c("notIn", "has none of", true, "Doesn't contain", "Not"),
+    c("in", true, "Contains any", ""),
+    c("allIn", true, "Contains all", "All"),
+    c("exactIn", true, "Is exactly", "Exactly"),
+    c("notIn", true, "Doesn't contain", "Not"),
     EMPTY,
     NOT_EMPTY,
 ];
 /// Links: which objects it holds (by id), or whether it holds any.
 const OBJECT_CONDITIONS: &[ConditionDef] = &[
-    c("in", "has any of", true, "Contains any", ""),
-    c("allIn", "has all of", true, "Contains all", "All"),
-    c("notIn", "has none of", true, "Doesn't contain", "Not"),
+    c("in", true, "Contains any", ""),
+    c("allIn", true, "Contains all", "All"),
+    c("notIn", true, "Doesn't contain", "Not"),
     EMPTY,
     NOT_EMPTY,
 ];
 /// Repeat is a rule, not a value: the only question is whether there is one.
 const REPEAT_CONDITIONS: &[ConditionDef] = &[
-    c("notEmpty", "is recurring", false, "Is recurring", "Is recurring"),
-    c("empty", "is not recurring", false, "Is not recurring", "Is not recurring"),
+    c("notEmpty", false, "Is recurring", "Is recurring"),
+    c("empty", false, "Is not recurring", "Is not recurring"),
 ];
 const CHECKBOX_CONDITIONS: &[ConditionDef] = &[
-    c("equal", "is checked", false, "Is checked", "Is checked"),
-    c("notEqual", "is unchecked", false, "Is unchecked", "Is unchecked"),
+    c("equal", false, "Is checked", "Is checked"),
+    c("notEqual", false, "Is unchecked", "Is unchecked"),
 ];
 /// The serving resolver's reasons plus the two rolled-up states.
 const SERVING_CONDITIONS: &[ConditionDef] =
-    &[c("equal", "is", true, "Is", ""), c("notEqual", "is not", true, "Is not", "Not")];
+    &[c("equal", true, "Is", ""), c("notEqual", true, "Is not", "Not")];
 pub const SERVING_OPTIONS: &[&str] = &[
     "attention",
     "ok",
@@ -561,31 +491,29 @@ pub struct QuickDef {
     pub id: &'static str,
     /// What Anytype calls it.
     pub name: &'static str,
-    /// It takes a value: a number of days, or for [`EXACT_DATE`] the date.
-    pub needs_value: bool,
 }
 
-const fn q(id: &'static str, name: &'static str, needs_value: bool) -> QuickDef {
-    QuickDef { id, name, needs_value }
+const fn q(id: &'static str, name: &'static str) -> QuickDef {
+    QuickDef { id, name }
 }
 
 /// In Anytype's order: a day, a week, a month or a year, then a number of days and a date.
 const QUICK_OPTIONS: &[QuickDef; 15] = &[
-    q("today", "Today", false),
-    q("tomorrow", "Tomorrow", false),
-    q("yesterday", "Yesterday", false),
-    q("lastWeek", "Last week", false),
-    q("currentWeek", "Current week", false),
-    q("nextWeek", "Next week", false),
-    q("lastMonth", "Last month", false),
-    q("currentMonth", "Current month", false),
-    q("nextMonth", "Next month", false),
-    q("lastYear", "Last year", false),
-    q("currentYear", "Current year", false),
-    q("nextYear", "Next year", false),
-    q(DAYS_AGO, "Number of days ago", true),
-    q("numberOfDaysNow", "Number of days from now", true),
-    q(EXACT_DATE, "Exact date", true),
+    q("today", "Today"),
+    q("tomorrow", "Tomorrow"),
+    q("yesterday", "Yesterday"),
+    q("lastWeek", "Last week"),
+    q("currentWeek", "Current week"),
+    q("nextWeek", "Next week"),
+    q("lastMonth", "Last month"),
+    q("currentMonth", "Current month"),
+    q("nextMonth", "Next month"),
+    q("lastYear", "Last year"),
+    q("currentYear", "Current year"),
+    q("nextYear", "Next year"),
+    q(DAYS_AGO, "Number of days ago"),
+    q("numberOfDaysNow", "Number of days from now"),
+    q(EXACT_DATE, "Exact date"),
 ];
 
 /// What the property `key` can be compared with under `condition`; nothing unless it is a date.
@@ -657,25 +585,6 @@ pub fn condition_of(relations: &[RelationDef], f: &FilterRule) -> Option<&'stati
     conditions_for(relations, &f.key).iter().find(|c| c.id == f.condition)
 }
 
-/// [`conditions_for`] with the day counts among a date's conditions, for a menu that doesn't
-/// ask for the quick option by itself.
-pub fn flat_conditions_for(relations: &[RelationDef], key: &str) -> Vec<&'static ConditionDef> {
-    let all = conditions_for(relations, key).iter();
-    if !is_date(relations, key) {
-        return all.collect();
-    }
-    let mut out: Vec<_> = all.filter(|c| c.id != "in").collect();
-    let at = out.len() - 2; // Before "is empty".
-    out.splice(at..at, DAY_CONDITIONS);
-    out
-}
-
-/// The [`flat_conditions_for`] entry of rule `f`.
-pub fn flat_condition_of(relations: &[RelationDef], f: &FilterRule) -> Option<&'static ConditionDef> {
-    let flat = flat_conditions_for(relations, &f.key).into_iter().find(|c| c.matches(f));
-    flat.or_else(|| condition_of(relations, f))
-}
-
 pub fn options_for(relations: &[RelationDef], key: &str) -> Vec<String> {
     if key == "serving" {
         return SERVING_OPTIONS.iter().map(|s| (*s).to_string()).collect();
@@ -691,12 +600,6 @@ pub fn option_color(relations: &[RelationDef], key: &str, text: &str) -> String 
         .and_then(|r| r.options.iter().find(|o| o.text == text))
         .map(|o| o.color.clone())
         .unwrap_or_default()
-}
-
-/// Whether rule `f` asks for a value beside its condition and quick option.
-pub fn needs_value(relations: &[RelationDef], f: &FilterRule) -> bool {
-    condition_of(relations, f).is_none_or(|c| c.needs_value)
-        && (!is_date(relations, &f.key) || quick_needs_value(&f.quick_option))
 }
 
 /// The options of every select, each in its own order: a view sorts by it.
@@ -748,35 +651,8 @@ pub fn label_of(relations: &[RelationDef], key: &str) -> String {
     }
 }
 
-/// A property choice as the menu shows it: its emoji, then its name.
-pub fn option_label(relations: &[RelationDef], key: &str) -> String {
-    let glyph = match key {
-        "type" => "▦".to_string(),
-        "createdAt" | "updatedAt" => "🗓️".to_string(),
-        "serving" => "🖥️".to_string(),
-        "repeat" => "↻".to_string(),
-        _ => find(relations, key)
-            .and_then(|r| r.icon_emoji.clone())
-            .unwrap_or_default(),
-    };
-    let label = label_of(relations, key);
-    if glyph.is_empty() {
-        label
-    } else {
-        format!("{glyph} {label}")
-    }
-}
-
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
-}
-
-/// A property a board can group by or a calendar can place records on.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ViewProp {
-    pub key: String,
-    pub name: String,
-    pub emoji: String,
 }
 
 /// Does `v` hold a value (QueryControls `hasValue`)?
@@ -829,44 +705,8 @@ mod tests {
         assert_eq!(sources(&fields), ["a", "b"]);
     }
 
-    /// Dates offer the relative rules beside the comparisons; plain numbers don't.
-    #[test]
-    fn dates_offer_relative_days() {
-        let rule = FilterRule {
-            key: "updatedAt".into(),
-            condition: "less".into(),
-            quick_option: DAYS_AGO.into(),
-            value: vec!["30".into()],
-            ..FilterRule::default()
-        };
-        assert_eq!(flat_condition_of(&[], &rule).map(|c| c.chip), Some("more than"));
-        let absolute = FilterRule {
-            quick_option: String::new(),
-            ..rule
-        };
-        assert_eq!(flat_condition_of(&[], &absolute).map(|c| c.label), Some("<"));
-        let num = RelationDef {
-            key: "n".into(),
-            format: "number".into(),
-            ..RelationDef::default()
-        };
-        assert!(
-            conditions_for(&[num], "n")
-                .iter()
-                .all(|c| c.quick.is_empty())
-        );
-    }
-
     fn stored(cols: &[Col], name: &Col) -> Fields {
         Fields::from([("viewRelations".to_owned(), columns_value(cols, name))])
-    }
-
-    #[test]
-    fn columns_skip_name_entry() {
-        let status = Col { width: 130., ..Col::new("status") };
-        let fields = stored(std::slice::from_ref(&status), &Col { width: 260., ..Col::new("name") });
-        assert_eq!(stored_columns(&fields), [status]);
-        assert_eq!(stored_name_width(&fields), Some(260.));
     }
 
     /// What the harness and older apps read (`key` of each entry) are the columns shown.
@@ -880,22 +720,12 @@ mod tests {
         assert_eq!(name_column(&fields), name);
         let keys: Vec<&str> = fields["viewRelations"].items().iter().filter_map(|i| entry_str(i.entries()?, "key")).collect();
         assert_eq!(keys, ["status", "due"]);
-        assert_eq!(visible_keys(&fields), ["status", "due"]);
         let shown = with_shown(cols.to_vec(), "cost", true);
         assert_eq!(shown[1], Col { visible: true, ..hidden }, "back where it was, as it was");
         // Nothing left to show isn't a view without columns of its own.
         let fields = stored(&[Col { visible: false, ..Col::new("status") }], &Col { width: 0., ..Col::new("name") });
-        assert!(stored_columns(&fields).is_empty());
-        assert_eq!(stored_columns(&Fields::new()), [Col::new("type"), Col::new("updatedAt")]);
-    }
-
-    #[test]
-    fn columns_are_put_in_order_around_the_hidden_ones() {
-        let col = |key: &str, visible| Col { visible, ..Col::new(key) };
-        let cols = vec![col("a", true), col("b", false), col("c", true), col("d", true)];
-        let order = ["d".to_owned(), "a".to_owned()];
-        let keys: Vec<String> = with_order(cols, &order).into_iter().map(|c| c.key).collect();
-        assert_eq!(keys, ["d", "b", "a", "c"]);
+        assert!(all_columns(&fields).iter().all(|c| !c.visible));
+        assert_eq!(all_columns(&Fields::new()), [Col::new("type"), Col::new("updatedAt")]);
     }
 
     fn rel(key: &str, format: &str) -> RelationDef {
@@ -948,10 +778,6 @@ mod tests {
         assert_eq!(names[..4], ["Is", "Is not", "Is after", "Is before"]);
         let new = FilterRule::of(&relations, "due".into());
         assert_eq!((new.condition.as_str(), new.quick_option.as_str()), ("equal", EXACT_DATE));
-        assert!(needs_value(&relations, &new));
-        assert!(!needs_value(&relations, &rule("due", "less", "lastWeek", &[])));
-        // Every range offered is one the engine knows, by the name it knows it by.
-        assert!(QUICK_OPTIONS.iter().all(|q| q.needs_value == quick_needs_value(q.id)));
         let old = rule("due", "less", "", &["1"]);
         assert_eq!(quick_of(&old).map(|q| q.id), Some(EXACT_DATE));
     }

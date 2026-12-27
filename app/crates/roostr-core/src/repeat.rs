@@ -1,4 +1,4 @@
-//! Words for a recurring object's rule (`src/lib/repeat.ts`), shared by the
+//! Words for a recurring object's rule, shared by the
 //! Repeat editor and the table's Repeat column ("Every week on Wed at 9:00 AM").
 //! The engine owns the rule and the occurrence math. Dates are local time,
 //! formatted like the web's en-US locale.
@@ -8,7 +8,6 @@ use chrono::{Datelike, Local, NaiveDate, NaiveTime, TimeZone, Timelike};
 use crate::types::{Repeat, RepeatFreq};
 
 pub const DAY: i64 = 86_400_000;
-pub const MIN: i64 = 60_000;
 pub const DAY_MINUTES: u32 = 1440;
 pub const WD: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 pub const ORD: [&str; 6] = ["", "1st", "2nd", "3rd", "4th", "last"];

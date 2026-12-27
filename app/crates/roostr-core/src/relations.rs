@@ -1,5 +1,5 @@
-//! Shared property/relation helpers (`src/lib/relations.ts`): reserved keys,
-//! creatable formats, per-format empty values, and create-from-scratch.
+//! Shared property/relation helpers: reserved keys, per-format empty values,
+//! and create-from-scratch.
 
 use anyhow::Result;
 use roostr_rt::Task;
@@ -29,21 +29,6 @@ pub const RESERVED_KEYS: &[&str] = &[
 pub fn is_reserved_key(key: &str) -> bool {
     RESERVED_KEYS.contains(&key) || crate::views::SETTINGS.contains(&key)
 }
-
-/// Creatable formats (Anytype RelationType minus File/Icon/Relations).
-pub const CREATABLE_FORMATS: &[&str] = &[
-    "shorttext",
-    "longtext",
-    "number",
-    "status",
-    "tag",
-    "date",
-    "checkbox",
-    "url",
-    "email",
-    "phone",
-    "object",
-];
 
 /// What a property can hold, in the order it is offered, and what each is called.
 pub const FORMAT_NAMES: &[(&str, &str)] = &[
