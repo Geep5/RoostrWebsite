@@ -570,9 +570,9 @@ fn columns(id: String, room: Signal<f32>) -> impl IntoElement {
     let messages = chat::count(&id);
     effect(move || {
         let talks = talks.get();
-        later(move |s| s.pane.publish(true, talks, 0, 0));
+        later(move |s| s.pane.publish(true, talks));
     });
-    cleanup(|| act(|s| s.pane.publish(false, false, 0, 0)));
+    cleanup(|| act(|s| s.pane.publish(false, false)));
     find::properties(&id);
     let layout = computed(move || {
         if crowded() {

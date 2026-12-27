@@ -595,6 +595,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cast"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
+
+[[package]]
 name = "castaway"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2645,19 +2651,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "mime"
-version = "0.3.18"
+name = "minicov"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
-
-[[package]]
-name = "mime_guess"
-version = "2.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
+checksum = "4869b6a491569605d66d3952bcdf03df789e5b536e5f0cf7758a7f08a55ae24d"
 dependencies = [
- "mime",
- "unicase",
+ "cc",
+ "walkdir",
 ]
 
 [[package]]
@@ -2991,6 +2991,15 @@ dependencies = [
  "regex",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "nu-ansi-term"
+version = "0.50.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3398,6 +3407,12 @@ dependencies = [
  "cc",
  "pkg-config",
 ]
+
+[[package]]
+name = "oorandom"
+version = "11.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
 
 [[package]]
 name = "opaque-debug"
@@ -4280,7 +4295,6 @@ dependencies = [
  "chrono",
  "dirs",
  "image",
- "log",
  "roostr-core",
  "roostr-rt",
  "serde",
@@ -4310,7 +4324,6 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "dirs",
- "fancy-regex",
  "futures",
  "getrandom 0.2.17",
  "hex",
@@ -4318,11 +4331,9 @@ dependencies = [
  "log",
  "parking_lot",
  "percent-encoding",
- "regex",
  "roostr-direct",
  "roostr-nostr",
  "roostr-rt",
- "rust-embed",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4332,7 +4343,6 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "web-time",
 ]
 
 [[package]]
@@ -4344,6 +4354,7 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "log",
+ "parking_lot",
  "roostr-rt",
  "serde_json",
  "str0m",
@@ -4357,7 +4368,6 @@ dependencies = [
 name = "roostr-doc"
 version = "0.1.0"
 dependencies = [
- "percent-encoding",
  "regex",
  "roostr-core",
  "serde_json",
@@ -4370,6 +4380,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
+ "futures",
  "hmac 0.12.1",
  "js-sys",
  "miniz_oxide 0.8.9",
@@ -4378,6 +4389,7 @@ dependencies = [
  "sha2 0.10.9",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-bindgen-test",
  "web-sys",
 ]
 
@@ -4386,8 +4398,6 @@ name = "roostr-files"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chrono",
- "dirs",
  "hex",
  "log",
  "percent-encoding",
@@ -4540,12 +4550,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-io",
+ "async-net",
+ "async-tungstenite",
  "base64 0.22.1",
  "dirs",
  "futures",
  "gethostname",
  "hex",
- "js-sys",
  "libc",
  "log",
  "miniz_oxide 0.8.9",
@@ -4555,12 +4566,15 @@ dependencies = [
  "roostr-nostr",
  "roostr-replica-store",
  "roostr-rt",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-bindgen-test",
  "web-sys",
  "web-time",
 ]
@@ -4569,18 +4583,18 @@ dependencies = [
 name = "roostr-replica-store"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "blocking",
  "futures",
  "js-sys",
+ "log",
  "roostr-engine",
  "rusqlite",
- "serde",
  "serde_json",
- "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.21",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-bindgen-test",
  "web-sys",
 ]
 
@@ -4631,6 +4645,7 @@ dependencies = [
  "chrono",
  "futures",
  "log",
+ "parking_lot",
  "roostr-core",
  "roostr-rt",
  "serde_json",
@@ -4658,41 +4673,6 @@ dependencies = [
  "hashlink",
  "libsqlite3-sys",
  "smallvec",
-]
-
-[[package]]
-name = "rust-embed"
-version = "8.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e98f580cf7a2863aeb6827800283f52cbe6fb3f3bb7c1843783f903c16dcb8ad"
-dependencies = [
- "rust-embed-impl",
- "rust-embed-utils",
- "walkdir",
-]
-
-[[package]]
-name = "rust-embed-impl"
-version = "8.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a93e2f69cf224a6c7df7509aa5ba4a23f56828ee41b040e92ac8762371eb9ba7"
-dependencies = [
- "mime_guess",
- "proc-macro2",
- "quote",
- "rust-embed-utils",
- "syn 2.0.119",
- "walkdir",
-]
-
-[[package]]
-name = "rust-embed-utils"
-version = "8.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "915e33dccbe7deb2b8a342dc4c517503fe85e0230ddbae40a4fb0220493dad9b"
-dependencies = [
- "sha2 0.11.3",
- "walkdir",
 ]
 
 [[package]]
@@ -5438,6 +5418,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom 0.4.4",
+ "once_cell",
+ "rustix",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "tendril"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5803,12 +5796,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
-name = "unicase"
-version = "2.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
-
-[[package]]
 name = "unicode-bidi"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6107,6 +6094,44 @@ checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "wasm-bindgen-test"
+version = "0.3.80"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b4913c0ade07e01ab574b20d2741538f070efa12cb7a1a1e2d5df6ea41cf522"
+dependencies = [
+ "cast",
+ "js-sys",
+ "libm",
+ "minicov",
+ "nu-ansi-term",
+ "num-traits",
+ "oorandom",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test-macro",
+ "wasm-bindgen-test-shared",
+]
+
+[[package]]
+name = "wasm-bindgen-test-macro"
+version = "0.3.80"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "238071aa4c5b268e57d21018621a2e2403c29dd11c55dbdf790ed47fdb9241c0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "wasm-bindgen-test-shared"
+version = "0.2.130"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ab365ce29ba0232367502b2894556ae77a9c214d33dbf453fdba7f586905918"
 
 [[package]]
 name = "web-sys"

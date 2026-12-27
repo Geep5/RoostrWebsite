@@ -217,7 +217,9 @@ impl Met {
     /// `ids` went: one that comes back is new.
     pub(crate) fn gone<'a>(&self, ids: impl Iterator<Item = &'a String>) {
         if let Some(met) = self.ids.borrow_mut().as_mut() {
-            ids.for_each(|id| drop(met.remove(id)));
+            ids.for_each(|id| {
+                met.remove(id);
+            });
         }
     }
 
