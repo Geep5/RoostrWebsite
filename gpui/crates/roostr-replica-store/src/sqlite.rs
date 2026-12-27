@@ -192,7 +192,7 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn table_exists(tx: &Transaction<'_>, table: &str) -> Result<bool, StoreError> {
+fn table_exists(tx: &Connection, table: &str) -> Result<bool, StoreError> {
     Ok(tx
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -203,7 +203,7 @@ fn table_exists(tx: &Transaction<'_>, table: &str) -> Result<bool, StoreError> {
         .is_some())
 }
 
-fn has_column(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool, StoreError> {
+fn has_column(tx: &Connection, table: &str, column: &str) -> Result<bool, StoreError> {
     let mut info = tx.prepare(&format!("PRAGMA table_info({table})"))?;
     let names = info.query_map([], |row| row.get::<_, String>(1))?;
     for name in names {
@@ -991,6 +991,91 @@ impl ChangeStore for SqliteChangeStore {
                 None => Ok(()),
             }
         }))
+    }
+}
+
+/// The old protocol's tables.
+const LEGACY_TABLES: [&str; 6] = ["changes", "checkpoints", "bases", "held", "replay_cache", "meta"];
+
+impl LegacyStore for SqliteChangeStore {
+    fn legacy_objects(&self) -> StoreFuture<'_, Vec<String>> {
+        self.run(|connection| {
+            let mut selects = Vec::new();
+            for table in ["changes", "checkpoints", "bases"] {
+                if table_exists(connection, table)? {
+                    selects.push(format!("SELECT object_id FROM {table}"));
+                }
+            }
+            if selects.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut select = connection.prepare(&format!("{} ORDER BY object_id", selects.join(" UNION ")))?;
+            let ids = select.query_map([], |row| row.get(0))?;
+            Ok(ids.collect::<Result<_, _>>()?)
+        })
+    }
+
+    fn legacy_object(&self, object_id: String) -> StoreFuture<'_, LegacyObject> {
+        self.run(move |connection| {
+            let tx = connection.transaction()?;
+            let changes = tx
+                .prepare_cached("SELECT id, json FROM changes WHERE object_id = ? AND rebased = 0 ORDER BY seq")?
+                .query_map([&object_id], |row| {
+                    Ok(LegacyChange {
+                        id: row.get(0)?,
+                        json: row.get(1)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            let bases = tx
+                .prepare_cached("SELECT hash, epoch, created_at, prev_base, bytes FROM bases WHERE object_id = ?")?
+                .query_map([&object_id], |row| {
+                    Ok(LegacyBase {
+                        hash: row.get(0)?,
+                        epoch: row.get(1)?,
+                        created_at: row.get(2)?,
+                        prev_base: row.get(3)?,
+                        bytes: row.get(4)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            let checkpoint = tx
+                .prepare_cached("SELECT bytes FROM checkpoints WHERE object_id = ?")?
+                .query_row([&object_id], |row| row.get(0))
+                .optional()?;
+            Ok(LegacyObject {
+                changes,
+                bases,
+                checkpoint,
+            })
+        })
+    }
+
+    fn legacy_unsent(&self) -> StoreFuture<'_, HashSet<String>> {
+        self.run(|connection| {
+            // ';' sorts right after ':': the key ranges of both prefixes.
+            let keys = connection
+                .prepare(
+                    "SELECT key FROM meta WHERE (key >= 'pending:' AND key < 'pending;')
+                        OR (key >= 'published:' AND key < 'published;')",
+                )?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(legacy::unsent(keys.iter().map(String::as_str)))
+        })
+    }
+
+    fn drop_legacy(&self) -> StoreFuture<'_, ()> {
+        self.run(|connection| {
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            for table in LEGACY_TABLES {
+                tx.execute_batch(&format!("DROP TABLE IF EXISTS {table}"))?;
+            }
+            tx.commit()?;
+            // Most of the file on a device that held a whole vault.
+            connection.execute_batch("VACUUM")?;
+            Ok(())
+        })
     }
 }
 

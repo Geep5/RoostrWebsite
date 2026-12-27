@@ -35,6 +35,7 @@ pub fn open() -> anyhow::Result<ReplicaBackend> {
     let backend = ReplicaBackend::new(ReplicaParts {
         engine: roostr_engine::Engine::native().map_err(|error| anyhow::anyhow!("{error}"))?,
         store: store.clone(),
+        legacy: Some(store.clone()),
         kv: Arc::new(kv),
         label: "this device's replica".into(),
     })

@@ -26,7 +26,7 @@
 //! engine's `record` `patch` action (the daemon's commit), kept in the
 //! journal until a relay accepts them.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -52,11 +52,14 @@ use roostr_engine::record::{
 use roostr_nostr::relay::SubscriptionItem;
 use roostr_nostr::{Event, EventTemplate, Filter, Keys, Relay, nip44};
 use roostr_replica_store::{JournalItem, RecordBatch, RecordStore};
+use roostr_rt::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 
 use crate::{MaybeSend, MaybeSync, rt};
+
+pub mod upgrade;
 
 /// Kind of a patch event.
 pub const PATCH_KIND: u32 = 1081;
@@ -623,13 +626,32 @@ impl Records {
         let held: HashMap<String, Vec<u8>> = self.store.records().await?.into_iter().collect();
         let mut batch = RecordBatch::default();
         let mut touched = Vec::new();
+        let mine = self.cursor(stream).await?;
+        let mut old = match mine {
+            None => self.old_copies().await?,
+            Some(_) => None,
+        };
+        if let (Some(old), Some(space)) = (&mut old, &stream.space_id) {
+            let packed: HashSet<&str> = records.iter().map(|r| r.object_id.as_str()).collect();
+            for (id, bytes) in held.iter().filter(|(id, _)| !packed.contains(id.as_str())) {
+                if record_decode(bytes).is_some_and(|record| old.gone(&record, space)) {
+                    touched.push(id.clone());
+                    batch.remove.push(id.clone());
+                }
+            }
+        }
         {
             let mut clock = self.hlc.lock();
             for record in records {
                 for entry in record.kind.iter().chain(&record.deleted).chain(&record.fields).chain(&record.blocks).chain(&record.messages) {
                     clock.last = clock.last.max(entry.stamp.time);
                 }
+                let replaced = match &mut old {
+                    Some(old) => old.replace(&record)?,
+                    None => None,
+                };
                 let merged = match held.get(&record.object_id).and_then(|bytes| record_decode(bytes)) {
+                    _ if replaced.is_some() => replaced.unwrap_or_default(),
                     Some(local) => record_merge(&local, &record).map_err(|e| anyhow!("{e}"))?,
                     None => record,
                 };
@@ -640,9 +662,11 @@ impl Records {
                 }
             }
         }
-        let mine = self.cursor(stream).await?;
         if mine.is_none_or(|mine| mine < cursor) {
             batch.meta.push((stream.cursor_key(), Some(cursor.to_string())));
+        }
+        if let Some(old) = old {
+            batch.meta.push(old.meta()?);
         }
         batch.meta.push(self.clock_meta());
         self.store.write_records(batch).await?;
@@ -750,6 +774,10 @@ pub trait RecordHost: MaybeSend + MaybeSync {
     fn on_records(&self, ids: Vec<String>);
     /// The shared space a write to `object_id` goes to (`None`: personal).
     fn space_of(&self, object_id: &str) -> Option<String>;
+    /// Those of `ids` the account's vanish ledger says are gone, or whose space is.
+    fn vanished(&self, _ids: Vec<String>) -> BoxFuture<Result<HashSet<String>>> {
+        Box::pin(async { Ok(HashSet::new()) })
+    }
     /// Where loading stands, for the "Loading your vault…" line.
     fn on_status(&self, _status: crate::sync::SyncStatus) {}
 }
@@ -781,6 +809,9 @@ struct SyncInner {
     /// This device has loaded the vault before (a stream has a cursor, or a start finished):
     /// later catch-ups and errors then don't read as the first load.
     loaded: AtomicBool,
+    /// Every stream was caught up with since this sync started: what the
+    /// upgrade held back can be judged and sent.
+    caught_up: AtomicBool,
     /// Bumped by every (re)subscription: an older live loop ends.
     generation: AtomicU64,
     resuming: Mutex<Resuming>,
@@ -805,6 +836,7 @@ impl RecordSync {
                 stopped: AtomicBool::new(false),
                 started: AtomicBool::new(false),
                 loaded: AtomicBool::new(false),
+                caught_up: AtomicBool::new(false),
                 generation: AtomicU64::new(0),
                 resuming: Mutex::new(Resuming::No),
                 stream_lock: AsyncMutex::new(()),
@@ -918,6 +950,7 @@ impl RecordSync {
                 return Err(error);
             }
         }
+        self.inner.caught_up.store(true, Ordering::Relaxed);
         self.inner.publish_journal().await?;
         self.inner.loaded.store(true, Ordering::Relaxed);
         self.inner.up_to_date();
@@ -1233,8 +1266,22 @@ impl SyncInner {
         if self.relays.is_empty() {
             return Ok(0);
         }
+        let release = self.caught_up.load(Ordering::Relaxed);
+        let gone = if release { self.gone(&journal).await? } else { HashSet::new() };
         let mut sent = 0;
         for item in journal {
+            if upgrade::is_held(&item.key) {
+                if !release {
+                    continue;
+                }
+                if gone.contains(&item.object_id) {
+                    log::info!("[records] {} is gone: its unsent old edit is dropped", item.object_id);
+                    self.records.store().remove_journal(vec![item.key]).await?;
+                    left -= 1;
+                    self.waiting(left);
+                    continue;
+                }
+            }
             let Some(patch) = patch_decode(&item.patch) else {
                 log::warn!("[records] journal item {} does not decode; dropped", item.key);
                 self.records.store().remove_journal(vec![item.key]).await?;
@@ -1258,6 +1305,35 @@ impl SyncInner {
             sent += 1;
         }
         Ok(sent)
+    }
+
+    /// The objects of held old edits that vanished meanwhile, or that their
+    /// space no longer has; no longer held here either.
+    async fn gone(&self, journal: &[JournalItem]) -> Result<HashSet<String>> {
+        let ids: BTreeSet<String> = journal
+            .iter()
+            .filter(|item| upgrade::is_held(&item.key))
+            .map(|item| item.object_id.clone())
+            .collect();
+        if ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let mut gone = self.host.vanished(ids.iter().cloned().collect()).await?;
+        gone.retain(|id| ids.contains(id));
+        if !gone.is_empty() {
+            let batch = RecordBatch {
+                remove: gone.iter().cloned().collect(),
+                ..RecordBatch::default()
+            };
+            self.records.store().write_records(batch).await?;
+            self.host.on_records(gone.iter().cloned().collect());
+        }
+        for id in ids {
+            if self.records.get(&id).await?.is_none() {
+                gone.insert(id);
+            }
+        }
+        Ok(gone)
     }
 
     /// The live subscription on the cursor relay, every stream after its
@@ -1287,6 +1363,7 @@ impl SyncInner {
                         continue;
                     }
                     self.loaded.store(true, Ordering::Relaxed);
+                    self.caught_up.store(true, Ordering::Relaxed);
                     self.up_to_date();
                     if let Err(error) = self.publish_journal().await {
                         log::info!("[records] journal not sent yet: {error:#}");

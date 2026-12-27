@@ -16,7 +16,7 @@
 //! ([`each_row`]).
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
@@ -674,6 +674,11 @@ impl IdbChangeStore {
         let names: Array = stores.iter().map(|name| JsValue::from(*name)).collect();
         db.transaction_with_str_sequence_and_mode(&names, mode)
             .map_err(js_error)
+    }
+
+    fn has(&self, store: &str) -> Result<bool, StoreError> {
+        let db = self.db.borrow();
+        Ok(db.as_ref().ok_or(StoreError::Closed)?.object_store_names().contains(store))
     }
 
     fn read(&self, stores: &[&str]) -> Result<IdbTransaction, StoreError> {
@@ -1756,6 +1761,117 @@ impl ChangeStore for IdbChangeStore {
             db.close();
         }
         Box::pin(async { Ok(()) })
+    }
+}
+
+/// The old protocol's object stores.
+const LEGACY_STORES: [&str; 7] = [CHANGES, CHECKPOINTS, META, STATES, RELAY_EVENTS, BASES, BASE_CURRENT];
+
+fn legacy_base(row: &JsValue) -> Result<LegacyBase, StoreError> {
+    Ok(LegacyBase {
+        hash: text(row, "hash")?,
+        epoch: number(row, "epoch")?,
+        created_at: number(row, "createdAt")?,
+        prev_base: opt_text(row, "prevBase").unwrap_or_default(),
+        bytes: bytes(row, "bytes")?,
+    })
+}
+
+impl LegacyStore for IdbChangeStore {
+    fn legacy_objects(&self) -> StoreFuture<'_, Vec<String>> {
+        let this = self.clone();
+        guarded("read", async move {
+            if !this.has(CHANGES)? {
+                return Ok(Vec::new());
+            }
+            let tx = this.read(&[CHANGES, CHECKPOINTS, BASES])?;
+            let mut ids: BTreeSet<String> = array(req(os(&tx, CHECKPOINTS)?.get_all_keys()).await?)
+                .iter()
+                .filter_map(JsValue::as_string)
+                .collect();
+            // Keyed `[objectId, hash]`.
+            let bases = array(req(os(&tx, BASES)?.get_all_keys()).await?);
+            ids.extend(bases.into_iter().filter_map(|key| array(key).first()?.as_string()));
+            let changes = os(&tx, CHANGES)?;
+            // WebKit throws on a nextunique cursor over an empty index (dexie#1030).
+            if req(changes.count()).await?.as_f64().unwrap_or(0.0) > 0.0 {
+                let mut cursor = Request::new(
+                    changes
+                        .index("objectId")
+                        .map_err(js_error)?
+                        .open_key_cursor_with_range_and_direction(&JsValue::NULL, IdbCursorDirection::Nextunique)
+                        .map_err(js_error)?,
+                );
+                while let Ok(at) = cursor.next().await?.dyn_into::<IdbCursor>() {
+                    ids.extend(at.key().map_err(js_error)?.as_string());
+                    at.continue_().map_err(js_error)?;
+                }
+            }
+            Ok(ids.into_iter().collect())
+        })
+    }
+
+    fn legacy_object(&self, object_id: String) -> StoreFuture<'_, LegacyObject> {
+        let this = self.clone();
+        guarded("read", async move {
+            let tx = this.read(&[CHANGES, CHECKPOINTS, BASES])?;
+            // Every request issued before any is awaited: one round trip.
+            let range = prefix(&object_id)?;
+            let by_seq = os(&tx, CHANGES)?.index("objectSeq").map_err(js_error)?;
+            let mut keys = Request::new(by_seq.get_all_keys_with_key(&range).map_err(js_error)?);
+            let mut values = Request::new(by_seq.get_all_with_key(&range).map_err(js_error)?);
+            let mut bases = Request::new(os(&tx, BASES)?.get_all_with_key(&range).map_err(js_error)?);
+            let mut checkpoint =
+                Request::new(os(&tx, CHECKPOINTS)?.get(&object_id.as_str().into()).map_err(js_error)?);
+            let changes = array(keys.next().await?)
+                .into_iter()
+                .zip(array(values.next().await?))
+                .filter(|(_, row)| !field(row, "rebased").is_truthy())
+                .map(|(id, row)| {
+                    Ok(LegacyChange {
+                        id: id.as_string().unwrap_or_default(),
+                        json: text(&row, "json")?,
+                    })
+                })
+                .collect::<Result<_, StoreError>>()?;
+            let bases = array(bases.next().await?)
+                .iter()
+                .map(legacy_base)
+                .collect::<Result<_, _>>()?;
+            let checkpoint = checkpoint.next().await?;
+            Ok(LegacyObject {
+                changes,
+                bases,
+                checkpoint: (!checkpoint.is_undefined()).then(|| bytes(&checkpoint, "bytes")).transpose()?,
+            })
+        })
+    }
+
+    fn legacy_unsent(&self) -> StoreFuture<'_, HashSet<String>> {
+        let this = self.clone();
+        guarded("read", async move {
+            let store = os(&this.read(&[META])?, META)?;
+            let keys: Vec<String> = array(req(store.get_all_keys()).await?)
+                .iter()
+                .filter_map(JsValue::as_string)
+                .collect();
+            Ok(legacy::unsent(keys.iter().map(String::as_str)))
+        })
+    }
+
+    /// Emptied: only a version change can delete an object store.
+    fn drop_legacy(&self) -> StoreFuture<'_, ()> {
+        let this = self.clone();
+        guarded("write", async move {
+            if !this.has(CHANGES)? {
+                return Ok(());
+            }
+            let tx = this.write(&LEGACY_STORES)?;
+            for name in LEGACY_STORES {
+                os(&tx, name)?.clear().map_err(js_error)?;
+            }
+            done(&tx).await
+        })
     }
 }
 

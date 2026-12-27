@@ -25,10 +25,14 @@ use std::pin::Pin;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod legacy;
+
 #[cfg(target_family = "wasm")]
 mod idb;
 #[cfg(not(target_family = "wasm"))]
 mod sqlite;
+
+pub use legacy::{LegacyBase, LegacyChange, LegacyObject, LegacyStore};
 
 #[cfg(target_family = "wasm")]
 pub use idb::{IDB_TIMEOUT_MS, IdbChangeStore, svelte_import};

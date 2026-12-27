@@ -24,7 +24,7 @@ use roostr_engine::{
 use roostr_nostr::Keys;
 use roostr_nostr::spacekeys::{SpaceKeyring, space_owner};
 use roostr_replica_store::{
-    CachedReplay, ChangeRecord, ChangeStore, PendingPublish, ReplayInput, StoreError,
+    CachedReplay, ChangeRecord, ChangeStore, LegacyStore, PendingPublish, ReplayInput, StoreError,
 };
 use roostr_rt::{BoxFuture, BoxStream};
 use serde_json::{Value as Json, json};
@@ -34,7 +34,8 @@ use crate::device::DeviceInfo;
 use crate::identity;
 use crate::keyring::{KvSpaceKeyring, SPACE_KEYS};
 use crate::local::LocalKv;
-use crate::records::{RecordHost, RecordSync, Records};
+use crate::records::upgrade::Source;
+use crate::records::{RecordHost, RecordSync, Records, StreamKey};
 use crate::rt;
 use crate::sync::{self, LiteScopes, RelaySync, SharedSpaceInfo, SyncHost, VANISH_LOG_ID};
 
@@ -101,6 +102,7 @@ const DEVICE_RETRY: std::time::Duration = std::time::Duration::from_secs(15);
 pub struct ReplicaParts {
     pub engine: Engine,
     pub store: Arc<dyn ChangeStore>,
+    pub legacy: Option<Arc<dyn LegacyStore>>,
     pub kv: Arc<dyn LocalKv>,
     /// What [`Backend::describe`] says ("replica in ~/Library/…").
     pub label: String,
@@ -204,6 +206,7 @@ struct LiteHold {
 struct Inner {
     engine: Engine,
     store: Arc<dyn ChangeStore>,
+    legacy: Option<Arc<dyn LegacyStore>>,
     kv: Arc<dyn LocalKv>,
     keyring: Arc<KvSpaceKeyring>,
     label: String,
@@ -232,10 +235,6 @@ struct Inner {
     /// Record mode ([`ReplicaBackend::with_records`]): states are record
     /// views and commits are patches; unset = the change DAG.
     records: std::sync::OnceLock<Arc<Records>>,
-    /// The browser store again, concretely, for the one-time import of the
-    /// Svelte site's vault (set by [`ReplicaBackend::open_browser`]).
-    #[cfg(target_family = "wasm")]
-    svelte_import: std::cell::OnceCell<roostr_replica_store::IdbChangeStore>,
 }
 
 fn now_ms() -> i64 {
@@ -459,6 +458,7 @@ impl ReplicaBackend {
             inner: Arc::new(Inner {
                 engine: parts.engine,
                 store: parts.store,
+                legacy: parts.legacy,
                 kv: parts.kv,
                 keyring,
                 label: parts.label,
@@ -480,8 +480,6 @@ impl ReplicaBackend {
                 device_lock: AsyncMutex::new(()),
                 device_id_lock: Mutex::new(()),
                 records: std::sync::OnceLock::new(),
-                #[cfg(target_family = "wasm")]
-                svelte_import: std::cell::OnceCell::new(),
             }),
         }
     }
@@ -549,6 +547,7 @@ impl ReplicaBackend {
         Self::new(ReplicaParts {
             engine: Engine::native().map_err(|e| anyhow!("{e}"))?,
             store: store.clone(),
+            legacy: Some(store.clone()),
             kv: Arc::new(kv),
             label: format!("this device's replica in {}", dir.display()),
         })
@@ -570,9 +569,7 @@ impl ReplicaBackend {
     }
 
     /// The browser replica: IndexedDB `roostr-replica`, the page's
-    /// `localStorage`, the site's engine.wasm from `source`. Its first start
-    /// imports the Svelte site's IndexedDB vault (`roostr`) once; a browser
-    /// with nothing to import starts lite.
+    /// `localStorage`, the site's engine.wasm from `source`.
     #[cfg(target_family = "wasm")]
     #[allow(clippy::arc_with_non_send_sync)]
     pub async fn open_browser(source: &roostr_engine::WebSource) -> Result<Self> {
@@ -585,13 +582,13 @@ impl ReplicaBackend {
         let backend = Self::new(ReplicaParts {
             engine,
             store: Arc::new(store.clone()),
+            legacy: Some(Arc::new(store.clone())),
             kv: Arc::new(crate::local::BrowserLocalKv),
             label: "this browser's replica".into(),
         })
         .lite_by_default()
         .records_if_flagged(Arc::new(store.clone()))
         .await?;
-        let _ = backend.inner.svelte_import.set(store);
         Ok(backend)
     }
 
@@ -733,9 +730,7 @@ impl Inner {
             bail!("Logout in progress");
         }
         let keys = identity::load(&*self.kv).ok_or_else(|| anyhow!("no key"))?;
-        // Before the first sync: imported obligations are offered when it starts.
-        #[cfg(target_family = "wasm")]
-        self.import_svelte_vault(&keys).await;
+        self.upgrade(&keys).await?;
         {
             let mut st = self.state.lock();
             st.all_dirty = true;
@@ -755,57 +750,54 @@ impl Inner {
         Ok(session)
     }
 
-    /// The Svelte site's IndexedDB vault, imported into this store once
-    /// (`roostr_replica_store::svelte_import`). Never fatal: a failed import
-    /// leaves its flag unset and is retried on the next start.
-    #[cfg(target_family = "wasm")]
-    async fn import_svelte_vault(&self, keys: &Keys) {
-        use roostr_replica_store::svelte_import::{self, SvelteImport};
-        let Some(store) = self.svelte_import.get() else {
-            return;
+    /// What the old protocol left here becomes records ([`crate::records::upgrade`]).
+    async fn upgrade(&self, keys: &Keys) -> Result<()> {
+        let (Some(records), Some(legacy)) = (self.records.get(), &self.legacy) else {
+            return Ok(());
         };
-        // The boot screen's line while it runs (`boot_progress` shows a
-        // backfill's detail): reading, then the changes as they are written.
-        let progress = |written: u64, total: u64| {
-            let detail = if total == 0 {
-                "Importing this browser's earlier vault".to_string()
-            } else {
-                format!(
-                    "Importing · {} of {} changes",
-                    roostr_core::sync_status::count(written),
-                    roostr_core::sync_status::count(total)
-                )
-            };
-            self.emit_detail(Some(detail));
+        let spaces: Vec<StreamKey> = self
+            .keyring
+            .all()
+            .map_err(|e| anyhow!("{e}"))?
+            .iter()
+            .filter_map(|(id, entry)| StreamKey::space(id, &entry.key, "").ok())
+            .collect();
+        let progress = |done: usize, total: usize| {
+            self.emit_detail(Some(format!(
+                "Updating what this device holds · {} of {}",
+                roostr_core::sync_status::count(done as u64),
+                roostr_core::sync_status::count(total as u64)
+            )));
         };
-        let outcome = svelte_import::import_svelte_vault(
-            store,
-            svelte_import::SVELTE_DB,
-            &self.engine,
-            keys.pubkey(),
-            &keys.author_id(),
-            &progress,
-        )
+        let upgraded = async {
+            if records.upgrade_due(Source::Replica).await? {
+                let from = &**legacy;
+                records
+                    .upgrade(Source::Replica, from, &self.engine, keys, &spaces, progress)
+                    .await?;
+            }
+            #[cfg(target_family = "wasm")]
+            if records.upgrade_due(Source::Svelte).await? {
+                use roostr_replica_store::svelte_import::{SVELTE_DB, SvelteVault};
+                let vault = SvelteVault::open(SVELTE_DB, &self.engine, keys.pubkey(), &keys.author_id()).await;
+                match vault {
+                    Ok(Some(vault)) => {
+                        records
+                            .upgrade(Source::Svelte, &vault, &self.engine, keys, &spaces, progress)
+                            .await?
+                    }
+                    Ok(None) => records.upgrade_settled(Source::Svelte).await?,
+                    // Never keeps this app's own vault shut: tried again on the next start.
+                    Err(error) => log::warn!("[replica] the earlier app's vault is not readable: {error}"),
+                }
+            }
+            anyhow::Ok(())
+        }
         .await;
         if self.state.lock().status.detail.is_some() {
             self.emit_detail(None);
         }
-        match outcome {
-            Ok(SvelteImport::Imported(stats)) => {
-                log::info!("[replica] imported the Svelte site's vault: {stats:?}");
-            }
-            Ok(SvelteImport::Foreign) => {
-                log::warn!(
-                    "[replica] IndexedDB `roostr` holds another identity's vault; left alone"
-                );
-            }
-            Ok(_) => {}
-            Err(error) => {
-                log::warn!(
-                    "[replica] Svelte vault import failed, retried on the next start: {error}"
-                );
-            }
-        }
+        upgraded
     }
 
     #[allow(clippy::arc_with_non_send_sync)]
@@ -987,12 +979,9 @@ impl Inner {
     /// Whether something written here has reached no relay yet: a change, or with record sync a
     /// record's patch. Erasing this copy would lose it.
     async fn unsent(&self) -> Result<bool> {
-        if !self.store.pending_publishes().await?.is_empty() {
-            return Ok(true);
-        }
         match self.records.get() {
             Some(records) => Ok(!records.store().journal().await?.is_empty()),
-            None => Ok(false),
+            None => Ok(!self.store.pending_publishes().await?.is_empty()),
         }
     }
 
@@ -1319,7 +1308,6 @@ impl Inner {
 
     /// Shows `detail` as what the replica is doing before its sync runs
     /// (a backfill's detail, which the boot screen shows), or clears it.
-    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
     fn emit_detail(&self, detail: Option<String>) {
         let next = {
             let mut st = self.state.lock();
@@ -3472,6 +3460,26 @@ impl RecordHost for Host {
         let st = inner.state.lock();
         let space = st.states.get(object_id).map(|s| space_of_state(s))?;
         st.shared_spaces.contains(&space).then_some(space)
+    }
+
+    fn vanished(&self, ids: Vec<String>) -> BoxFuture<Result<HashSet<String>>> {
+        let inner = self.0.upgrade();
+        Box::pin(async move {
+            let Some((inner, records)) = inner.and_then(|inner| {
+                let records = inner.records.get().cloned()?;
+                Some((inner, records))
+            }) else {
+                bail!("the replica stopped");
+            };
+            let ledger = records.view(VANISH_LOG_ID).await?;
+            let mut candidates = Vec::with_capacity(ids.len());
+            for id in ids {
+                let channel = records.view(&id).await?.map(|view| space_of_state(&view)).unwrap_or_default();
+                candidates.push(VanishCandidate { id, channel });
+            }
+            let gone = inner.engine.vanished(ledger.as_ref(), &candidates).await?;
+            Ok(gone.into_iter().map(|entry| entry.object_id).collect())
+        })
     }
 
     fn on_status(&self, status: sync::SyncStatus) {

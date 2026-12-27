@@ -34,6 +34,7 @@ pub fn backend_on(
     kv.set(RELAYS, Some(&serde_json::to_string(relays).unwrap()));
     ReplicaBackend::new(ReplicaParts {
         engine: roostr_engine::Engine::native().unwrap(),
+        legacy: None,
         store,
         kv,
         label: "test replica".into(),

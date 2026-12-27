@@ -127,6 +127,7 @@ async fn replica(
     );
     let backend = ReplicaBackend::new(ReplicaParts {
         engine,
+        legacy: None,
         store,
         kv,
         label: "unit replica".into(),

@@ -49,6 +49,7 @@ tempfile = "3"
 async-net = "2"
 async-tungstenite = { version = "0.35", default-features = false, features = ["handshake", "futures-03-sink"] }
 env_logger = "0.11"
+rusqlite = { version = "0.37", features = ["bundled"] }
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]
 wasm-bindgen-test.workspace = true

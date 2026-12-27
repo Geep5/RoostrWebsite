@@ -39,6 +39,7 @@ async fn open_with(
     kv.set(RELAYS, Some(&serde_json::to_string(relays).unwrap()));
     let backend = ReplicaBackend::new(ReplicaParts {
         engine: roostr_engine::Engine::native().unwrap(),
+        legacy: None,
         store: store.clone(),
         kv,
         label: "test replica".into(),

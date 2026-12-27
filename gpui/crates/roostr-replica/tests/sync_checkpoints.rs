@@ -374,6 +374,7 @@ async fn open_backend(dir: &std::path::Path) -> ReplicaBackend {
     kv.set(RELAYS, Some("[]"));
     ReplicaBackend::new(ReplicaParts {
         engine: roostr_engine::Engine::native().unwrap(),
+        legacy: None,
         store,
         kv,
         label: "checkpoint test".into(),

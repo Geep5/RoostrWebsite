@@ -1578,6 +1578,7 @@ async fn offline_backend(
     identity::save(&*kv, &keys.secret_hex()).unwrap();
     ReplicaBackend::new(ReplicaParts {
         engine: roostr_engine::Engine::native().unwrap(),
+        legacy: None,
         store,
         kv,
         label: "test replica".into(),
