@@ -47,7 +47,6 @@ pub mod serving;
 mod state;
 pub mod store;
 pub mod sync_status;
-pub mod sync_trace;
 pub mod types;
 pub mod ui_state;
 pub mod view_seeds;

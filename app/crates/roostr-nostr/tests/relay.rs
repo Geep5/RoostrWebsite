@@ -1,6 +1,5 @@
-//! The relay client against an in-process NIP-01/NIP-77 relay (whose
-//! negentropy side is the reference-checked responder), and once against
-//! Roostr's real relay (`--ignored`).
+//! The relay client against an in-process NIP-01 relay, and once
+//! against Roostr's real relay (`--ignored`).
 #![cfg(not(target_family = "wasm"))]
 
 use std::sync::Arc;
@@ -13,12 +12,11 @@ use async_net::TcpListener;
 use async_tungstenite::tungstenite::Message;
 use futures::channel::mpsc;
 use futures::{StreamExt, future};
-use roostr_nostr::negentropy::{Negentropy, NegentropyStorage};
 use roostr_nostr::relay::{
-    BACKOFF_FLOOR, LiveItem, NEG_TIMEOUT, Pacer, RelayOptions, SubscriptionItem, live, publish_any,
+    BACKOFF_FLOOR, LiveItem, Pacer, RelayOptions, SubscriptionItem, live, publish_any,
     query_many,
 };
-use roostr_nostr::{Event, EventTemplate, Filter, Keys, Relay, RelayError, nip11};
+use roostr_nostr::{Event, EventTemplate, Filter, Keys, Relay, RelayError};
 use serde_json::{Value, json};
 
 const T: Duration = Duration::from_secs(5);
@@ -31,11 +29,6 @@ struct World {
     conns: Vec<mpsc::UnboundedSender<Option<String>>>,
     /// Live subscriptions: (connection, subscription id, filters).
     subs: Vec<(mpsc::UnboundedSender<Option<String>>, String, Vec<Filter>)>,
-    /// Answer NEG-OPEN with a NOTICE, like a relay without NIP-77.
-    no_nip77: bool,
-    /// Bytes per responder message (forces multi-round reconciliations).
-    neg_frame_limit: usize,
-    neg_rounds: usize,
 }
 
 struct TestRelay {
@@ -47,10 +40,7 @@ impl TestRelay {
     fn start() -> TestRelay {
         let listener = async_io::block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
-        let world = Arc::new(Mutex::new(World {
-            neg_frame_limit: 4096,
-            ..World::default()
-        }));
+        let world = Arc::new(Mutex::new(World::default()));
         let shared = world.clone();
         std::thread::spawn(move || {
             async_io::block_on(async move {
@@ -89,12 +79,11 @@ async fn serve(stream: async_net::TcpStream, world: Arc<Mutex<World>>) {
     let (mut sink, mut source) = socket.split();
     let (tx, mut rx) = mpsc::unbounded::<Option<String>>();
     world.lock().conns.push(tx.clone());
-    let mut negs: std::collections::HashMap<String, Negentropy> = Default::default();
     loop {
         match future::select(source.next(), rx.next()).await {
             future::Either::Left((Some(Ok(Message::Text(text))), _)) => {
                 let frame: Vec<Value> = serde_json::from_str(text.as_str()).unwrap();
-                handle(&frame, &tx, &world, &mut negs);
+                handle(&frame, &tx, &world);
             }
             future::Either::Left((Some(Ok(_)), _)) => {}
             future::Either::Left(_) => return,
@@ -115,7 +104,6 @@ fn handle(
     frame: &[Value],
     tx: &mpsc::UnboundedSender<Option<String>>,
     world: &Arc<Mutex<World>>,
-    negs: &mut std::collections::HashMap<String, Negentropy>,
 ) {
     let mut w = world.lock();
     let id = frame
@@ -163,46 +151,6 @@ fn handle(
             w.subs.push((tx.clone(), id, filters));
         }
         "CLOSE" => w.subs.retain(|(_, sub, _)| *sub != id),
-        "NEG-OPEN" if w.no_nip77 => send(tx, json!(["NOTICE", "ERROR: bad msg: unknown cmd"])),
-        "NEG-OPEN" => {
-            let filter: Filter = serde_json::from_value(frame[2].clone()).unwrap();
-            let held = w
-                .events
-                .iter()
-                .filter(|e| filter.matches(e))
-                .map(|e| (e.created_at, e.id.as_str()));
-            let mut server = Negentropy::new(
-                NegentropyStorage::from_hex(held).unwrap(),
-                w.neg_frame_limit,
-            )
-            .unwrap();
-            let reply = server
-                .reconcile(&hex::decode(frame[3].as_str().unwrap()).unwrap())
-                .unwrap();
-            w.neg_rounds += 1;
-            send(
-                tx,
-                json!(["NEG-MSG", id, hex::encode(reply.output.unwrap())]),
-            );
-            negs.insert(id, server);
-        }
-        "NEG-MSG" => {
-            let Some(server) = negs.get_mut(&id) else {
-                send(tx, json!(["NEG-ERR", id, "closed: no session"]));
-                return;
-            };
-            let reply = server
-                .reconcile(&hex::decode(frame[2].as_str().unwrap()).unwrap())
-                .unwrap();
-            w.neg_rounds += 1;
-            send(
-                tx,
-                json!(["NEG-MSG", id, hex::encode(reply.output.unwrap())]),
-            );
-        }
-        "NEG-CLOSE" => {
-            negs.remove(&id);
-        }
         _ => {}
     }
 }
@@ -283,85 +231,6 @@ fn publish_query_and_rejections() {
             Err(RelayError::Transport(_))
         ));
     });
-}
-
-#[test]
-fn reconcile_finds_both_differences_over_several_rounds() {
-    let server = TestRelay::start();
-    let relay = Relay::new(&server.url);
-    let keys = Keys::generate();
-    let events: Vec<Event> = (0..3000)
-        .map(|i| note(&keys, 1078, 1_700_000_000 + i / 5, &i.to_string()))
-        .collect();
-    // The relay holds 0..2500, this device holds 500..3000.
-    server.world().events.extend(events[..2500].iter().cloned());
-    let held =
-        NegentropyStorage::from_hex(events[500..].iter().map(|e| (e.created_at, e.id.as_str())))
-            .unwrap();
-    let filter = Filter::new().kinds([1078]).authors([keys.pubkey()]);
-    let result = async_io::block_on(relay.reconcile(&filter, held, NEG_TIMEOUT)).unwrap();
-    let ids = |range: std::ops::Range<usize>| {
-        events[range]
-            .iter()
-            .map(|e| e.id.clone())
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-    assert_eq!(
-        result
-            .need
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>(),
-        ids(0..500)
-    );
-    assert_eq!(
-        result
-            .have
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>(),
-        ids(2500..3000)
-    );
-    assert!(
-        server.world().neg_rounds > 1,
-        "the 4 KiB responder frames force several NEG-MSG rounds"
-    );
-
-    // Same sets: done in one round, nothing to fetch.
-    let all =
-        NegentropyStorage::from_hex(events[..2500].iter().map(|e| (e.created_at, e.id.as_str())))
-            .unwrap();
-    let same = async_io::block_on(relay.reconcile(&filter, all, NEG_TIMEOUT)).unwrap();
-    assert!(same.need.is_empty() && same.have.is_empty());
-}
-
-#[test]
-fn a_relay_without_nip77_is_told_apart() {
-    let server = TestRelay::start();
-    server.world().no_nip77 = true;
-    let relay = Relay::new(&server.url);
-    let error = async_io::block_on(relay.reconcile(
-        &Filter::new().kinds([1078]),
-        NegentropyStorage::default(),
-        NEG_TIMEOUT,
-    ))
-    .unwrap_err();
-    assert!(matches!(error.error, RelayError::Unsupported(_)), "{error}");
-    assert!(error.relay_refused());
-
-    // Nobody listening: not a refusal (walk this time, ask again later).
-    let dead = Relay::with_options(
-        "ws://127.0.0.1:9",
-        RelayOptions {
-            connect_timeout: Duration::from_secs(2),
-            ..RelayOptions::default()
-        },
-    );
-    let error = async_io::block_on(dead.reconcile(
-        &Filter::new(),
-        NegentropyStorage::default(),
-        NEG_TIMEOUT,
-    ))
-    .unwrap_err();
-    assert!(!error.relay_refused(), "{error}");
 }
 
 #[test]
@@ -462,7 +331,7 @@ fn pacer_spaces_calls() {
 }
 
 /// The acceptance check against Roostr's relay: no publishing, one REQ for
-/// a kind-1 note, one NEG-OPEN round from an empty set, the NIP-11 document.
+/// a kind-1 note.
 #[test]
 #[ignore = "talks to wss://roostr-relay.fly.dev"]
 fn live_roostr_relay() {
@@ -484,30 +353,5 @@ fn live_roostr_relay() {
         );
         assert!(notes.len() <= 1);
         assert!(notes.iter().all(Event::verify));
-
-        let since = roostr_nostr::now_s() - 7 * 86_400;
-        let started = Instant::now();
-        let reconciled = relay
-            .reconcile(
-                &Filter::new().kinds([1]).since(since),
-                NegentropyStorage::default(),
-                NEG_TIMEOUT,
-            )
-            .await
-            .unwrap();
-        println!(
-            "NEG-OPEN kinds:[1] since:{since} from an empty set -> need {} / have {} in {:?}",
-            reconciled.need.len(),
-            reconciled.have.len(),
-            started.elapsed()
-        );
-        assert!(reconciled.have.is_empty());
-
-        let info = nip11::fetch(url, Duration::from_secs(10)).await.unwrap();
-        println!("NIP-11: {info:?}");
-        println!(
-            "blossom server: {}",
-            roostr_nostr::blossom::server(&[url.to_string()]).await
-        );
     });
 }

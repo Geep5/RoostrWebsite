@@ -146,7 +146,6 @@ impl Inner {
                 Err(error) => log::warn!("[account] keyring backup: {error}"),
             }
         }
-        roostr_core::sync_trace!("keyring backup merged: {added} space key(s) new or newer");
         if added > 0 {
             self.host.on_space_key();
         }

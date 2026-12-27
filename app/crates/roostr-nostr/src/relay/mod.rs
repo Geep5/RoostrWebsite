@@ -1,5 +1,4 @@
-//! A NIP-01 / NIP-77 relay client (Relay.swift's `WebSocketRelay`, the parts
-//! of nostr-tools' `SimplePool` sync.ts uses).
+//! A NIP-01 relay client.
 //!
 //! One [`Relay`] owns at most one socket, dialed on first use. A failed
 //! socket is dropped and every request waiting on it fails, so the next call
@@ -31,24 +30,16 @@ use serde_json::Value;
 
 use crate::event::Event;
 use crate::filter::Filter;
-use crate::negentropy::{Negentropy, NegentropyStorage};
 use crate::shared::{Locked, Ptr, WeakPtr, downgrade};
 use crate::{random, time};
 
 pub use live::{BACKOFF_CEILING, BACKOFF_FLOOR, LiveItem, live};
 pub use pool::{PUBLISH_SPACING, Pacer, publish_any, query_many};
 
-/// Largest outgoing negentropy message in bytes: 500k hex characters, well
-/// under the relay's 1 MiB message cap (sync.ts `NEG_FRAME_LIMIT`).
-pub const NEG_FRAME_LIMIT: usize = 250_000;
-/// No NEG-MSG within this window: before the first answer the relay is
-/// taken not to speak NIP-77 (sync.ts `NEG_TIMEOUT_MS`).
-pub const NEG_TIMEOUT: Duration = Duration::from_secs(15);
-
 /// Why a relay request failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RelayError {
-    /// No EOSE / OK / NEG-MSG within the caller's deadline.
+    /// No EOSE / OK within the caller's deadline.
     Timeout,
     /// The relay ended the subscription (`CLOSED`).
     Closed(String),
@@ -56,16 +47,10 @@ pub enum RelayError {
     Rejected(String),
     /// No pong within the keepalive deadline: the socket was presumed dead.
     Unresponsive,
-    /// `NEG-ERR` for a reconciliation, with the relay's reason.
-    Negentropy(String),
-    /// The relay answered `NEG-OPEN` with a `NOTICE`: it does not speak NIP-77.
-    Unsupported(String),
     /// The socket could not be opened, or failed.
     Transport(String),
     /// [`Relay::disconnect`] dropped the socket.
     Disconnected,
-    /// A malformed negentropy message (from the relay, or our own set).
-    Protocol(String),
 }
 
 impl fmt::Display for RelayError {
@@ -75,55 +60,13 @@ impl fmt::Display for RelayError {
             Self::Closed(m) => write!(f, "relay closed the subscription: {m}"),
             Self::Rejected(m) => write!(f, "relay rejected the event: {m}"),
             Self::Unresponsive => f.write_str("relay stopped answering pings"),
-            Self::Negentropy(m) => write!(f, "NEG-ERR {m}"),
-            Self::Unsupported(m) => write!(f, "relay does not speak NIP-77: {m}"),
             Self::Transport(m) => write!(f, "relay connection failed: {m}"),
             Self::Disconnected => f.write_str("relay disconnected"),
-            Self::Protocol(m) => write!(f, "negentropy: {m}"),
         }
     }
 }
 
 impl std::error::Error for RelayError {}
-
-/// A reconciliation that did not finish.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReconcileError {
-    pub error: RelayError,
-    /// Whether the relay had answered NEG-OPEN with a NEG-MSG.
-    pub answered: bool,
-}
-
-impl ReconcileError {
-    /// The relay never answered NEG-OPEN with a NEG-MSG and refused (NEG-ERR,
-    /// NOTICE) or stayed silent: it does not speak NIP-77, so walk its
-    /// history page by page instead and don't ask it again this session
-    /// (sync.ts `NegentropyFallback(…, unsupported = true)`).
-    pub fn relay_refused(&self) -> bool {
-        !self.answered
-            && matches!(
-                self.error,
-                RelayError::Timeout | RelayError::Negentropy(_) | RelayError::Unsupported(_)
-            )
-    }
-}
-
-impl fmt::Display for ReconcileError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.error.fmt(f)
-    }
-}
-
-impl std::error::Error for ReconcileError {}
-
-/// A completed reconciliation (hex ids).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Reconciled {
-    /// Held by the relay, missing here: fetch them with `REQ {ids}`.
-    pub need: Vec<String>,
-    /// Held here, missing on the relay.
-    pub have: Vec<String>,
-}
 
 /// Connection behavior.
 #[derive(Clone, Debug)]
@@ -175,12 +118,6 @@ struct SubSlot {
     tx: mpsc::UnboundedSender<Result<SubscriptionItem, RelayError>>,
 }
 
-struct NegSlot {
-    /// NEG-OPEN is still unanswered: a NOTICE now means the verb is unknown.
-    opening: bool,
-    tx: Option<oneshot::Sender<Result<String, RelayError>>>,
-}
-
 #[derive(Default)]
 struct State {
     conn: Option<transport::Conn>,
@@ -189,7 +126,6 @@ struct State {
     queries: HashMap<String, QuerySlot>,
     subs: HashMap<String, SubSlot>,
     publishes: HashMap<String, oneshot::Sender<Result<(), RelayError>>>,
-    negs: HashMap<String, NegSlot>,
 }
 
 pub(crate) struct Inner {
@@ -230,8 +166,8 @@ fn req_frame(id: &str, filters: &[Filter]) -> String {
     )
 }
 
-fn close_frame(verb: &str, id: &str) -> String {
-    frame([Value::from(verb), Value::from(id)])
+fn close_frame(id: &str) -> String {
+    frame([Value::from("CLOSE"), Value::from(id)])
 }
 
 impl Relay {
@@ -365,101 +301,12 @@ impl Relay {
             None => Err(RelayError::Timeout),
         }
     }
-
-    /// NIP-77: reconcile `storage` (this device's events for `filter`)
-    /// against the relay's set, as the initiator, to completion. `timeout`
-    /// bounds each wait for a NEG-MSG ([`NEG_TIMEOUT`] in the hosts). The
-    /// session is closed on every exit the relay has not closed itself.
-    pub async fn reconcile(
-        &self,
-        filter: &Filter,
-        storage: NegentropyStorage,
-        timeout: Duration,
-    ) -> Result<Reconciled, ReconcileError> {
-        let protocol = |e: crate::negentropy::NegentropyError| ReconcileError {
-            error: RelayError::Protocol(e.to_string()),
-            answered: false,
-        };
-        let mut negentropy = Negentropy::new(storage, NEG_FRAME_LIMIT).map_err(protocol)?;
-        let mut message = negentropy.initiate().map_err(protocol)?;
-        let id = subscription_id();
-        let filter_value = serde_json::to_value(filter).expect("a filter always serializes");
-        let guard = Guard {
-            inner: &self.inner,
-            id: &id,
-            kind: SlotKind::Neg,
-        };
-        let mut out = Reconciled::default();
-        let mut answered = false;
-        let fail = |error: RelayError, answered: bool| {
-            // NEG-ERR and CLOSED end the session relay-side; anything else gets a NEG-CLOSE.
-            if !matches!(error, RelayError::Negentropy(_) | RelayError::Closed(_)) {
-                self.inner.send_if_connected(close_frame("NEG-CLOSE", &id));
-            }
-            ReconcileError { error, answered }
-        };
-        loop {
-            let (tx, rx) = oneshot::channel();
-            let hex = hex::encode(&message);
-            let text = if answered {
-                frame([
-                    Value::from("NEG-MSG"),
-                    Value::from(id.as_str()),
-                    Value::from(hex),
-                ])
-            } else {
-                frame([
-                    Value::from("NEG-OPEN"),
-                    Value::from(id.as_str()),
-                    filter_value.clone(),
-                    Value::from(hex),
-                ])
-            };
-            let sent = self.inner.state.with(|st| {
-                st.negs.insert(
-                    id.clone(),
-                    NegSlot {
-                        opening: !answered,
-                        tx: Some(tx),
-                    },
-                );
-                Inner::send_locked(&self.inner, st, text)
-            });
-            if let Err(error) = sent {
-                return Err(ReconcileError { error, answered });
-            }
-            let reply = match time::timeout(timeout, rx).await {
-                Some(Ok(Ok(reply))) => reply,
-                Some(Ok(Err(error))) => return Err(fail(error, answered)),
-                Some(Err(oneshot::Canceled)) => {
-                    return Err(fail(RelayError::Disconnected, answered));
-                }
-                None => return Err(fail(RelayError::Timeout, answered)),
-            };
-            answered = true;
-            let bytes = hex::decode(&reply)
-                .map_err(|_| fail(RelayError::Protocol("malformed NEG-MSG".into()), true))?;
-            let step = negentropy
-                .reconcile(&bytes)
-                .map_err(|e| fail(RelayError::Protocol(e.to_string()), true))?;
-            out.need.extend(step.need_ids);
-            out.have.extend(step.have_ids);
-            match step.output {
-                Some(next) => message = next,
-                None => break,
-            }
-        }
-        drop(guard);
-        self.inner.send_if_connected(close_frame("NEG-CLOSE", &id));
-        Ok(out)
-    }
 }
 
 #[derive(Clone, Copy)]
 enum SlotKind {
     Query,
     Publish,
-    Neg,
 }
 
 /// Removes a request's slot when its future ends or is dropped early, so an
@@ -485,13 +332,9 @@ impl Drop for Guard<'_> {
                 st.publishes.remove(self.id);
                 false
             }
-            SlotKind::Neg => {
-                st.negs.remove(self.id);
-                false
-            }
         });
         if close {
-            self.inner.send_if_connected(close_frame("CLOSE", self.id));
+            self.inner.send_if_connected(close_frame(self.id));
         }
     }
 }
@@ -524,7 +367,7 @@ impl Drop for Subscription {
             return;
         };
         if inner.state.with(|st| st.subs.remove(&self.id).is_some()) {
-            inner.send_if_connected(close_frame("CLOSE", &self.id));
+            inner.send_if_connected(close_frame(&self.id));
         }
     }
 }
@@ -541,7 +384,7 @@ impl Inner {
         conn.send(text)
     }
 
-    /// Send on the open socket only (CLOSE, NEG-CLOSE: never worth a dial).
+    /// Send on the open socket only (CLOSE: never worth a dial).
     fn send_if_connected(&self, text: String) {
         self.state.with(|st| {
             if let Some(conn) = st.conn.as_mut() {
@@ -566,11 +409,6 @@ impl Inner {
             }
             for (_, tx) in st.publishes.drain() {
                 let _ = tx.send(Err(error.clone()));
-            }
-            for slot in st.negs.values_mut() {
-                if let Some(tx) = slot.tx.take() {
-                    let _ = tx.send(Err(error.clone()));
-                }
             }
             conn
         });
@@ -647,7 +485,7 @@ impl Inner {
                     false
                 });
                 if close == Some(true) {
-                    self.send_if_connected(close_frame("CLOSE", &id));
+                    self.send_if_connected(close_frame(&id));
                 }
             }
             "CLOSED" => {
@@ -660,9 +498,6 @@ impl Inner {
                     }
                     if let Some(slot) = st.subs.remove(&id) {
                         let _ = slot.tx.unbounded_send(Err(error.clone()));
-                    }
-                    if let Some(tx) = st.negs.get_mut(&id).and_then(|slot| slot.tx.take()) {
-                        let _ = tx.send(Err(error));
                     }
                 });
             }
@@ -686,36 +521,6 @@ impl Inner {
             "NOTICE" => {
                 let message = next_str().unwrap_or_default();
                 log::debug!("relay {}: NOTICE {message}", self.url);
-                // NOTICE names no subscription; it only answers an unanswered NEG-OPEN.
-                self.with_current(generation, |st| {
-                    for slot in st.negs.values_mut().filter(|slot| slot.opening) {
-                        if let Some(tx) = slot.tx.take() {
-                            let _ = tx.send(Err(RelayError::Unsupported(message.clone())));
-                        }
-                    }
-                });
-            }
-            "NEG-MSG" => {
-                let (Some(id), Some(hex)) = (next_str(), next_str()) else {
-                    return;
-                };
-                self.with_current(generation, |st| {
-                    if let Some(slot) = st.negs.get_mut(&id) {
-                        slot.opening = false;
-                        if let Some(tx) = slot.tx.take() {
-                            let _ = tx.send(Ok(hex));
-                        }
-                    }
-                });
-            }
-            "NEG-ERR" => {
-                let Some(id) = next_str() else { return };
-                let reason = next_str().unwrap_or_default();
-                self.with_current(generation, |st| {
-                    if let Some(tx) = st.negs.get_mut(&id).and_then(|slot| slot.tx.take()) {
-                        let _ = tx.send(Err(RelayError::Negentropy(reason)));
-                    }
-                });
             }
             _ => {}
         }
