@@ -479,9 +479,6 @@ fn unreachable(base: &str, error: anyhow::Error) -> anyhow::Error {
 }
 
 impl Transport for PairedFetch {
-    fn describe(&self) -> String {
-        format!("glon-odin at {}", self.base_url)
-    }
 
     fn send(
         &self,

@@ -1,5 +1,4 @@
-//! Several relays at once (the `SimplePool` calls sync.ts makes) and the
-//! publish pacing both hosts apply.
+//! Several relays at once, and the publish pacing.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -14,9 +13,8 @@ use crate::filter::Filter;
 use crate::shared::Locked;
 use crate::time;
 
-/// Sends are paced one event per this interval (sync.ts
-/// `PUBLISH_SPACING_MS`, SyncEngine.swift `publishSpacing`) so public
-/// relays don't rate-limit the device.
+/// Sends are paced one event per this interval so public relays
+/// don't rate-limit the device.
 pub const PUBLISH_SPACING: Duration = Duration::from_millis(120);
 
 /// Spaces calls out: each [`Pacer::ready`] resolves at least `spacing`

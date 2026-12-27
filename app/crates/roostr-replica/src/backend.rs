@@ -32,11 +32,10 @@ use crate::local::LocalKv;
 use crate::records::upgrade::Source;
 use crate::records::{RecordHost, RecordSync, Records, StreamKey};
 use crate::rt;
-use crate::status;
 
 /// The synced vanish ledger object (`src/vanish.odin`).
 const VANISH_LOG_ID: &str = "__vanished__";
-/// Device-local key of the relay list (backend.ts `relays()`).
+/// Device-local key of the relay list.
 pub const RELAYS: &str = "roostr-relays";
 
 /// The relays this device syncs through: never-configured devices get the default; a stored list
@@ -52,7 +51,7 @@ pub fn stored_relays(kv: &dyn LocalKv) -> Vec<String> {
     }
 }
 
-/// The kind-0 profile cache (profile.ts).
+/// The kind-0 profile cache.
 pub const PROFILE: &str = "roostr-profile";
 /// Device-local: this install's stable id, the device the directories'
 /// per-device counts are written under (`docs/state-sync.md`, "Directories").
@@ -63,8 +62,6 @@ pub struct ReplicaParts {
     pub engine: Engine,
     pub store: Arc<dyn Store>,
     pub kv: Arc<dyn LocalKv>,
-    /// What [`Backend::describe`] says ("replica in ~/Library/…").
-    pub label: String,
 }
 
 /// One upcoming occurrence of a recurring object, for device reminders
@@ -131,7 +128,6 @@ struct Inner {
     records: Arc<Records>,
     kv: Arc<dyn LocalKv>,
     keyring: Arc<KvSpaceKeyring>,
-    label: String,
     session: Mutex<Option<Arc<Session>>>,
     state: Mutex<State>,
     listeners: Mutex<Vec<mpsc::UnboundedSender<BackendEvent>>>,
@@ -167,7 +163,7 @@ fn fbool(o: &Json, key: &str) -> bool {
 }
 
 /// A Map value's member, whichever form the state carries: an object, or
-/// `[key, value]` pairs (Backend+Repeat.swift `repeatEntries`).
+/// `[key, value]` pairs.
 fn map_member<'a>(value: &'a Json, key: &str) -> Option<&'a Json> {
     let entries = &value["mapValue"]["entries"];
     if let Some(map) = entries.as_object() {
@@ -290,7 +286,6 @@ impl ReplicaBackend {
                 records: Arc::new(records),
                 keyring: Arc::new(KvSpaceKeyring::new(parts.kv.clone())),
                 kv: parts.kv,
-                label: parts.label,
                 session: Mutex::new(None),
                 state: Mutex::new(State {
                     all_dirty: true,
@@ -329,7 +324,6 @@ impl ReplicaBackend {
             engine: Engine::native()?,
             store: Arc::new(store),
             kv: Arc::new(kv),
-            label: format!("this device's replica in {}", dir.display()),
         })
         .await
     }
@@ -357,7 +351,6 @@ impl ReplicaBackend {
             engine: Engine::load(source).await?,
             store: Arc::new(IdbStore::open(IdbStore::DEFAULT_NAME).await?),
             kv: Arc::new(crate::local::BrowserLocalKv),
-            label: "this browser's replica".into(),
         })
         .await
     }
@@ -436,8 +429,7 @@ impl ReplicaBackend {
     }
 
     /// Live recurring objects whose current occurrence is still ahead of
-    /// `after` (epoch ms), soonest first, at most `limit`
-    /// (Backend+Repeat.swift `upcomingOccurrences`). The engine keeps
+    /// `after` (epoch ms), soonest first, at most `limit`. The engine keeps
     /// `repeat.next`; this only reads it.
     pub async fn upcoming_occurrences(&self, after: i64, limit: usize) -> Result<Vec<Occurrence>> {
         self.inner.upcoming_occurrences(after, limit).await
@@ -467,7 +459,7 @@ impl Inner {
 
     // ------------------------------------------------------------ lifecycle
 
-    /// backend.ts `start()`, once per identity; every read goes through it.
+    /// Starts once per identity; every read goes through it.
     #[allow(clippy::arc_with_non_send_sync)]
     async fn ready(self: &Arc<Self>) -> Result<Arc<Session>> {
         if let Some(session) = self.session() {
@@ -488,7 +480,7 @@ impl Inner {
         Ok(session)
     }
 
-    /// What the old protocol left here becomes records ([`crate::records::upgrade`]).
+    /// What the old sync left here becomes records ([`crate::records::upgrade`]).
     async fn upgrade(&self, keys: &Keys) -> Result<()> {
         let records = &self.records;
         let spaces: Vec<StreamKey> = self
@@ -722,7 +714,7 @@ impl Inner {
         }
     }
 
-    /// The ledger wins over whatever is held (backend.ts `enforceVanished`):
+    /// The ledger wins over whatever is held:
     /// every state when `all` (or the ledger is among `touched`), else
     /// `touched`. A full pass starts its vanished set afresh.
     async fn enforce_vanished(self: &Arc<Self>, all: bool, touched: &[String]) -> Result<()> {
@@ -778,7 +770,7 @@ impl Inner {
         rt::spawn(refresh);
     }
 
-    /// backend.ts `refreshShared`: hand the sync layer the shared view built
+    /// Hand the sync layer the shared view built
     /// from the keyring and member fields, publish allowlists, owe the
     /// h-deletions of vanished spaces and send owner key wraps.
     async fn refresh_shared(self: &Arc<Self>) {
@@ -1616,7 +1608,7 @@ fn ok_map() -> JsonMap {
     map
 }
 
-/// pins.ts `pinsBySpace` over the states.
+/// Each space's pins, over the states.
 fn pins_by_space<'a>(states: impl Iterator<Item = &'a Arc<Json>>) -> HashMap<String, Vec<String>> {
     let all: Vec<&Json> = states.map(|s| &**s).filter(|s| !deleted(s)).collect();
     let fallback = all
@@ -1727,25 +1719,13 @@ impl RecordHost for Host {
         })
     }
 
-    fn on_status(&self, status: status::SyncStatus) {
+    fn on_status(&self, status: SyncStatus) {
         let Some(inner) = self.0.upgrade() else {
             return;
         };
-        let caught_up = status.phase == status::Phase::Live && status.bootstrapped;
-        let next = SyncStatus {
-            phase: match status.phase {
-                status::Phase::Idle => SyncPhase::Idle,
-                status::Phase::Backfill => SyncPhase::Backfill,
-                status::Phase::Live => SyncPhase::Live,
-                status::Phase::Error => SyncPhase::Error,
-            },
-            detail: status.detail,
-            pending: Some(status.pending),
-            bootstrapped: status.bootstrapped,
-            ..SyncStatus::default()
-        };
-        inner.state.lock().status = next.clone();
-        inner.emit(BackendEvent::Status(next));
+        let caught_up = status.phase == SyncPhase::Live && status.bootstrapped;
+        inner.state.lock().status = status.clone();
+        inner.emit(BackendEvent::Status(status));
         if caught_up {
             inner.spawn_device_record();
         }
@@ -1753,9 +1733,6 @@ impl RecordHost for Host {
 }
 
 impl Backend for ReplicaBackend {
-    fn describe(&self) -> String {
-        self.inner.label.clone()
-    }
 
     fn settings(&self) -> BoxFuture<Result<Settings>> {
         let inner = self.inner.clone();
@@ -1816,16 +1793,6 @@ impl Backend for ReplicaBackend {
         Box::pin(async move { inner.serving(&ids).await })
     }
 
-    /// The fingerprint root of every record: equal on devices in step.
-    fn sync_digest(&self) -> BoxFuture<Result<JsonMap>> {
-        let inner = self.inner.clone();
-        Box::pin(async move {
-            inner.ready().await?;
-            let mut out = JsonMap::new();
-            out.insert("digest".into(), json!(hex::encode(inner.records.root(|_| true).await?)));
-            Ok(out)
-        })
-    }
 
     /// One subscription to commits and status: `Hello` and the current
     /// status first, then every change as it lands. It never fails.

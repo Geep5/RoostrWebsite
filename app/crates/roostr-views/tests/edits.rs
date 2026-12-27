@@ -37,9 +37,6 @@ fn ready<T: Send + 'static>(value: T) -> BoxFuture<Result<T>> {
 }
 
 impl Backend for Handle {
-    fn describe(&self) -> String {
-        "fake".into()
-    }
     fn settings(&self) -> BoxFuture<Result<Settings>> {
         ready(Settings::default())
     }
@@ -79,9 +76,6 @@ impl Backend for Handle {
         ready(JsonMap::new())
     }
     fn serving(&self, _: &[String]) -> BoxFuture<Result<JsonMap>> {
-        ready(JsonMap::new())
-    }
-    fn sync_digest(&self) -> BoxFuture<Result<JsonMap>> {
         ready(JsonMap::new())
     }
     fn events(&self) -> BoxStream<Result<BackendEvent>> {

@@ -99,7 +99,6 @@ fn a_store_that_stops_answering_is_retried_not_silently_dropped() {
             engine: roostr_engine::Engine::native().unwrap(),
             store: store.clone(),
             kv: Arc::new(FileLocalKv::open(dir.path().join("local.json")).unwrap()),
-            label: "test replica".into(),
         })
         .await
         .unwrap();
@@ -121,7 +120,6 @@ async fn open(dir: &std::path::Path) -> (ReplicaBackend, Arc<SqliteStore>) {
         engine: roostr_engine::Engine::native().unwrap(),
         store: store.clone(),
         kv,
-        label: "test replica".into(),
     })
     .await
     .unwrap();
@@ -229,7 +227,7 @@ fn offline_replica_round_trip() {
             .unwrap();
         assert!(found.records.iter().any(|r| r.id == page_id), "{found:?}");
 
-        let digest = backend.sync_digest().await.unwrap();
+        let digest = backend.records().root(|_| true).await.unwrap();
         let serving = backend
             .serving(std::slice::from_ref(&page_id))
             .await
@@ -246,8 +244,8 @@ fn offline_replica_round_trip() {
         let (backend, _store) = open(dir.path()).await;
         let object = backend.object(&page_id).await.unwrap();
         assert!(text_of(&object).contains("typed offline"));
-        let again = backend.sync_digest().await.unwrap();
-        assert_eq!(again["digest"], digest["digest"]);
+        let again = backend.records().root(|_| true).await.unwrap();
+        assert_eq!(again, digest);
 
         // Logout refuses while changes are unpublished - once the reopened
         // replica's shared-space refresh ended ("Wait for the current save"
@@ -440,7 +438,7 @@ fn a_device_lists_itself_once_caught_up_and_keeps_the_name_it_was_given() {
         let a_line = record_id(&a.settings().await.unwrap().device_id);
         assert!(eventually(WAIT, async || devices(&a).await.iter().any(|d| d.id == a_line)).await);
         let line = devices(&a).await.remove(0);
-        assert!(line.name.starts_with("Desktop app") && !line.lite && line.percent == 100, "{line:?}");
+        assert!(line.name.starts_with("Desktop app"), "{line:?}");
         assert!(journal_drains(&a_store).await);
         a.stop();
         drop(a);

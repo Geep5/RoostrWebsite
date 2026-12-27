@@ -8,8 +8,8 @@
 //! ```
 //!
 //! Each test starts its own relay (random port, temp `DB_PATH`, open
-//! writes) and a record-mode replica A on a throwaway key that writes pages
-//! and, standing in for the pack builder (the record-mode daemon's role),
+//! writes) and a replica A on a throwaway key that writes pages
+//! and, standing in for the pack builder (the daemon's role),
 //! packs the personal stream at the relay's head, uploads the pack to the
 //! relay's Blossom, announces it (kind 31081) and deletes the patches it
 //! covers (retention), then writes more. Then:
@@ -147,8 +147,7 @@ fn a_new_device_loads_the_pack_and_catches_up_to_the_builders_root() {
         assert_eq!(edited.name(), "Renamed after the pack");
         assert!(b.object(&w.late).await.is_ok());
         // Queries see them too: search and views run on the engine's cache,
-        // which on a new device used to be loaded from the (empty) legacy
-        // store, dropping every record - "search finds nothing".
+        // which on a new device once held none of them - "search finds nothing".
         let found = b
             .query(&json!({ "textQuery": "renamed after", "limit": 10 }))
             .await
@@ -310,7 +309,7 @@ fn a_start_that_failed_offline_connects_on_resume_and_sends_what_waited() {
         let unsent = async |events: &mut roostr_rt::BoxStream<anyhow::Result<roostr_core::BackendEvent>>, some: bool| {
             while let Some(event) = events.next().await {
                 if let Ok(roostr_core::BackendEvent::Status(s)) = event
-                    && (s.pending.unwrap_or(0) > 0) == some
+                    && (s.pending > 0) == some
                 {
                     return;
                 }
@@ -336,7 +335,8 @@ fn a_start_that_failed_offline_connects_on_resume_and_sends_what_waited() {
         let view = other.records().view(id).await.unwrap().unwrap();
         assert_eq!(view["fields"]["name"]["stringValue"], "Written offline", "{view}");
         other.stop();
-        b.account().unwrap().logout().await.unwrap();
+        // Its own device line may still be on the way out.
+        assert!(eventually(WAIT, async || b.account().unwrap().logout().await.is_ok()).await);
         assert!(b.keys().is_none(), "signed out once all was sent");
         b.stop();
     });
@@ -455,7 +455,7 @@ fn space_of_record(record: &Record) -> Option<String> {
     space.filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// Against a record-mode daemon's stream: glonOdin
+/// Against a daemon's stream: glonOdin
 /// `bun harness/scripts/records-daemon.ts` packs and patches a local relay
 /// from its personal stream and one shared space, then prints:
 /// `RECORDS_DAEMON_RELAY` (ws://…), `RECORDS_DAEMON_NSEC`, the streams'
@@ -464,7 +464,7 @@ fn space_of_record(record: &Record) -> Option<String> {
 /// `RECORDS_DAEMON_SPACE_KEY`, and `RECORDS_DAEMON_VIEWS`: a file of the
 /// daemon's views of a sample of objects and the ids it vanished.
 #[test]
-#[ignore = "needs a record-mode daemon's relay (RECORDS_DAEMON_*)"]
+#[ignore = "needs a daemon's relay (RECORDS_DAEMON_*)"]
 fn a_replica_reaches_the_daemons_root() {
     let _turn = ENGINE_TURN.lock();
     block_on(async {
@@ -534,14 +534,14 @@ fn a_replica_reaches_the_daemons_root() {
 
 /// The statuses a record sync reports, kept.
 #[derive(Default)]
-struct Statuses(parking_lot::Mutex<Vec<roostr_replica::status::SyncStatus>>);
+struct Statuses(parking_lot::Mutex<Vec<roostr_core::types::SyncStatus>>);
 
 impl RecordHost for Statuses {
     fn on_records(&self, _: Vec<String>) {}
     fn space_of(&self, _: &str) -> Option<String> {
         None
     }
-    fn on_status(&self, status: roostr_replica::status::SyncStatus) {
+    fn on_status(&self, status: roostr_core::types::SyncStatus) {
         self.0.lock().push(status);
     }
 }
@@ -551,7 +551,7 @@ impl RecordHost for Statuses {
 /// Spaces list doesn't sit on "Loading your vault" while the streams are checked.
 #[test]
 fn a_reopened_device_catches_up_without_reading_as_the_first_load() {
-    use roostr_replica::status::Phase;
+    use roostr_core::types::SyncPhase;
     let _turn = ENGINE_TURN.lock();
     block_on(async {
         let w = world().await;
@@ -574,7 +574,7 @@ fn a_reopened_device_catches_up_without_reading_as_the_first_load() {
         let first = start(&records).await;
         let loading: Vec<_> = first
             .iter()
-            .filter(|s| s.phase == Phase::Backfill)
+            .filter(|s| s.phase == SyncPhase::Backfill)
             .collect();
         assert!(
             !loading.is_empty() && loading.iter().all(|s| !s.bootstrapped),
@@ -583,19 +583,19 @@ fn a_reopened_device_catches_up_without_reading_as_the_first_load() {
         assert!(
             first
                 .last()
-                .is_some_and(|s| s.phase == Phase::Live && s.bootstrapped)
+                .is_some_and(|s| s.phase == SyncPhase::Live && s.bootstrapped)
         );
 
         let again = start(&records).await;
         assert!(
-            again.iter().any(|s| s.phase == Phase::Backfill),
+            again.iter().any(|s| s.phase == SyncPhase::Backfill),
             "{again:?}"
         );
         assert!(again.iter().all(|s| s.bootstrapped), "{again:?}");
     });
 }
 
-/// A space shared from another device of the account opens on a new record-mode
+/// A space shared from another device of the account opens on a new
 /// device: its key comes by the account's keyring backup (as the daemon publishes
 /// it, NIP-44 to itself), and the space - its own object included - by its stream.
 #[test]

@@ -25,7 +25,7 @@ impl Moves {
         if !s.store.loaded || s.store.channels.is_empty() {
             return;
         }
-        if !self.order_moved && s.store.status.preparing.is_none() {
+        if !self.order_moved {
             self.order_moved = true;
             space_order(s);
         }

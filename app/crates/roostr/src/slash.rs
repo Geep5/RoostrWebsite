@@ -26,7 +26,6 @@ use crate::editor::{Paper, change};
 use crate::files::{Want, choose as choose_files};
 use crate::live::{act, computed, read};
 use crate::props::{Pick, formats, menu_row, picks, plain};
-use crate::table::getting;
 use crate::uploads;
 
 const KEY: &str = "slash";
@@ -347,9 +346,8 @@ fn choose(
             return Some(formats(name, home, move |rel| made(&rel.key)).into_element());
         }
         let new = property.then(|| ("property".to_owned(), Rc::new(move |name| naming.set(Some(name))) as Rc<dyn Fn(String)>));
-        let getting = (!property).then(|| getting(space.clone()));
         let all = move |q: &str| read(|s| if property { properties(&home, q, s) } else { objects(&of, &home, q, s) });
-        Some(untracked(|| view().child(picks(all, move |p| put(&p.id), new)).child(getting)).into_element())
+        Some(untracked(|| picks(all, move |p| put(&p.id), new)).into_element())
     });
     overlay()
         .anchor_bounds(move || now.place)

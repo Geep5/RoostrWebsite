@@ -3,7 +3,7 @@
 //!
 //! Natively each task gets a thread driven by `async_io::block_on` (the
 //! relay sockets are `async-io`'s, and engine and store futures block while
-//! polled, so they must not share GPUI's executors' threads for long). In the
+//! polled, so they must not share the app's executors' threads for long). In the
 //! browser everything runs on the page's event loop.
 
 use crate::MaybeSend;

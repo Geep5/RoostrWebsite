@@ -1486,7 +1486,7 @@ fn view_json(record: &Record, wire: bool) -> Json {
     })
 }
 
-// ── Conversion from replayed DAG state ───────────────────────────────
+// ── Conversion from the old sync's state ───────────────────────────────
 
 /// The change that last wrote an entry during replay (`record` `writers`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]

@@ -26,9 +26,6 @@ struct Fake {
 struct Handle(Arc<Fake>);
 
 impl Backend for Handle {
-    fn describe(&self) -> String {
-        "fake".into()
-    }
     fn settings(&self) -> BoxFuture<Result<Settings>> {
         boxed(async {
             Ok(Settings {
@@ -56,9 +53,6 @@ impl Backend for Handle {
         boxed(async { Ok(JsonMap::new()) })
     }
     fn serving(&self, _object_ids: &[String]) -> BoxFuture<Result<JsonMap>> {
-        boxed(async { Ok(JsonMap::new()) })
-    }
-    fn sync_digest(&self) -> BoxFuture<Result<JsonMap>> {
         boxed(async { Ok(JsonMap::new()) })
     }
     fn events(&self) -> BoxStream<Result<BackendEvent>> {

@@ -30,7 +30,6 @@ pub fn open() -> anyhow::Result<ReplicaBackend> {
             engine: roostr_engine::Engine::native()?,
             store: Arc::new(roostr_replica_store::SqliteStore::open(database).await?),
             kv: Arc::new(kv),
-            label: "this device's replica".into(),
         })
         .await
     })

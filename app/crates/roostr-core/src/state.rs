@@ -6,7 +6,7 @@
 //! the store and the navigator did meanwhile.
 
 use std::any::{Any, TypeId};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use roostr_rt::{AsyncCx, BoxFuture, BoxStream, Executor, Ran, boxed, boxed_stream};
@@ -53,9 +53,6 @@ pub struct State {
     pub pick_file: Option<PickFile>,
     /// The host's "sync now", where it has one (iOS).
     pub sync_now: Option<SyncNow>,
-    /// Spaces whose lite download this session already asked for
-    /// ([`crate::lite_ui::load_space`]).
-    pub(crate) lite_requested: HashSet<String>,
     slots: HashMap<TypeId, Box<dyn Any>>,
     store_listeners: Vec<fn(&mut State, &StoreEvent)>,
     nav_listeners: Vec<fn(&mut State)>,
@@ -93,7 +90,6 @@ impl State {
             file_bytes: None,
             pick_file: None,
             sync_now: None,
-            lite_requested: HashSet::new(),
             slots: HashMap::new(),
             store_listeners: Vec::new(),
             nav_listeners: Vec::new(),
@@ -118,7 +114,6 @@ impl State {
         self.harness = harness;
         self.nav.vault_opened();
         self.profile = ProfileCache::default();
-        self.lite_requested.clear();
         self.store.start();
         if self.harness.is_some() || crate::account::account(self).is_some() {
             let fetch = profile::fetch(self);
@@ -243,9 +238,6 @@ struct Unopened;
 const NO_VAULT: &str = "no vault is open";
 
 impl Backend for Unopened {
-    fn describe(&self) -> String {
-        NO_VAULT.into()
-    }
     fn settings(&self) -> BoxFuture<anyhow::Result<Settings>> {
         boxed(async { Err(anyhow::anyhow!(NO_VAULT)) })
     }
@@ -268,9 +260,6 @@ impl Backend for Unopened {
         boxed(async { Err(anyhow::anyhow!(NO_VAULT)) })
     }
     fn serving(&self, _object_ids: &[String]) -> BoxFuture<anyhow::Result<JsonMap>> {
-        boxed(async { Err(anyhow::anyhow!(NO_VAULT)) })
-    }
-    fn sync_digest(&self) -> BoxFuture<anyhow::Result<JsonMap>> {
         boxed(async { Err(anyhow::anyhow!(NO_VAULT)) })
     }
     fn events(&self) -> BoxStream<anyhow::Result<BackendEvent>> {

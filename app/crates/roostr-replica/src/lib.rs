@@ -11,7 +11,6 @@ pub mod local;
 pub mod records;
 pub mod remote;
 pub mod rt;
-pub mod status;
 
 pub use backend::{DEVICE_ID, Occurrence, PROFILE, RELAYS, ReplicaBackend, ReplicaParts, stored_relays};
 pub use device::DeviceInfo;

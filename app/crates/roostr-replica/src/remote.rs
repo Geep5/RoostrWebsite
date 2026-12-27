@@ -581,12 +581,6 @@ impl Transport for Remote {
         false
     }
 
-    fn describe(&self) -> String {
-        match self.host() {
-            Some(host) => format!("{} over the relay", host.host),
-            None => "the relay (finding your computer)".into(),
-        }
-    }
 
     fn send(
         &self,

@@ -15,10 +15,9 @@ use roostr_core::page_find::matches;
 use roostr_core::relations::current_space_id;
 use roostr_core::search::{Chip, asks, chips, grouped, matching_types, narrowed, type_name};
 use roostr_core::types::{QueryRow, field_str};
-use roostr_core::{State, api, lite_ui};
+use roostr_core::{State, api};
 
 use crate::live::{act, computed, peek, read};
-use crate::settings::quiet;
 use crate::shell::{icon, is_phone};
 use crate::{join, shell};
 
@@ -83,12 +82,9 @@ fn shown(what: Palette) -> impl IntoElement {
             let types = if q.trim().is_empty() { picked_types.get() } else { Vec::new() };
             (q, types)
         });
-        // A device that holds part of the space asks again once more of it came.
-        let held = computed(|| read(|s| lite_ui::space_held(s.nav.space(), s)));
         // The next key drops the question before it.
         effect(move || {
             let (q, types) = wanted.get();
-            held.get();
             spawn(async move {
                 searching.set(true);
                 if !q.is_empty() {
@@ -150,7 +146,6 @@ fn shown(what: Palette) -> impl IntoElement {
         Palette::Find => read(|s| chips(&query.get(), &results.get(), s)),
         _ => Vec::new(),
     });
-    let held = computed(move || read(|s| lite_ui::space_notice(s.nav.space(), s).filter(|_| what == Palette::Find)));
     let space = peek(|s| s.store.space(s.nav.space()).map(|c| c.name.clone()).unwrap_or_default());
     dialog()
         .presentation(if phone { ModalPresentation::PageSheet } else { ModalPresentation::FullScreen })
@@ -207,15 +202,6 @@ fn shown(what: Palette) -> impl IntoElement {
                     scroll().horizontal().flex_grow(0.0).flex_shrink(0.0).child(row.child(each(offered, |c| c.key.clone(), move |chip, _| {
                         type_chip(chip, picked_types)
                     })))
-                }))
-                .child(dynamic(move || {
-                    let notice = held.get()?;
-                    let action = notice.action.map(|a| {
-                        let label = a.label();
-                        quiet(label, move || act(|s| a.run(s)))
-                    });
-                    let line = text(notice.text).text_size(px(12.0)).text_color(|| theme().muted_foreground);
-                    Some(view().flex_row().items_center().gap(px(10.0)).px(px(18.0)).pb(px(6.0)).child(line).child(action))
                 }))
                 .child(when(move || error.with(|e| !e.is_empty()), move || {
                     text(move || SharedString::from(error.get())).p(px(14.0)).text_color(|| theme().destructive)

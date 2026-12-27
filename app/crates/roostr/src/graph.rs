@@ -11,7 +11,6 @@ use std::time::Duration;
 use nsh_base::{button, input};
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline, LineCap};
 use nsh_core::prelude::*;
-use roostr_core::lite_ui;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::relations::{current_space_id, space_relations};
 use roostr_map::live::{Hub, Local};
@@ -227,31 +226,24 @@ pub(crate) fn graph(focus: Option<String>) -> impl IntoElement {
         .child(levels(page))
 }
 
-/// Builds the graph, again when another space opens or a light device has all of this one.
+/// Builds the graph, again when another space opens.
 fn load(page: Page, focus: Option<String>) {
     let of = computed(|| {
         read(|s| {
             let space = current_space_id(s);
-            let held = lite_ui::space_held(&space, s);
-            (s.store.loaded && !space.is_empty()).then_some((space, held))
+            (s.store.loaded && !space.is_empty()).then_some(space)
         })
     });
     let owner = Owner::current();
     effect(move || {
-        let Some((space, _)) = of.get() else { return };
+        let Some(space) = of.get() else { return };
         let focus = focus.clone();
         let build = async move {
             page.says.set("Loading graph…".to_owned());
-            let (rows, relations, types, counts, first) = peek(|s| {
+            let (rows, relations, types, first) = peek(|s| {
                 let relations: Vec<_> = space_relations(&s.store.relations, &space).into_iter().cloned().collect();
-                let counts = match roostr_core::lite::status(s) {
-                    Some(held) if !held.is_full(&space) => {
-                        roostr_core::lite::lite(s).map(|l| l.type_counts(&space)).unwrap_or_default()
-                    }
-                    _ => HashMap::default(),
-                };
                 let first = s.store.channels.first().is_some_and(|c| c.id == space);
-                (s.store.query_all(serde_json::json!({})), relations, s.store.types.clone(), counts, first)
+                (s.store.query_all(serde_json::json!({})), relations, s.store.types.clone(), first)
             });
             let rows = match rows.await {
                 Ok(rows) => rows,
@@ -259,7 +251,7 @@ fn load(page: Page, focus: Option<String>) {
             };
             let of = space.clone();
             let made = peek(|s| {
-                s.rt.background(async move { build_schema_graph(rows, &of, first, &relations, &types, &counts) })
+                s.rt.background(async move { build_schema_graph(rows, &of, first, &relations, &types) })
             });
             let built = Rc::new(Built::new(made.await));
             page.says.set(if built.g.types.is_empty() { "Nothing in this space yet.".to_owned() } else { String::new() });
@@ -407,7 +399,7 @@ fn draw(page: Page) -> Painter {
                 .move_to((t.a.cos() * from) as f32, (t.a.sin() * from) as f32)
                 .line_to((t.a.cos() * to) as f32, (t.a.sin() * to) as f32)
                 .stroke();
-            let words = format!("{}  {}", titled(&t.icon, &t.name), t.objects.len() as u64 + t.shadow);
+            let words = format!("{}  {}", titled(&t.icon, &t.name), t.objects.len());
             p = p.font("500 60px system-ui");
             p = along(p, t.a, g.rt + t.rad + 40.0, true, &words, ink(INK, if on { 1.0 } else { 0.25 }));
         }
@@ -453,15 +445,6 @@ fn draw(page: Page) -> Painter {
         p = disc(p.begin_path(), t.x, t.y, t.rad).stroke();
         let dots = t.objects.iter().filter(|o| seen(o.x, o.y, DOT_R));
         p = dots.fold(p.fill_color(of_type(t, k)).begin_path(), |p, o| disc(p, o.x, o.y, DOT_R)).fill();
-        // What a light device has not loaded, faint after the rest.
-        let rest = t.objects.len()..t.objects.len() + t.shadow_dots();
-        p = rest
-            .fold(p.fill_color(of_type(t, k * 0.22)).begin_path(), |p, j| {
-                let r = roostr_map::model::DOT_SPACING * (j as f64 + 0.5).sqrt();
-                let a = j as f64 * 2.39996;
-                disc(p, t.x + r * a.cos(), t.y + r * a.sin(), DOT_R)
-            })
-            .fill();
     }
 
     if let (Some(o), Some(t)) = (d.sel_obj_ref(&b), d.sel_type) {
@@ -480,7 +463,7 @@ fn draw(page: Page) -> Painter {
         }
         p = p.font("500 22px system-ui");
         for t in &g.types {
-            let words = format!("{}  {}", titled(&t.icon, &t.name), t.objects.len() as u64 + t.shadow);
+            let words = format!("{}  {}", titled(&t.icon, &t.name), t.objects.len());
             let color = ink(INK, if d.type_on(&b, t.index) { 1.0 } else { 0.3 });
             p = along(p, t.a, g.rt + t.rad + 18.0, true, &words, color);
         }
@@ -769,15 +752,6 @@ fn about(s: &roostr_core::State, b: &Built, d: &Derived) -> AnyElement {
         space_relations(&s.store.relations, &space).into_iter().map(|r| (r.key.as_str(), r)).collect();
     let every = g.props.len() + g.idle.len();
     let body = view().gap(px(8.0));
-    let missing = |n: u64| {
-        (n > 0).then(|| {
-            let space = space.clone();
-            view()
-                .gap(px(6.0))
-                .child(small(lite_ui::shadow_label(n), DIM))
-                .child(quiet(lite_ui::LOAD_SPACE, move || act(|s| lite_ui::load_space(&space, s))))
-        })
-    };
     if let (Some(t), Some(o)) = (d.sel_type.map(|t| &g.types[t]), d.sel_obj_ref(b)) {
         let names: HashMap<&str, &str> = s.store.summaries.iter().map(|o| (o.id.as_str(), o.name.as_str())).collect();
         let field = |key: String, value: String| {
@@ -822,7 +796,6 @@ fn about(s: &roostr_core::State, b: &Built, d: &Derived) -> AnyElement {
         return body
             .child(heading(titled(&t.icon, &t.name)))
             .child(small(format!("{} objects · {} of {every} properties in use", t.objects.len(), usage.len()), DIM))
-            .child(missing(t.shadow))
             .child(usage.iter().map(|(key, u)| share(named(key), *u, of_type(t, 1.0))).collect::<Vec<_>>())
             .child(small("Not used", DIM).pt(px(4.0)))
             .child(small(unused.join(", "), 0x6f7686))
@@ -844,7 +817,6 @@ fn about(s: &roostr_core::State, b: &Built, d: &Derived) -> AnyElement {
     }
     body.child(heading(format!("{} objects", g.object_count)))
         .child(small(format!("{} types, {} properties in use", g.types.len(), g.props.len()), DIM))
-        .child(missing(g.shadow_count))
         .child(small("Press something to pin it, twice on an object to open it. Scroll or pinch to zoom.", DIM))
         .into_element()
 }

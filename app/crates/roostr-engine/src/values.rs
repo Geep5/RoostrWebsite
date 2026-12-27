@@ -1,5 +1,3 @@
-//! Port of `core-values.ts` / Engine.swift `packCoreValueMaps`.
-//!
 //! Protobuf maps carry insertion order, unlike Odin's JSON object maps. Only
 //! schema map slots become ordered pairs; user map keys are never interpreted
 //! as schema properties. Transport encoding, not a second domain codec.
@@ -187,7 +185,7 @@ mod tests {
 
     /// User map keys that collide with schema slots (`entries`) or JS
     /// prototypes (`__proto__`) are opaque: packing a change's nested maps and
-    /// unpacking them gives the change back (`parity-codec.ts`).
+    /// unpacking them gives the change back.
     #[test]
     fn map_transport_preserves_opaque_keys() {
         let change = json!({

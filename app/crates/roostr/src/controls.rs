@@ -24,7 +24,7 @@ use crate::rows::{self, Picked, finished};
 use crate::settings::{hint, says};
 use crate::shell::{is_phone, touch, words};
 use crate::signs::{Sign, sign};
-use crate::table::{Entry, getting, mark, open};
+use crate::table::{Entry, mark, open};
 use crate::view_settings::{self, leads};
 use crate::views_bar::{self, Asked, back, look, rule, side, title, tool};
 use crate::{filters, sorts, templates};
@@ -398,7 +398,6 @@ fn kinds(id: Rc<str>) -> impl IntoElement {
 fn existing(id: Rc<str>) -> impl IntoElement {
     let (of, to) = (id.clone(), id.clone());
     let trouble = signal(String::new());
-    let space = peek(|s| s.store.object(&id).map(|o| object_space_id(&s.store, &o.fields)).unwrap_or_default());
     let all = move |q: &str| {
         read(|s| {
             let Some(collection) = s.store.object(&of) else { return Vec::new() };
@@ -417,7 +416,7 @@ fn existing(id: Rc<str>) -> impl IntoElement {
         let added = peek(|s| bulk::add_to(to.to_string(), vec![p.id], s));
         spawn(async move { trouble.set(added.await.err().map(|why| why.to_string()).unwrap_or_default()) });
     };
-    view().child(picks(all, add, None)).child(getting(space)).child(says(trouble, true))
+    view().child(picks(all, add, None)).child(says(trouble, true))
 }
 
 pub(crate) fn cross(name: impl Into<SharedString>, press: impl Fn() + 'static) -> impl IntoElement {

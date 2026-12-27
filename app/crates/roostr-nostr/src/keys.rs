@@ -1,4 +1,4 @@
-//! The device's Nostr identity (keys.ts, Nostr.swift): secret parsing,
+//! The device's Nostr identity: secret parsing,
 //! x-only public keys, BIP-340 signing and verification, ECDH, the author id.
 
 use std::fmt;
@@ -77,7 +77,7 @@ impl Keys {
         Self::from_secret_bytes(&bytes)
     }
 
-    /// keys.ts `parseKey`: an `nsec1…` string or a 64-hex secret,
+    /// An `nsec1…` string or a 64-hex secret,
     /// surrounding whitespace ignored.
     pub fn parse(input: &str) -> Result<Self, KeyError> {
         let trimmed = input.trim();
@@ -107,7 +107,7 @@ impl Keys {
         &self.secret
     }
 
-    /// Lowercase hex of the secret (what keys.ts persists).
+    /// Lowercase hex of the secret (the stored form).
     pub fn secret_hex(&self) -> String {
         hex::encode(self.secret)
     }
@@ -214,15 +214,14 @@ pub fn verify_hash(pubkey_hex: &str, hash: &[u8; 32], sig_hex: &str) -> bool {
     key.verify_raw(hash, &sig).is_ok()
 }
 
-/// The author id the Odin server derives (nostr.odin, keys.ts
-/// `authorIdFor`): sha256 of the UTF-8 bytes of the lowercase 64-hex secret
+/// The author id the Odin server derives (nostr.odin): sha256 of the UTF-8 bytes of the lowercase 64-hex secret
 /// *string*, first 8 bytes as 16 hex characters.
 pub fn author_id_for(secret_hex: &str) -> String {
     let digest = Sha256::digest(secret_hex.to_ascii_lowercase().as_bytes());
     hex::encode(&digest[..8])
 }
 
-/// sync.ts `npubToHex`: an `npub1…` or 64-hex public key as lowercase hex.
+/// An `npub1…` or 64-hex public key as lowercase hex.
 pub fn npub_to_hex(text: &str) -> Option<String> {
     let trimmed = text.trim();
     if let Some(hex) = bech32::decode_hex32(trimmed, "npub") {

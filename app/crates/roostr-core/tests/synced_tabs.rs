@@ -115,9 +115,6 @@ impl Vault {
 struct Handle(Arc<Vault>);
 
 impl Backend for Handle {
-    fn describe(&self) -> String {
-        "vault with preferences".into()
-    }
 
     fn settings(&self) -> BoxFuture<Result<Settings>> {
         boxed(async {
@@ -198,9 +195,6 @@ impl Backend for Handle {
         boxed(async { Ok(JsonMap::new()) })
     }
 
-    fn sync_digest(&self) -> BoxFuture<Result<JsonMap>> {
-        boxed(async { Ok(JsonMap::new()) })
-    }
 
     fn events(&self) -> BoxStream<Result<BackendEvent>> {
         let (tx, rx) = mpsc::unbounded();

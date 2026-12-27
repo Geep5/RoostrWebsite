@@ -21,7 +21,7 @@ use crate::live::{act, computed, peek, read};
 use crate::props::{Cell, Pick, faint, named_object, picks, plain, popped, written};
 use crate::settings::{hint, line, quiet, says};
 use crate::shell::{listed, token, touch, words};
-use crate::table::{follow_commits, getting, open};
+use crate::table::{follow_commits, open};
 
 /// An object's icon and name; an agent's too, which no list holds.
 pub(crate) fn label(id: &str, s: &State) -> (String, String) {
@@ -194,7 +194,6 @@ pub(crate) fn links(cell: Cell, fixed: bool) -> impl IntoElement {
         let kind = peek(|s| create_type(s, &made.rel));
         let what = peek(|s| s.store.types.iter().find(|t| t.key == kind).map(|t| t.name.to_lowercase()));
         let (added, home) = (choose.clone(), space.clone());
-        let of_space = space.clone();
         let make: Rc<dyn Fn(String)> = Rc::new(move |name| {
             let created = act(|s| match kind.as_str() {
                 "agent" => new_agent(&home, &name, tags(&made.object, s), s),
@@ -214,7 +213,7 @@ pub(crate) fn links(cell: Cell, fixed: bool) -> impl IntoElement {
             read(|s| candidates(&of, &space, &linked, q, s))
         };
         let list = picks(all, move |p| choose(p.id), Some((what.unwrap_or_else(|| "object".into()), make)));
-        view().child(list).child(getting(of_space))
+        list
     });
     view().gap(px(3.0)).child(chips.child(menu)).child(broken).child(says(trouble, true))
 }

@@ -27,7 +27,7 @@ use crate::files::{self, Attached};
 use crate::live::{act, computed, peek, read};
 use crate::motion::Moves;
 use crate::props::{menu_row, plain, popped};
-use crate::table::{getting, tick_box};
+use crate::table::tick_box;
 
 /// The tallest the field grows.
 const TALLEST: Points = px(160.0);
@@ -361,7 +361,6 @@ pub(crate) fn composer(chat: Chat, asks: &'static str, attached: Signal<Vec<Atta
     let (caret, placed, text) = (draft.caret, draft.placed, draft.text);
     let (add, about) = (chat.clone(), chat.about);
     let (heard, none, tinted, stop) = (draft.clone(), draft.clone(), draft.clone(), draft.clone());
-    let naming = none.clone();
     let nothing = computed(move || none.nothing());
     view()
         .element_ref(&anchor)
@@ -375,12 +374,11 @@ pub(crate) fn composer(chat: Chat, asks: &'static str, attached: Signal<Vec<Atta
             let anchor = anchor.clone();
             move || {
                 let line = move || SharedString::from(nothing.get().unwrap_or_default());
-                let whole = whole(&naming);
                 overlay()
                     .anchor(&anchor)
                     .placement(Placement::Top)
                     .align(Align::Start)
-                    .child(panel().w(px(300.0)).child(quiet(line).text_size(px(13.0)).p(px(6.0))).child(whole))
+                    .child(panel().w(px(300.0)).child(quiet(line).text_size(px(13.0)).p(px(6.0))))
             }
         }))
         .child(trouble(&chat))
@@ -614,16 +612,6 @@ fn answering(chat: &Chat) -> impl IntoElement {
     })
 }
 
-/// While an object is being named: its space, got where this device holds only part of it.
-fn whole(draft: &Draft) -> impl IntoElement + use<> {
-    let (of, chat) = (draft.clone(), draft.chat.clone());
-    let object = computed(move || of.query().is_some_and(|(sigil, _)| sigil == '!'));
-    dynamic(move || {
-        let object = chat.object().filter(|_| object.get())?;
-        Some(getting(peek(|s| object_space_id(&s.store, &object.fields))))
-    })
-}
-
 /// The menu for what the caret is writing; the arrows move in it, Return and Tab take one.
 fn offered(draft: Draft, offers: Memo<Vec<Offer>>, anchor: &ElementRef) -> impl IntoElement + use<> {
     let picked = draft.picked;
@@ -649,7 +637,6 @@ fn offered(draft: Draft, offers: Memo<Vec<Offer>>, anchor: &ElementRef) -> impl 
         let shut = shut.clone();
         move |_| shut()
     });
-    let whole = whole(&draft);
     let rows = move |at: Position| {
         let i = at.index();
         let (draft, choose) = (draft.clone(), choose.clone());
@@ -688,7 +675,7 @@ fn offered(draft: Draft, offers: Memo<Vec<Offer>>, anchor: &ElementRef) -> impl 
             list(move || offers.with(Vec::len), rows).keyboard_taps(KeyboardTaps::Handled)
                 .estimated_item_size(px(30.0))
                 .h(move || px((offers.with(Vec::len) as f32 * 30.0).min(240.0))),
-        ).child(whole))
+        ))
 }
 
 #[cfg(test)]

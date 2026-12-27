@@ -1,6 +1,5 @@
 //! Views over a made-up vault: what they show, and what each press writes.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Once};
 use std::time::Duration;
@@ -18,9 +17,8 @@ use nsh_testing::{DragOptions, Headless};
 use parking_lot::Mutex;
 use roostr_core::backend::{Backend, BackendEvent};
 use roostr_core::create::FileBytes;
-use roostr_core::lite::{LiteControl, VaultEstimate};
 use roostr_core::types::{
-    LiteStatus, Object, ObjectSummary, QueryResult, QueryRow, RelationDef, Settings, Space, SyncStatus, Value,
+    Object, ObjectSummary, QueryResult, QueryRow, RelationDef, Settings, Space, Value,
 };
 use roostr_core::{JsonMap, State};
 use roostr_rt::{BoxFuture, BoxStream, Task};
@@ -40,8 +38,6 @@ struct Vault {
     stuck: std::sync::atomic::AtomicBool,
     /// The property whose writes are refused.
     refuses: Mutex<String>,
-    /// It holds part of the account: the spaces and objects asked to be got.
-    lite: Option<Mutex<Vec<String>>>,
     tell: Mutex<Option<UnboundedSender<Result<BackendEvent>>>>,
 }
 
@@ -134,9 +130,6 @@ fn ready<T: Send + 'static>(value: T) -> BoxFuture<Result<T>> {
 }
 
 impl Backend for Shared {
-    fn describe(&self) -> String {
-        "a made-up vault".into()
-    }
     fn settings(&self) -> BoxFuture<Result<Settings>> {
         ready(Settings { has_key: true, ..Settings::default() })
     }
@@ -211,50 +204,11 @@ impl Backend for Shared {
     fn serving(&self, _: &[String]) -> BoxFuture<Result<JsonMap>> {
         ready(self.0.serving.clone())
     }
-    fn sync_digest(&self) -> BoxFuture<Result<JsonMap>> {
-        ready(JsonMap::new())
-    }
     fn events(&self) -> BoxStream<Result<BackendEvent>> {
         let (tell, told) = unbounded();
         let _ = tell.unbounded_send(Ok(BackendEvent::Hello));
-        if self.0.lite.is_some() {
-            let lite = Some(LiteStatus { ready: true, checked: true, ..LiteStatus::default() });
-            let _ = tell.unbounded_send(Ok(BackendEvent::Status(SyncStatus { lite, ..SyncStatus::default() })));
-        }
         *self.0.tell.lock() = Some(tell);
         Box::pin(told)
-    }
-    fn lite(&self) -> Option<Arc<dyn LiteControl>> {
-        self.0.lite.is_some().then(|| Arc::new(Shared(self.0.clone())) as Arc<dyn LiteControl>)
-    }
-}
-
-impl Shared {
-    fn got(&self, what: impl IntoIterator<Item = String>) {
-        self.0.lite.as_ref().unwrap().lock().extend(what);
-    }
-}
-
-impl LiteControl for Shared {
-    fn type_counts(&self, _: &str) -> HashMap<String, u64> {
-        HashMap::new()
-    }
-    fn load_space(&self, space_id: &str) -> BoxFuture<Result<()>> {
-        self.got([space_id.to_owned()]);
-        ready(())
-    }
-    fn fetch(&self, ids: Vec<String>) -> BoxFuture<Result<()>> {
-        self.got(ids);
-        ready(())
-    }
-    fn estimate(&self) -> BoxFuture<Result<VaultEstimate>> {
-        ready(VaultEstimate::default())
-    }
-    fn sync_fully(&self) -> BoxFuture<Result<()>> {
-        ready(())
-    }
-    fn switch_to_lite(&self) -> BoxFuture<Result<()>> {
-        ready(())
     }
 }
 
@@ -507,41 +461,6 @@ fn a_column_is_added_made_and_reached_with_the_arrows() {
     app.press("text:New property “Size”").unwrap();
     app.press("text:Number").unwrap();
     until(&mut app, "made and added", |_| roostr_views::config::card_columns(&vault.objects.lock()[1].fields).iter().any(|c| c.visible && c.key == "size"));
-}
-
-#[test]
-fn a_part_of_the_account_gets_what_a_view_shows() {
-    let mut lite = Vault::holding(vec![object("view", "query", "Things", &[])]);
-    lite.lite = Some(Mutex::default());
-    let vault = Arc::new(lite);
-    let mut shown = app(&vault, "view");
-    shown.wait_for("Showing what this device holds").unwrap();
-    let got = |vault: &Arc<Vault>| vault.lite.as_ref().unwrap().lock().clone();
-    until(&mut shown, "the space asked for", |_| got(&vault).contains(&SPACE.to_owned()));
-
-    let mut lite = Vault::holding(vec![collection(&["far"], &[])]);
-    lite.lite = Some(Mutex::default());
-    let vault = Arc::new(lite);
-    let mut shown = app(&vault, "view");
-    until(&mut shown, "the members asked for", |_| got(&vault).contains(&"far".to_owned()));
-    // What can be added is the whole space's.
-    assert!(!got(&vault).contains(&SPACE.to_owned()));
-    shown.press("label:New from a template").unwrap();
-    shown.press("text:Existing object").unwrap();
-    until(&mut shown, "the space asked for", |_| got(&vault).contains(&SPACE.to_owned()));
-}
-
-#[test]
-fn a_link_s_menu_gets_the_whole_space() {
-    let mut objects = tasks(1);
-    objects.push(collection(&["t0"], &[("viewRelations", list(&["about"]))]));
-    let mut lite = Vault::holding(objects);
-    lite.lite = Some(Mutex::default());
-    let vault = Arc::new(lite);
-    let mut app = app(&vault, "view");
-    until(&mut app, "the row", |app| app.shows("Task 0"));
-    app.press("label:About of Task 0").unwrap();
-    until(&mut app, "the space asked for", |_| vault.lite.as_ref().unwrap().lock().contains(&SPACE.to_owned()));
 }
 
 #[test]

@@ -1,10 +1,7 @@
-//! Device-local small values: what the Svelte replica keeps in
-//! `localStorage` (`roostr-key`, `roostr-space-keys`, `roostr-relays`,
-//! `roostr-invites-sent`, join requests, …), under the same key names.
+//! Device-local small values (`roostr-key`, `roostr-space-keys`, `roostr-relays`,
+//! `roostr-invites-sent`, join requests, …).
 //!
-//! In the browser it *is* `localStorage` - the GPUI build is served from the
-//! same origin as the Svelte app, so a key saved by roostr.space/app is
-//! picked up here. Natively it is one JSON object in a file readable only by
+//! In the browser it is `localStorage`. Natively it is one JSON object in a file readable only by
 //! the user (mode 0600), since it holds the secret key and the space keys.
 
 #[cfg(not(target_family = "wasm"))]
@@ -48,7 +45,7 @@ impl LocalKv for InMemoryLocalKv {
 }
 
 /// The page's `localStorage`. Unavailable storage (a sandboxed frame)
-/// reads as empty and drops writes, as keys.ts' guards do.
+/// reads as empty and drops writes.
 #[cfg(target_family = "wasm")]
 #[derive(Default)]
 pub struct BrowserLocalKv;

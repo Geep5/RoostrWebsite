@@ -29,7 +29,6 @@ fn nostr_tools_keys_and_bech32() {
         assert_eq!(keys.pubkey(), s(&key["pubkey"]));
         assert_eq!(keys.npub(), s(&key["npub"]));
         assert_eq!(keys.nsec(), s(&key["nsec"]));
-        // keys.ts authorIdFor, run on the same secret.
         assert_eq!(keys.author_id(), s(&key["authorId"]));
         assert_eq!(
             author_id_for(&keys.secret_hex().to_uppercase()),

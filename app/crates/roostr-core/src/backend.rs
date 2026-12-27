@@ -28,10 +28,6 @@ pub enum BackendEvent {
     Committed(String),
     /// The replica's relay sync moved (a daemon sends none).
     Status(SyncStatus),
-    /// The replica finished preparing the objects it opened without
-    /// ([`SyncStatus::preparing`]): reads see the whole vault now, so
-    /// anything shown may have been partial.
-    Prepared,
     /// An agent's live progress on a reply ([`crate::live`]).
     Live(LiveEvent),
     /// A direct-line signal (kind 25079, [`crate::direct`]) heard from the
@@ -41,8 +37,6 @@ pub enum BackendEvent {
 }
 
 pub trait Backend: MaybeSend + MaybeSync + 'static {
-    /// Human-readable description for status UI ("glon-odin at http://127.0.0.1:7333").
-    fn describe(&self) -> String;
     fn settings(&self) -> BoxFuture<Result<Settings>>;
     fn objects(&self) -> BoxFuture<Result<Vec<ObjectSummary>>>;
     fn object(&self, id: &str) -> BoxFuture<Result<Object>>;
@@ -56,8 +50,6 @@ pub trait Backend: MaybeSend + MaybeSync + 'static {
     /// `POST /api/serving {objectIds}`: which machine serves each object
     /// (`{ "<id>": {machineId, reason, skills, candidates} }`).
     fn serving(&self, object_ids: &[String]) -> BoxFuture<Result<JsonMap>>;
-    /// `GET /api/sync/digest`: `{digest, objects, changes, computedAt}`.
-    fn sync_digest(&self) -> BoxFuture<Result<JsonMap>>;
     /// One connection to the commit stream: its events, ending with one `Err`
     /// when the stream fails or closes (the caller reconnects). Dropping the
     /// stream closes the connection. On the desktop polling it may block
@@ -67,10 +59,6 @@ pub trait Backend: MaybeSend + MaybeSync + 'static {
     /// The identity this backend holds on the device (the replica); `None`
     /// for a daemon, whose harness serves identity, profile and join requests.
     fn account(&self) -> Option<std::sync::Arc<dyn Account>> {
-        None
-    }
-    /// The vault controls of a replica (lite or full); `None` for a daemon.
-    fn lite(&self) -> Option<std::sync::Arc<dyn crate::lite::LiteControl>> {
         None
     }
     /// The local engine's record store (`GET /api/records/status`: `journal`

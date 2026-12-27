@@ -13,21 +13,20 @@ use nsh_core::prelude::*;
 use nsh_core::{ObjectPosition, PositionAxis};
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{object_icon, type_icon};
-use roostr_core::relations::{format_glyph, is_reserved_key, object_space_id, space_relations};
+use roostr_core::relations::{format_glyph, is_reserved_key, space_relations};
 use roostr_core::types::{Fields, Object, QueryRow, Value, is_system_type};
-use roostr_core::lite_ui::Notice;
-use roostr_core::{State, api, collection, cover, create, lite, lite_ui, pins};
+use roostr_core::{State, api, collection, cover, create, pins};
 use roostr_views::board;
 use roostr_views::config;
 use roostr_views::pinned::{
-    self, GALLERY_LIMIT, gallery_columns, is_set, link_targets, manual_order, month, query_body, space_rels,
+    GALLERY_LIMIT, gallery_columns, is_set, manual_order, month, query_body, space_rels,
 };
 use roostr_views::query::{find_rel, row_icon, row_name};
 
 use crate::live::{act, computed, later, peek, read};
 use crate::motion::{Moves, arrow, curtain, folded, springs, tap, tick_mark};
 use crate::palette::{self, Palette};
-use crate::props::{menu_row, popped};
+use crate::props::popped;
 use crate::shell::{icon, listed, token, tool};
 use crate::signs::{Sign, sign};
 use crate::table::follow_commits;
@@ -152,8 +151,6 @@ enum Line {
     /// A board's column and how many are in it.
     Column { pin: String, name: String, count: usize },
     Month { pin: String },
-    /// A query's records, while this device doesn't have all of its space.
-    Partial { pin: String, space: String },
     Section { name: &'static str, open: bool },
     Object(Entry),
     Note(String),
@@ -170,7 +167,6 @@ impl Line {
             Line::Cards { pin, .. } => format!("cards:{pin}"),
             Line::Column { pin, name, .. } => format!("col:{pin}:{name}"),
             Line::Month { pin } => format!("month:{pin}"),
-            Line::Partial { pin, .. } => format!("partial:{pin}"),
             Line::Section { name, .. } => format!("section:{name}"),
             Line::Object(entry) => format!("obj:{}", entry.id),
             Line::Note(line) => format!("note:{line}"),
@@ -217,7 +213,6 @@ pub(crate) fn sidebar() -> impl IntoElement {
         .test_id("sidebar")
         .w(move || px(width.get()))
         .child(head())
-        .child(notice())
         .child(contents(POINTER, move || width.get()))
         .child(grip)
 }
@@ -333,34 +328,16 @@ fn pressed(name: &'static str, press: impl Fn() + 'static) -> nsh_base::ButtonEl
         .on_press(press)
 }
 
-/// What a device that holds only part of the account says about this space.
-pub(crate) fn notice() -> impl IntoElement {
-    let notice = computed(|| read(|s| lite_ui::ready_notice(s.nav.space(), s)));
-    dynamic(move || Some(noticed(notice.get()?)))
-}
-
-fn noticed(notice: Notice) -> impl IntoElement {
-    let button = notice.action.map(|action| {
-        let label = action.label();
-        menu_row(move || act(|s| action.run(s))).child(text(label).text_size(px(12.0)).text_color(|| theme().primary))
-    });
-    view().px(px(14.0)).pb(px(8.0)).gap(px(6.0)).child(small(notice.text)).child(button)
-}
-
 /// Keeps what pin `id` holds up to date while it is shown.
 fn hold(id: String, holds: Holds) {
     let of = id.clone();
     later(move |s| s.store.ensure_object(&of));
     let owner = Owner::current();
-    let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
     let load = move || {
-        let (id, asked) = (id.clone(), asked.clone());
+        let id = id.clone();
         let task = async move {
             let Ok(object) = act(|s| s.store.fetch_object(&id)).await else { return };
-            let body = act(|s| {
-                fill(&object, &mut asked.borrow_mut(), s);
-                query_body(s, &object)
-            });
+            let body = act(|s| query_body(s, &object));
             let mut rows = match body {
                 Some(body) => match act(|s| api::query(body, s)).await {
                     Ok(found) => found.records,
@@ -385,35 +362,12 @@ fn hold(id: String, holds: Holds) {
     follow_commits(load);
 }
 
-/// A device holding only part of the account asks for what this pin shows.
-fn fill(object: &Object, asked: &mut Vec<String>, s: &mut State) {
-    if lite::status(s).is_none() {
-        return;
-    }
-    let ids = match object.type_key.as_str() {
-        "collection" => pinned::members(object),
-        _ if is_set(object) => {
-            let space = object_space_id(&s.store, &object.fields);
-            if !lite_ui::space_held(&space, s) {
-                lite_ui::ensure_space(&space, s);
-            }
-            return;
-        }
-        _ => link_targets(object),
-    };
-    if !ids.is_empty() && ids != *asked {
-        asked.clone_from(&ids);
-        lite_ui::fetch(ids, s);
-    }
-}
-
 fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>, shut: &HashMap<String, bool>, whole: &[String]) -> Vec<Line> {
     let mut out = Vec::new();
     for id in pinned_ids(s) {
         let held = holds.get(&id);
         let calendar = |h: &Held| is_set(&h.object) && config::view_type(&h.object.fields) == "calendar";
-        let partial = held.and_then(|h| partly(s, &h.object));
-        let holds_any = partial.is_some() || held.is_some_and(|h| !h.rows.is_empty() || calendar(h));
+        let holds_any = held.is_some_and(|h| !h.rows.is_empty() || calendar(h));
         let folded = folds.get(&id).copied().unwrap_or_else(|| {
             s.store.object(&id).is_none_or(|o| pins::collapsed(&o.fields).unwrap_or(false))
         });
@@ -421,10 +375,8 @@ fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>
         out.push(Line::Top(id.clone()));
         let cover = held.and_then(|h| covered(&h.object.fields));
         out.push(Line::Pin { id: id.clone(), open: holds_any.then_some(!folded), cover });
-        match (held.filter(|_| holds_any && !folded), partial) {
-            (Some(_), Some(space)) => out.push(Line::Partial { pin: id, space }),
-            (Some(held), None) => records(s, &id, held, whole.contains(&id), &mut out),
-            (None, _) => {}
+        if let Some(held) = held.filter(|_| holds_any && !folded) {
+            records(s, &id, held, whole.contains(&id), &mut out);
         }
         out.push(foot);
     }
@@ -488,15 +440,6 @@ fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>
 
 fn covered(fields: &Fields) -> Option<Cover> {
     Some((cover::cover_file(fields)?, cover::cover_y(fields)))
-}
-
-/// The space a query looks in, while this device holds only part of it.
-fn partly(s: &State, object: &Object) -> Option<String> {
-    if !is_set(object) || object.type_key == "collection" {
-        return None;
-    }
-    let space = object_space_id(&s.store, &object.fields);
-    (!lite_ui::space_held(&space, s)).then_some(space)
 }
 
 fn or_untitled(name: &str) -> String {
@@ -592,7 +535,6 @@ fn inside(line: Line, shown: Shown) -> AnyElement {
             .child(small(count.to_string()))
             .into_element(),
         Line::Month { pin } => calendar(pin, holds).into_element(),
-        Line::Partial { space, .. } => partial(space).into_element(),
         Line::More { pin, count, all } => more(pin, count, all, whole, size).into_element(),
         Line::Object(entry) => {
             let lock = crate::property::lock(&entry.id);
@@ -629,28 +571,6 @@ fn more(pin: String, count: usize, all: bool, whole: Signal<Vec<String>>, size: 
         })
         .child(text(label).text_size(px(size.small)).font_weight(FontWeight::MEDIUM))
         .child(sign(if all { Sign::Ascending } else { Sign::Right }, size.small + 2.0, || theme().foreground))
-}
-
-/// How far the space a query needs has come, over bars where its records will be.
-fn partial(space: String) -> impl IntoElement {
-    let line = computed({
-        let space = space.clone();
-        move || read(|s| lite_ui::loading_line(&space, s))
-    });
-    let bar = |part: f32| view().h(px(9.0)).w(relative(part)).rounded(px(5.0)).bg(|| theme().muted).animate_pulse();
-    view().px(px(2.0)).py(px(4.0)).child(dynamic(move || {
-        Some(match line.get() {
-            Some(line) => view()
-                .role(AccessibilityRole::Status)
-                .px(px(14.0))
-                .gap(px(8.0))
-                .child(small(line))
-                .child(bar(0.8))
-                .child(bar(0.55))
-                .into_element(),
-            None => noticed(read(|s| lite_ui::space_notice(&space, s))?).into_element(),
-        })
-    }))
 }
 
 fn small(line: impl Into<SharedString>) -> impl IntoElement {
@@ -1122,7 +1042,7 @@ fn new_property(size: Size) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use roostr_core::types::{LiteStatus, ObjectSummary, Space};
+    use roostr_core::types::{ObjectSummary, Space};
 
     use super::*;
 
@@ -1172,17 +1092,5 @@ mod tests {
         };
         assert_eq!(shown(&[]), (6, Some((10, false))));
         assert_eq!(shown(&["pin".to_owned()]), (10, Some((10, true))));
-    }
-
-    #[test]
-    fn a_query_over_a_space_that_is_not_all_here_shows_no_records() {
-        let (mut s, holds) = space();
-        let open = HashMap::from([("pin".to_owned(), false)]);
-        s.store.status.lite = Some(LiteStatus::default());
-        let partly = lines(&s, &holds, &open, &HashMap::new(), &[]);
-        assert!(partly.contains(&Line::Partial { pin: "pin".into(), space: "space".into() }));
-        assert!(!partly.iter().any(|l| matches!(l, Line::Cards { .. })));
-        s.store.status.lite = Some(LiteStatus { full_spaces: vec!["space".into()], ..LiteStatus::default() });
-        assert!(lines(&s, &holds, &open, &HashMap::new(), &[]).iter().any(|l| matches!(l, Line::Cards { .. })));
     }
 }

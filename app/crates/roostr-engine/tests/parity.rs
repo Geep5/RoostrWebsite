@@ -146,7 +146,7 @@ fn codec_map_order_and_malformed_input() {
     );
 }
 
-/// serving_fixtures.json (parity-serving.ts, ServingContractTests.swift).
+/// serving_fixtures.json.
 #[test]
 fn serving_fixtures() {
     let engine = engine();

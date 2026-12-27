@@ -141,10 +141,6 @@ fn a_panel_answering_requests_loads_the_store_and_feeds_its_events() {
     );
     assert_eq!(s.store.connection, Connection::Ready);
     assert_eq!(
-        s.store.backend().describe(),
-        "Mac Studio through Roostr Ext"
-    );
-    assert_eq!(
         s.store.space("space-1").map(|c| c.name.as_str()),
         Some("Home")
     );

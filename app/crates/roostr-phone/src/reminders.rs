@@ -151,9 +151,7 @@ pub fn follow(backend: ReplicaBackend, s: &mut State) {
             loop {
                 match events.next().await {
                     None => return,
-                    Some(Ok(
-                        BackendEvent::Committed(_) | BackendEvent::Hello | BackendEvent::Prepared,
-                    )) => break,
+                    Some(Ok(BackendEvent::Committed(_) | BackendEvent::Hello)) => break,
                     Some(_) => {}
                 }
             }

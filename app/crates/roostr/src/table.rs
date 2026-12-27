@@ -14,11 +14,10 @@ use nsh_core::{AccessibilityRole, AccessibilityState, Checked, MouseEvent, Press
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::is_image_icon;
 use roostr_core::page_find::{self, cell_of};
-use roostr_core::relations::{current_space_id, object_space_id};
 use roostr_core::serving::{MachineRow, machine_name};
 use roostr_core::types::{QueryRow, RelationDef, Value, field_str, is_locked_tool};
-use roostr_core::{State, StoreEvent, api, lite, lite_ui, options};
-use roostr_views::config::{self, Align as Side, Col, Formula};
+use roostr_core::{State, StoreEvent, api, options};
+use roostr_views::config::{Align as Side, Col, Formula};
 use roostr_views::input::ViewInput;
 use roostr_views::load::{Ask, Loaded};
 use roostr_views::query::{DataViewKind, row_name, scoped_relations};
@@ -31,12 +30,12 @@ use crate::cards::{Cards, cover_keys, lead, record};
 use crate::cells::{self, On, changeable, changes_at, line_of, value};
 use crate::column::{Columns, head_line, name_property, padded, sided};
 use crate::controls::{bar_line, controls, make};
-use crate::live::{act, computed, later, peek, read};
+use crate::live::{act, computed, peek, read};
 use crate::motion::{Met, curtain, springs, tap, tick_mark};
 use crate::pinned::Page;
 use crate::props::{Pick, picks, popped};
 use crate::rows::{Menu, Picked, pick_box, spot};
-use crate::settings::{hint, quiet, says};
+use crate::settings::{hint, says};
 use crate::shell::{is_phone, margin, touch};
 use crate::signs::{Sign, sign};
 use crate::views_bar;
@@ -274,7 +273,7 @@ pub(crate) fn table(id: String, kind: DataViewKind, above: impl IntoElement) -> 
         .on_layout(move |e: &Bounds<Points>| pins.long.set(e.size.height.0))
         .child(above)
         .children(controls(id.clone(), kind, search, picked, entry, pins))
-        .child(view().px(margin).child(whole(id.to_string(), kind)).child(says(entry.trouble, true)).child(dynamic(move || {
+        .child(view().px(margin).child(says(entry.trouble, true)).child(dynamic(move || {
             Some(view().py(px(8.0)).child(hint(empty.get()?)))
         })))
         .child(dynamic(move || {
@@ -358,51 +357,6 @@ fn nothing(s: &Spec, holds: bool, searched: bool) -> &'static str {
     } else {
         "Nothing here yet."
     }
-}
-
-/// On a device that holds only part of the account: gets what the view shows, and says so until
-/// it is here.
-fn whole(id: String, kind: DataViewKind) -> impl IntoElement {
-    let of = id.clone();
-    // The space it looks through; a collection's members are got one by one.
-    let space = computed(move || {
-        read(|s| {
-            let object = s.store.object(&of).filter(|_| kind != DataViewKind::Collection)?;
-            Some(object_space_id(&s.store, &object.fields)).map(|id| if id.is_empty() { current_space_id(s) } else { id })
-        })
-    });
-    let members = computed(move || {
-        read(|s| {
-            let object = s.store.object(&id).filter(|_| kind == DataViewKind::Collection && lite::status(s).is_some())?;
-            Some(config::member_ids(&object.fields))
-        })
-    });
-    effect(move || {
-        if let Some(ids) = members.get() {
-            later(move |s| lite_ui::fetch(ids, s));
-        }
-    });
-    dynamic(move || Some(getting(space.get()?)))
-}
-
-/// On a device that holds only part of the account: gets the space a list is made from, and says
-/// so until it is here.
-pub(crate) fn getting(space: String) -> impl IntoElement {
-    let of = space.clone();
-    let missing = computed(move || read(|s| !of.is_empty() && !lite_ui::space_held(&of, s)));
-    let of = space.clone();
-    effect(move || {
-        if missing.get() {
-            let of = of.clone();
-            later(move |s| lite_ui::ensure_space(&of, s));
-        }
-    });
-    let notice = computed(move || read(|s| lite_ui::space_notice(&space, s)));
-    dynamic(move || {
-        let notice = notice.get()?;
-        let load = notice.action.map(|action| quiet(action.label(), move || act(|s| action.run(s))));
-        Some(view().flex_row().items_center().gap(px(10.0)).pb(px(8.0)).child(hint(notice.text)).child(load))
-    })
 }
 
 /// Asks for the rows again once what was written has settled.

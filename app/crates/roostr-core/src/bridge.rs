@@ -355,12 +355,6 @@ impl<P: Parent> Transport for Bridge<P> {
         false
     }
 
-    fn describe(&self) -> String {
-        match self.host() {
-            Some(host) => format!("{} through Roostr Ext", serving_name(&host)),
-            None => "Roostr Ext (connecting)".into(),
-        }
-    }
 
     fn send(
         &self,

@@ -131,10 +131,7 @@ fn settle(s: &mut State) -> bool {
     let mut changed = false;
     if s.nav.space().is_empty() {
         let remembered = roostr_core::Navigator::remembered_space(&s.ui);
-        let found = remembered.clone().filter(|id| s.store.space(id).is_some());
-        if found.is_none() && remembered.is_some() && s.store.status.preparing.is_some() {
-            return false;
-        }
+        let found = remembered.filter(|id| s.store.space(id).is_some());
         let space = found.unwrap_or_else(|| s.store.channels[0].id.clone());
         s.nav.use_space(&space, &mut s.ui);
         // A phone starts at its spaces, not at the page open last.

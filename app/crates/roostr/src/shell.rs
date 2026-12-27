@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use nsh_base::{button, progress, theme};
+use nsh_base::{button, theme};
 use nsh_core::element::desktop::title_bar;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
@@ -10,7 +10,7 @@ use roostr_core::mode::Mode;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::objects::{is_image_icon, object_icon};
 use roostr_core::pane::{Column, MIN_WIDTH, PaneLayout, PaneTab, max_width};
-use roostr_core::sync_status::{boot_progress, sync_progress, sync_tip};
+use roostr_core::sync_status::{boot_progress, sync_tip};
 use roostr_core::types::SyncPhase;
 use roostr_core::{Connection, State};
 
@@ -126,7 +126,7 @@ fn looking() -> impl IntoElement {
             .gap(px(12.0))
             .p(px(24.0))
             .child(text("Looking for your spaces…").text_color(|| theme().muted_foreground))
-            .child(far())
+            .child(working())
             .child(settings::hint("The first time on a device this can take a minute."))
             .child(settings::quiet("This account has none yet", move || new.set(true)).self_center())
     })
@@ -136,18 +136,9 @@ fn unpaired() -> bool {
     read(|s| matches!(s.get::<Stage>(), Some(Stage::Pair)))
 }
 
-/// How far the first sync is, as a bar: it beats until that is known.
-fn far() -> impl IntoElement {
-    let part = computed(|| read(|s| sync_progress(&s.store.status).and_then(|p| p.pct)));
-    let bar = || view().h(px(4.0)).w(px(240.0)).rounded(px(2.0));
-    when(move || part.get().is_some(), move || {
-        progress()
-            .value(move || part.get().unwrap_or(0) as f32)
-            .accessibility_label("Opening your spaces")
-            .track_class("h-1 w-60 rounded-full bg-muted overflow-hidden")
-            .indicator_class("h-1 rounded-full bg-primary")
-    })
-    .otherwise(move || bar().bg(|| theme().muted_foreground).animate_pulse())
+/// The first sync at work, as a beating bar.
+fn working() -> impl IntoElement {
+    view().h(px(4.0)).w(px(240.0)).rounded(px(2.0)).bg(|| theme().muted_foreground).animate_pulse()
 }
 
 fn opening() -> impl IntoElement {
@@ -160,8 +151,8 @@ fn opening() -> impl IntoElement {
     });
     let line = move || {
         failed.get().unwrap_or_else(|| {
-            let far = read(|s| boot_progress(&s.store.status));
-            far.unwrap_or_else(|| "Opening your spaces…".to_owned())
+            let doing = read(|s| boot_progress(&s.store.status));
+            doing.unwrap_or_else(|| "Opening your spaces…".to_owned())
         })
     };
     view()
@@ -172,7 +163,7 @@ fn opening() -> impl IntoElement {
         .p(px(24.0))
         .child(image(gate::logo()).size(px(56.0)).rounded(px(13.0)))
         .child(text(line).max_w(px(480.0)).text_center().text_color(|| theme().muted_foreground))
-        .child(when(move || failed.with(Option::is_some), stuck).otherwise(far))
+        .child(when(move || failed.with(Option::is_some), stuck).otherwise(working))
 }
 
 /// The ways on when the spaces can't be opened.

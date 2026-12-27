@@ -14,12 +14,11 @@ use roostr_account::profile::image_to_avatar;
 use roostr_core::serving::{MachineRow, fetch_machines, machine_name};
 use roostr_core::devices::{self, DeviceRecord};
 use roostr_core::daemon_api::DaemonApi;
-use roostr_core::lite::VaultEstimate;
 use roostr_core::color::DEFAULT_CHAT_COLOR;
 use roostr_core::mode::{self, Mode};
-use roostr_core::sync_status::{progress_text, sync_progress};
+use roostr_core::sync_status::boot_progress;
 use roostr_core::types::SyncPhase;
-use roostr_core::{Backend as _, State, api, io, lite_ui, profile};
+use roostr_core::{Backend as _, State, api, io, profile};
 use roostr_replica::remote::{FIND_TIMEOUT, Remote};
 use serde_json::{Value as Json, json};
 
@@ -567,7 +566,6 @@ fn device() -> impl IntoElement {
     view()
         .gap(px(12.0))
         .child(text(move || SharedString::from(read(standing))).text_size(px(13.5)))
-        .child(holding())
         .child(against())
         .child(heading("Your devices"))
         .child(list)
@@ -579,87 +577,24 @@ fn device() -> impl IntoElement {
 /// What this device holds and how its sync stands.
 fn standing(s: &State) -> String {
     let status = &s.store.status;
-    let replica = roostr_core::lite::lite(s).is_some();
+    let replica = roostr_core::account::account(s).is_some();
     let state = match status.phase {
         SyncPhase::Error => format!("Sync error: {}", status.detail.as_deref().unwrap_or("unknown")),
-        _ => match sync_progress(status) {
-            Some(progress) => progress_text(&progress),
-            None if !replica => "This computer holds your whole account.".to_owned(),
-            None if status.lite.is_some() => "Part of your account is here; the rest comes as you open it.".to_owned(),
-            None if status.phase == SyncPhase::Idle => "Not connected to a relay.".to_owned(),
-            None if status.bootstrapped => "Everything is here and up to date.".to_owned(),
-            None => "Syncing…".to_owned(),
-        },
+        _ if !replica => "This computer holds your whole account.".to_owned(),
+        SyncPhase::Backfill => boot_progress(status).map_or_else(|| "Syncing…".to_owned(), |doing| format!("Syncing: {doing}.")),
+        SyncPhase::Idle => "Not connected to a relay.".to_owned(),
+        SyncPhase::Live if status.bootstrapped => "Everything is here and up to date.".to_owned(),
+        SyncPhase::Live => "Syncing…".to_owned(),
     };
-    match status.pending.filter(|n| *n > 0) {
-        Some(n) => format!("{state} {n} change{} not sent yet.", if n == 1 { "" } else { "s" }),
-        None => state,
+    match status.pending {
+        n if n > 0 => format!("{state} {n} change{} not sent yet.", if n == 1 { "" } else { "s" }),
+        _ => state,
     }
-}
-
-/// A device that can hold part or all of the account chooses which, told how much it holds and
-/// what all of it would take.
-fn holding() -> impl IntoElement {
-    let why = signal(String::new());
-    let small = computed(|| read(|s| roostr_core::lite::lite(s).map(|_| roostr_core::lite::status(s).is_some())));
-    let size = signal(None::<VaultEstimate>);
-    if let Some(copy) = peek(roostr_core::lite::lite) {
-        let asked = act(|s| s.rt.background(async move { copy.estimate().await }));
-        spawn(async move {
-            match asked.await {
-                Ok(estimate) => size.set(Some(estimate)),
-                Err(error) => log::warn!("how much this device holds: {error:#}"),
-            }
-        });
-    }
-    let asking = signal(false);
-    dynamic(move || {
-        Some(match small.get()? {
-            true => view()
-                .gap(px(8.0))
-                .child(hint(move || SharedString::from(size.with(|e| lite_ui::percent_text(e.as_ref())))))
-                .child(when(move || asking.get(), move || {
-                    let lines = move || size.with(|e| e.as_ref().map(lite_ui::estimate_lines)).unwrap_or_else(|| vec!["Finding out what it takes…".to_owned()]);
-                    view()
-                        .gap(px(4.0))
-                        .p(px(12.0))
-                        .rounded(px(9.0))
-                        .border_1()
-                        .border_color(|| theme().border)
-                        .child(each(lines, Clone::clone, |line, _| hint(move || SharedString::from(line.get()))))
-                        .child(
-                            line()
-                                .mt(px(6.0))
-                                .child(quiet("Download everything", move || {
-                                    asking.set(false);
-                                    act(lite_ui::sync_fully);
-                                }))
-                                .child(quiet("Not now", move || asking.set(false))),
-                        )
-                })
-                .otherwise(move || quiet("Keep everything on this device", move || asking.set(true))))
-                .into_element(),
-            false if cfg!(any(target_family = "wasm", target_os = "ios")) => view()
-                .gap(px(8.0))
-                .child(sure("Keep only what I open", "Drop the copy here and start light?", move || {
-                    act(|s| {
-                        lite_ui::switch_to_lite(s, move |result, _| {
-                            if let Err(error) = result {
-                                why.set(error);
-                            }
-                        })
-                    });
-                }))
-                .child(says(why, true))
-                .into_element(),
-            false => view().into_element(),
-        })
-    })
 }
 
 /// A device with a whole copy of its own can be held against a computer's: asked over the relay.
 fn against() -> impl IntoElement {
-    let own = computed(|| read(|s| roostr_core::account::account(s).is_some() && roostr_core::lite::status(s).is_none()));
+    let own = computed(|| read(|s| roostr_core::account::account(s).is_some()));
     let said = signal(String::new());
     let busy = signal(false);
     let ask = move || {
@@ -699,9 +634,8 @@ fn one_device(record: DeviceRecord, me: &str, now: i64, why: Signal<String>) -> 
     let mine = record.device_id() == me;
     let id: Rc<str> = record.id.as_str().into();
     let about = format!(
-        "{}{} · seen {}",
+        "{}seen {}",
         if mine { "This device · " } else { "" },
-        if record.lite { format!("{}% held", record.percent) } else { "holds everything".to_owned() },
         devices::last_seen_text(now, record.last_seen)
     );
     let finish = move |task: roostr_rt::Task<anyhow::Result<roostr_core::JsonMap>>| {

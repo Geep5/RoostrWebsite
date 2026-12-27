@@ -95,7 +95,7 @@ impl Inner {
         }
     }
 
-    /// Merge one keyring backup (nostrsync.ts `mergeKeyring`): a space this
+    /// Merge one keyring backup: a space this
     /// device lacks is added as the backup has it, and a newer keyId (a
     /// rotation elsewhere) replaces the one held; an equal or older one
     /// leaves the local entry. A vanished or left space stays gone.

@@ -1,5 +1,4 @@
-//! The space keyring (spacekeys.ts) over [`LocalKv`] key `roostr-space-keys`,
-//! the Svelte app's own key and file shape.
+//! The space keyring over [`LocalKv`] key `roostr-space-keys`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

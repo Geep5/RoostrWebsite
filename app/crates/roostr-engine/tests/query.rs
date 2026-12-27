@@ -66,7 +66,7 @@ fn name_of(row: &Value) -> &str {
 }
 
 /// query-parity.json: every case's ids, total and snippet, over explicit
-/// objects and through the cache (`parity-query-fixtures.ts`).
+/// objects and through the cache.
 #[test]
 fn query_fixtures() {
     let _turn = cache_turn();
@@ -100,7 +100,7 @@ fn query_fixtures() {
 
 /// The cache follows the declared deltas: an upsert replaces, a removal
 /// drops, a reset replaces everything, the last duplicate of one push wins
-/// and a full reset releases it (`parity-query-fixtures.ts`).
+/// and a full reset releases it.
 #[test]
 fn cache_transitions() {
     let _turn = cache_turn();
@@ -174,7 +174,7 @@ fn malformed_query_requests_are_refused() {
     }
 }
 
-/// `vault(n, body_chars, prefix)` of `query-scale.test.ts`: alternating
+/// A vault of `n` alternating
 /// task/note objects with a description of `body_chars` characters.
 fn vault(n: usize, body_chars: usize, prefix: &str) -> Vec<Value> {
     let description = "x".repeat(body_chars);

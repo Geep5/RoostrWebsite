@@ -88,9 +88,6 @@ impl Fake {
 struct Handle(Arc<Fake>);
 
 impl Backend for Handle {
-    fn describe(&self) -> String {
-        "fake".into()
-    }
 
     fn reports_sync_status(&self) -> bool {
         self.0.reports_status.load(Ordering::SeqCst)
@@ -148,9 +145,6 @@ impl Backend for Handle {
         boxed(async { Ok(JsonMap::new()) })
     }
 
-    fn sync_digest(&self) -> BoxFuture<Result<JsonMap>> {
-        boxed(async { Ok(JsonMap::new()) })
-    }
 
     fn events(&self) -> BoxStream<Result<BackendEvent>> {
         let (tx, rx) = mpsc::unbounded();

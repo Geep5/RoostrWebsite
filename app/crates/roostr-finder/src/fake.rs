@@ -167,9 +167,6 @@ fn ready<T: Send + 'static>(v: T) -> BoxFuture<T> {
 }
 
 impl Backend for Vault {
-    fn describe(&self) -> String {
-        "a vault in memory".into()
-    }
 
     fn settings(&self) -> BoxFuture<Result<Settings>> {
         ready(Ok(Settings { has_key: true, author_id: ME.into(), ..Settings::default() }))
@@ -227,9 +224,6 @@ impl Backend for Vault {
         ready(Ok(JsonMap::new()))
     }
 
-    fn sync_digest(&self) -> BoxFuture<Result<JsonMap>> {
-        ready(Ok(JsonMap::new()))
-    }
 
     fn events(&self) -> BoxStream<Result<BackendEvent>> {
         boxed_stream(futures::stream::pending())

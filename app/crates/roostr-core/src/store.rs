@@ -326,15 +326,6 @@ impl Store {
                 self.schedule_refresh();
                 self.events.push(StoreEvent::Committed(id));
             }
-            Ok(BackendEvent::Prepared) => {
-                // Every view may show a partial vault: reload as on a reconnect.
-                let cached: Vec<String> = self.objects.keys().cloned().collect();
-                for id in cached {
-                    self.reload_object(&id);
-                }
-                self.refresh_all();
-                self.events.push(StoreEvent::Reconnected);
-            }
             Ok(BackendEvent::Live(event)) => self.events.push(StoreEvent::Live(event)),
             Ok(BackendEvent::Signal { signal, space }) => {
                 if let Some((direct, _)) = &self.direct {

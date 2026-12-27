@@ -5,7 +5,6 @@ use nsh_core::prelude::*;
 use roostr_core::objects::object_icon;
 use roostr_core::relations::object_space_id;
 use roostr_core::types::{QueryRow, field_str};
-use roostr_core::{lite, lite_ui};
 use roostr_props::meta;
 
 use crate::live::{act, computed, peek, read};
@@ -38,7 +37,7 @@ pub(crate) fn about(id: String) -> impl IntoElement {
         .horizontal()
         .h(px(TALL))
         .flex_grow(0.0)
-        .child(view().h(px(28.0)).flex_row().items_center().gap(px(6.0)).px(crate::shell::margin).child(kind).child(runner).child(backlinks(id.clone())).child(held(id)))
+        .child(view().h(px(28.0)).flex_row().items_center().gap(px(6.0)).px(crate::shell::margin).child(kind).child(runner).child(backlinks(id)))
 }
 
 fn look() -> View {
@@ -108,21 +107,5 @@ fn backlinks(id: String) -> impl IntoElement {
                     open(p.id);
                 }, None))
         })
-    })
-}
-
-/// A device that holds part of the account knows only the backlinks it holds: this gets the rest.
-fn held(id: String) -> impl IntoElement {
-    let space = peek(|s| s.store.object(&id).map(|o| object_space_id(&s.store, &o.fields))).unwrap_or_default();
-    let of = space.clone();
-    let says = computed(move || {
-        read(|s| {
-            let status = lite::status(s).filter(|l| !l.is_full(&of))?;
-            Some(status.loading(&of).map_or_else(|| lite_ui::LOAD_SPACE.to_owned(), lite_ui::loading_text))
-        })
-    });
-    dynamic(move || {
-        let (line, space) = (says.get()?, space.clone());
-        Some(look().tooltip(small("Backlinks are from what this device holds")).on_press(move || act(|s| lite_ui::load_space(&space, s))).child(small(line)))
     })
 }

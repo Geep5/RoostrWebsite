@@ -282,7 +282,7 @@ fn decode_bucket(data: &[u8]) -> Option<PackBucket> {
 }
 
 /// The header at the start of a pack plaintext (a prefix holding it is
-/// enough: a Lite device reads it from frame 0) and where the payload
+/// enough) and where the payload
 /// starts. Checks 256 buckets with 32-byte hashes, contiguous offsets, and
 /// counts summing to `records`.
 pub fn pack_read_header(data: &[u8]) -> Result<(PackHeader, usize), PackError> {

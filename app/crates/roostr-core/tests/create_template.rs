@@ -1,7 +1,4 @@
-//! Making an object of a type starts it from the type's default template, on
-//! a Lite device too. Field report: a Meeting made with the nav pane's create
-//! button on roostr.space came out without the template's agent - the Lite
-//! copy did not hold the template, and its failed read was swallowed.
+//! Making an object of a type starts it from the type's default template.
 #![cfg(not(target_family = "wasm"))]
 
 use std::sync::Arc;
@@ -9,7 +6,6 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
-use roostr_core::lite::{LiteControl, VaultEstimate};
 use roostr_core::types::{
     Object, ObjectSummary, QueryResult, QueryRow, RelationDef, Settings, Space, Value,
 };
@@ -21,10 +17,9 @@ const SPACE: &str = "sp-1";
 const TEMPLATE: &str = "tpl-meeting";
 const AGENT: &str = "agent-1";
 
-/// A Lite vault: the Meeting type is held, its default template only once fetched.
+/// A vault with a Meeting type and its default template.
 #[derive(Default)]
-struct LiteVault {
-    template_held: Mutex<bool>,
+struct Vault {
     set_fields: Mutex<Vec<(String, String)>>,
 }
 
@@ -32,38 +27,9 @@ fn ready<T: Send + 'static>(value: T) -> BoxFuture<T> {
     boxed(std::future::ready(value))
 }
 
-struct Control(Arc<LiteVault>);
-
-impl LiteControl for Control {
-    fn type_counts(&self, _: &str) -> std::collections::HashMap<String, u64> {
-        Default::default()
-    }
-    fn load_space(&self, _: &str) -> BoxFuture<anyhow::Result<()>> {
-        ready(Ok(()))
-    }
-    fn fetch(&self, ids: Vec<String>) -> BoxFuture<anyhow::Result<()>> {
-        if ids.iter().any(|id| id == TEMPLATE) {
-            *self.0.template_held.lock() = true;
-        }
-        ready(Ok(()))
-    }
-    fn estimate(&self) -> BoxFuture<anyhow::Result<VaultEstimate>> {
-        ready(Ok(VaultEstimate::default()))
-    }
-    fn sync_fully(&self) -> BoxFuture<anyhow::Result<()>> {
-        ready(Ok(()))
-    }
-    fn switch_to_lite(&self) -> BoxFuture<anyhow::Result<()>> {
-        ready(Ok(()))
-    }
-}
-
-struct Handle(Arc<LiteVault>);
+struct Handle(Arc<Vault>);
 
 impl Backend for Handle {
-    fn describe(&self) -> String {
-        "a lite vault".into()
-    }
     fn settings(&self) -> BoxFuture<anyhow::Result<Settings>> {
         ready(Ok(Settings {
             has_key: true,
@@ -76,7 +42,7 @@ impl Backend for Handle {
     fn object(&self, id: &str) -> BoxFuture<anyhow::Result<Object>> {
         let field = |k: &str, v: Value| (k.to_string(), v);
         ready(match id {
-            TEMPLATE if *self.0.template_held.lock() => Ok(Object {
+            TEMPLATE => Ok(Object {
                 id: id.into(),
                 type_key: "template".into(),
                 fields: [
@@ -87,7 +53,6 @@ impl Backend for Handle {
                 .into(),
                 ..Object::default()
             }),
-            TEMPLATE => Err(anyhow::anyhow!("{id} is not held on this device")),
             _ => Ok(Object {
                 id: id.into(),
                 type_key: "meeting".into(),
@@ -147,14 +112,8 @@ impl Backend for Handle {
     fn serving(&self, _: &[String]) -> BoxFuture<anyhow::Result<JsonMap>> {
         ready(Ok(JsonMap::new()))
     }
-    fn sync_digest(&self) -> BoxFuture<anyhow::Result<JsonMap>> {
-        ready(Ok(JsonMap::new()))
-    }
     fn events(&self) -> BoxStream<anyhow::Result<BackendEvent>> {
         boxed_stream(futures::stream::pending())
-    }
-    fn lite(&self) -> Option<Arc<dyn LiteControl>> {
-        Some(Arc::new(Control(self.0.clone())))
     }
 }
 
@@ -177,14 +136,14 @@ fn until(s: &mut State, woke: &std::sync::mpsc::Receiver<()>, done: impl Fn(&Sta
 struct Made(Option<Result<String, String>>);
 
 #[test]
-fn a_new_object_on_a_lite_device_gets_its_types_default_template() {
+fn a_new_object_gets_its_types_default_template() {
     let ui_state = std::env::temp_dir().join(format!(
         "roostr-core-create-template-{}.json",
         std::process::id()
     ));
     // SAFETY: this test binary's only test, before the state reads it.
     unsafe { std::env::set_var("ROOSTR_UI_STATE", ui_state) };
-    let vault = Arc::new(LiteVault::default());
+    let vault = Arc::new(Vault::default());
     let mut s = State::new(Arc::new(Handle(vault.clone())), None);
     let (tx, woke) = channel();
     let tx = Mutex::new(tx);

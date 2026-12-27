@@ -130,7 +130,6 @@ pub async fn signed_in(dir: &Path, relays: &[&str], keys: &Keys) -> (ReplicaBack
         engine: roostr_engine::Engine::native().unwrap(),
         store: store.clone(),
         kv,
-        label: "test replica".into(),
     })
     .await
     .unwrap();

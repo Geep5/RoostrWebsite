@@ -22,8 +22,6 @@ pub struct Answer {
 
 /// How requests reach the daemon.
 pub trait Transport: MaybeSend + MaybeSync + 'static {
-    /// Where they go, for status UI ("glon-odin at http://127.0.0.1:7333").
-    fn describe(&self) -> String;
     /// `method` `path` with `body` (JSON text). Any answer resolves; an
     /// error is the transport's own sentence: nothing answered, or the
     /// daemon refused its credential.
@@ -109,9 +107,6 @@ fn decode<R: DeserializeOwned>(path: &str, answer: Answer) -> Result<R> {
 }
 
 impl<T: Transport> Backend for DaemonApi<T> {
-    fn describe(&self) -> String {
-        self.transport.describe()
-    }
 
     fn settings(&self) -> BoxFuture<Result<Settings>> {
         self.get("/api/settings")
@@ -151,9 +146,6 @@ impl<T: Transport> Backend for DaemonApi<T> {
         )
     }
 
-    fn sync_digest(&self) -> BoxFuture<Result<JsonMap>> {
-        self.get("/api/sync/digest")
-    }
 
     fn engine_status(&self) -> Option<BoxFuture<Result<JsonMap>>> {
         Some(self.get("/api/records/status"))

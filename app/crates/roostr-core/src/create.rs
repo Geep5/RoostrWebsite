@@ -176,14 +176,7 @@ fn fetch(id: &str, cx: &Cx) -> Task<Result<Object>> {
 pub fn apply_template(object_id: &str, template_id: &str, s: &mut State) -> Task<Result<()>> {
     let object_id = object_id.to_string();
     let template_id = template_id.to_string();
-    // A Lite copy holds only what this device opened: the template may not be
-    // here yet (a type's New on roostr.space then made a bare object).
-    let held =
-        crate::lite::lite(s).map(|lite| s.rt.background(lite.fetch(vec![template_id.clone()])));
     s.rt.spawn(async move |cx| {
-        if let Some(held) = held {
-            held.await?;
-        }
         let (tpl, target) = (fetch(&template_id, &cx), fetch(&object_id, &cx));
         let (tpl, target) = (tpl.await?, target.await?);
         // Everything reachable from __discussion__ is conversation, not content.

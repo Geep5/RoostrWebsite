@@ -1,5 +1,4 @@
-//! NIP-59 gift wraps, byte-compatible with nostr-tools' `nip59` (sync.ts
-//! `wrapEvent`/`unwrapEvent`) and GiftWrap.swift: an unsigned rumor is
+//! NIP-59 gift wraps, byte-compatible with nostr-tools' `nip59`: an unsigned rumor is
 //! sealed (kind 13, NIP-44 under sender↔recipient, signed by the sender)
 //! and the seal is wrapped (kind 1059, NIP-44 under a one-off key ↔
 //! recipient, signed by that key, tagged `p` recipient). Both `created_at`
@@ -20,7 +19,7 @@ use crate::{kinds, random, time};
 /// How far back a seal's and a wrap's `created_at` may be randomized.
 pub const TWO_DAYS_S: u64 = 2 * 24 * 60 * 60;
 /// Gift wraps randomize `created_at` up to two days back: a live
-/// subscription for them looks back this far (sync.ts `WRAP_LOOKBACK_S`).
+/// subscription for them looks back this far.
 pub const WRAP_LOOKBACK_S: u64 = 3 * 86_400;
 
 /// Why a gift wrap could not be made or opened.
@@ -229,7 +228,7 @@ fn text_field<'a>(raw: &'a serde_json::Value, name: &str) -> Option<&'a str> {
 }
 
 impl SpaceInvite {
-    /// The rumor's content, in sync.ts' `JSON.stringify` key order.
+    /// The rumor's content, in the key order every host writes.
     pub fn content(&self) -> String {
         serde_json::to_string(&InviteContent {
             t: "space-invite",
@@ -241,7 +240,7 @@ impl SpaceInvite {
         .expect("an invite always serializes")
     }
 
-    /// sync.ts `handleWrap`'s checks: kind 24891, `t`, a space id, a 64-hex
+    /// Checked: kind 24891, `t`, a space id, a 64-hex
     /// key and a safe integer `keyId >= 1`. The rumor's author is the
     /// claimed owner; the keyring decides whether to believe it
     /// ([`crate::spacekeys::SpaceKeyring::accept_invite`]).

@@ -1,7 +1,6 @@
 //! The account's devices (glonOdin `core/device.odin`): every device keeps
 //! one personal record, `__device__:<deviceId>` of type `device`, with its
-//! name, kind, whether it holds the vault whole ("full") or in part
-//! ("lite"), about how much of it, and when it last ran. Settings → "Your
+//! name, kind and when it last ran. Settings → "Your
 //! devices" lists them; the records are bookkeeping, hidden everywhere else
 //! ([`crate::types::SYSTEM_TYPE_KEYS`]).
 
@@ -32,10 +31,6 @@ pub struct DeviceRecord {
     pub name_custom: bool,
     /// "engine", "browser", "iphone" or "desktop".
     pub kind: String,
-    /// The device holds part of the vault and fetches the rest on demand.
-    pub lite: bool,
-    /// About how much of the vault it holds, 0-100.
-    pub percent: u8,
     /// Epoch ms of its last write; 0 when unknown.
     pub last_seen: i64,
 }
@@ -57,8 +52,6 @@ impl DeviceRecord {
                 .and_then(|v| v.bool_value)
                 .unwrap_or(false),
             kind: field_str(&row.fields, "kind").to_string(),
-            lite: field_str(&row.fields, "holding") == "lite",
-            percent: int("percent").clamp(0, 100) as u8,
             last_seen: int("last_seen"),
         }
     }
@@ -140,12 +133,10 @@ mod tests {
     use super::*;
     use crate::types::{Fields, Value};
 
-    fn row(id: &str, holding: &str, percent: i64, last_seen: i64) -> QueryRow {
+    fn row(id: &str, last_seen: i64) -> QueryRow {
         let mut fields = Fields::new();
         fields.insert("name".into(), Value::string(id.to_string()));
-        fields.insert("holding".into(), Value::string(holding.to_string()));
         fields.insert("kind".into(), Value::string("browser".to_string()));
-        fields.insert("percent".into(), Value::int(percent));
         fields.insert("last_seen".into(), Value::int(last_seen));
         QueryRow {
             id: record_id(id),
@@ -172,25 +163,21 @@ mod tests {
 
     #[test]
     fn records_from_rows() {
-        let r = DeviceRecord::from_row(&row("phone", "lite", 140, 7));
+        let r = DeviceRecord::from_row(&row("phone", 7));
         assert_eq!(r.device_id(), "phone");
-        assert!(r.lite);
-        assert_eq!(r.percent, 100);
         assert_eq!(r.last_seen, 7);
         assert!(!r.name_custom);
         assert_eq!(r.kind, "browser");
-        let full = DeviceRecord::from_row(&row("mac", "full", 100, 7));
-        assert!(!full.lite);
     }
 
     #[test]
     fn this_device_first_and_older_apart() {
         let now = 100 * DAY_MS;
         let records = vec![
-            DeviceRecord::from_row(&row("old", "full", 100, now - 40 * DAY_MS)),
-            DeviceRecord::from_row(&row("recent", "lite", 20, now - HOUR_MS)),
-            DeviceRecord::from_row(&row("me", "lite", 10, now - 50 * DAY_MS)),
-            DeviceRecord::from_row(&row("newest", "full", 100, now - MINUTE_MS)),
+            DeviceRecord::from_row(&row("old", now - 40 * DAY_MS)),
+            DeviceRecord::from_row(&row("recent", now - HOUR_MS)),
+            DeviceRecord::from_row(&row("me", now - 50 * DAY_MS)),
+            DeviceRecord::from_row(&row("newest", now - MINUTE_MS)),
         ];
         let (shown, older) = arrange(records, "me", now);
         let ids: Vec<&str> = shown.iter().map(DeviceRecord::device_id).collect();

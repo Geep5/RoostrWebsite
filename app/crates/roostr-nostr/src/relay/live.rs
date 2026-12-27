@@ -1,4 +1,4 @@
-//! A subscription that survives its socket: SyncEngine.swift's `liveLoop`.
+//! A subscription that survives its socket.
 //! When the subscription fails it waits the backoff (2 s, doubling up to
 //! 60 s) and subscribes again with filters built afresh, so a caller can
 //! move `since` to its cursor; any answer from the relay resets the backoff.

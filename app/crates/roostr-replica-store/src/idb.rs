@@ -35,7 +35,7 @@ pub mod svelte_import;
 
 /// How long an operation may go without any of its requests or
 /// transactions answering, in time the page was responsive, before the
-/// database counts as stalled (`store.ts` `IDB_TIMEOUT_MS`).
+/// database counts as stalled.
 pub const IDB_TIMEOUT_MS: u32 = 12_000;
 
 /// Watchdog beats per budget: a beat that comes late (the main thread was
@@ -297,7 +297,7 @@ async fn stall(budget_ms: u32) -> Result<(), StoreError> {
 /// returns to the event loop with no request pending, so a body that issues
 /// one request after another must resume on a microtask
 /// (wasm-bindgen-futures' queue). Polled straight from an executor that
-/// wakes on a macrotask (GPUI's), the second request found its transaction
+/// wakes on a macrotask, the second request found its transaction
 /// finished (`TransactionInactiveError`).
 fn guarded<T: 'static>(
     what: &'static str,
@@ -439,7 +439,7 @@ pub struct IdbStore {
 }
 
 impl IdbStore {
-    /// The Rust replica's database; distinct from the Svelte site's `roostr`.
+    /// The replica's database; the Svelte site's was `roostr`.
     pub const DEFAULT_NAME: &'static str = "roostr-replica";
 
     /// Opens (creating or upgrading) database `name`. Another connection

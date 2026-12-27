@@ -431,13 +431,11 @@ fn loading() -> impl IntoElement {
     when(
         move || load.with(Option::is_some),
         move || {
-            let far = move || load.with(|l| l.as_ref().and_then(|l| l.0));
-            let percent = move || SharedString::from(far().map(|p| format!("{p}%")).unwrap_or_default());
             // Nothing more comes until it connects again.
             let stopped = computed(|| read(|s| s.store.status.phase == SyncPhase::Error));
             let title = move || SharedString::from(if stopped.get() { "Can't sync right now" } else { "Loading your spaces" });
             let detail = move || {
-                let said = load.with(|l| l.as_ref().map(|l| l.1.clone()).unwrap_or_default());
+                let said = load.get().unwrap_or_default();
                 if stopped.get() { said } else { format!("{said}. Spaces appear as they arrive.") }
             };
             let muted = || theme().muted_foreground;
@@ -447,16 +445,10 @@ fn loading() -> impl IntoElement {
                 .rounded(px(12.0))
                 .bg(|| theme().card)
                 .role(AccessibilityRole::Status)
-                .child(
-                    view()
-                        .flex_row()
-                        .child(text(title).text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD).flex_1())
-                        .child(text(percent).text_size(px(13.0)).text_color(muted)),
-                )
+                .child(text(title).text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD))
                 .child(when(move || !stopped.get(), move || {
                     progress()
-                        .value(move || far().unwrap_or(0) as f32)
-                        .indeterminate(move || far().is_none())
+                        .indeterminate(true)
                         .accessibility_label("Loading your spaces")
                         .track_style(|s| s.h(px(6.0)).rounded(px(3.0)).overflow_hidden().bg(|| theme().muted))
                         .indicator_style(|s| s.h_full().rounded(px(3.0)).bg(|| theme().primary))
@@ -487,8 +479,7 @@ fn home(space: String) -> NavPage {
     let picture = move || read(|s| s.store.space(&pictured).map(|c| (c.icon.clone(), c.name.clone())).unwrap_or_default());
     let head = view()
         .child(view().px(px(16.0)).pt(px(14.0)).items_start().child(icon(picture, 56.0)))
-        .child(text(who).text_size(px(13.0)).px(px(16.0)).py(px(8.0)).text_color(|| theme().muted_foreground))
-        .child(sidebar::notice());
+        .child(text(who).text_size(px(13.0)).px(px(16.0)).py(px(8.0)).text_color(|| theme().muted_foreground));
     let list = pulled(sidebar::contents(sidebar::FINGER, || window().width.0).header(head));
     let tools = tools().child(sync_dot()).child(act_on("⋯", || "Space settings".into(), move || {
         let id = opens.clone();

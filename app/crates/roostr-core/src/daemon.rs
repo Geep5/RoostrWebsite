@@ -157,9 +157,6 @@ impl Client {
 }
 
 impl Transport for DaemonHttp {
-    fn describe(&self) -> String {
-        format!("glon-odin at {}", self.client.config.base_url)
-    }
 
     fn send(
         &self,

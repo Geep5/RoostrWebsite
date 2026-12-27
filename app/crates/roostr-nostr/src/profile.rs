@@ -1,4 +1,4 @@
-//! The identity's kind-0 profile (profile.ts): a small JSON object (`name`,
+//! The identity's kind-0 profile: a small JSON object (`name`,
 //! `display_name`, `picture` as a data URI, anything else other clients
 //! set), synced through the relays like any metadata event so every device
 //! shows the same avatar.
@@ -16,7 +16,7 @@ use crate::{kinds, time};
 /// A kind-0 content object; fields other clients set are kept.
 pub type Profile = Map<String, Value>;
 
-/// The name to show: `display_name`, else `name` (sync.ts join requests).
+/// The name to show: `display_name`, else `name`.
 pub fn display_name(profile: &Profile) -> Option<&str> {
     ["display_name", "name"]
         .into_iter()
@@ -67,7 +67,7 @@ pub fn template(profile: &Profile, created_at: u64) -> EventTemplate {
     }
 }
 
-/// profile.ts `saveProfile`: merge `patch` over the relays' latest profile
+/// Merge `patch` over the relays' latest profile
 /// (`cached` when no relay answers) and publish it until one relay accepts.
 /// Returns what was published.
 pub async fn save(

@@ -1,5 +1,4 @@
-//! Space keys (spacekeys.ts, SpaceKeyring.swift, the daemon's
-//! `channel-keys.json`), one file shape everywhere:
+//! Space keys, in the file shape of the daemon's `channel-keys.json`:
 //! `{ version: 1, channels: { [spaceId]: { key, keyId, createdAt, owner? } } }`.
 //!
 //! `key` is 32 bytes of hex and doubles as the space's NIP-44 conversation
@@ -87,7 +86,7 @@ impl KeyFile {
     }
 }
 
-/// sync.ts/SpaceKeyring.swift's store: four primitives, the rules on top.
+/// The store: four primitives, the rules on top.
 pub trait SpaceKeyring {
     fn all(&self) -> Result<BTreeMap<String, SpaceKey>, KeyringError>;
     fn get(&self, space_id: &str) -> Result<Option<SpaceKey>, KeyringError>;
@@ -125,7 +124,7 @@ pub trait SpaceKeyring {
     }
 
     /// Import a key someone else administers; a local entry with the same
-    /// or a newer keyId wins (spacekeys.ts `spaceKeyImport`).
+    /// or a newer keyId wins.
     fn import(
         &self,
         space_id: &str,
@@ -148,8 +147,8 @@ pub trait SpaceKeyring {
         Ok(entry)
     }
 
-    /// The gate a delivered key passes before [`SpaceKeyring::import`]
-    /// (sync.ts `importSpaceInvite` and `handleWrap`): a well-formed key and
+    /// The gate a delivered key passes before [`SpaceKeyring::import`]:
+    /// a well-formed key and
     /// keyId, and, for a space already held, only its administrator (the
     /// recorded owner, or this identity `local_pk` for an owned space) may
     /// replace the key. `Ok(false)` when refused.
@@ -249,7 +248,7 @@ mod tests {
         let file = KeyFile::parse(text).unwrap();
         assert_eq!(file.channels["s1"].owner.as_deref(), Some(OWNER));
         assert_eq!(file.channels["s2"].owner, None);
-        // Owned entries carry no `owner` key at all, like spacekeys.ts writes them.
+        // Owned entries carry no `owner` key at all.
         assert_eq!(file.to_json(), text);
         assert!(KeyFile::parse(r#"{"version":2,"channels":{}}"#).is_err());
         assert!(KeyFile::parse("not json").is_err());

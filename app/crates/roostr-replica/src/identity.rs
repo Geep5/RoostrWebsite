@@ -1,6 +1,6 @@
-//! The replica's identity (keys.ts): the secret key as 64 lowercase hex
-//! under [`LocalKv`] key `roostr-key` - in the browser the Svelte app's own
-//! `localStorage` entry, so a key saved on roostr.space is this app's key too.
+//! The replica's identity: the secret key as 64 lowercase hex
+//! under [`LocalKv`] key `roostr-key` - in the browser the page's
+//! `localStorage`.
 
 use roostr_nostr::Keys;
 
@@ -8,11 +8,11 @@ use crate::local::LocalKv;
 
 pub const KEY: &str = "roostr-key";
 
-/// keys.ts `saveKey`'s message for input that is neither form.
+/// What is said of input that is neither form.
 pub const INVALID_KEY: &str = "invalid key: expected nsec1… or 64 hex chars";
 
 /// The stored identity; `None` before key setup (or a stored value that no
-/// longer parses, as keys.ts `loadKey`).
+/// longer parses).
 pub fn load(kv: &dyn LocalKv) -> Option<Keys> {
     Keys::parse(&kv.get(KEY)?).ok()
 }

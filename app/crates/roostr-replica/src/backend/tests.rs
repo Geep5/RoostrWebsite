@@ -120,7 +120,6 @@ async fn replica(
         engine,
         store,
         kv,
-        label: "unit replica".into(),
     })
     .await
     .unwrap();

@@ -37,6 +37,7 @@ use futures::StreamExt as _;
 use futures::lock::Mutex as AsyncMutex;
 use parking_lot::Mutex;
 use roostr_core::blossom;
+use roostr_core::types::{SyncPhase, SyncStatus};
 use roostr_engine::Change;
 use roostr_engine::Engine;
 use roostr_engine::pack::{
@@ -55,7 +56,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 
-use crate::status::{Phase, SyncStatus};
 use crate::{MaybeSend, MaybeSync, rt};
 
 pub mod upgrade;
@@ -968,19 +968,19 @@ impl SyncInner {
 
     /// Loading in progress: `detail` on the "Loading your vault…" line.
     fn status(&self, detail: String) {
-        self.tell(Phase::Backfill, Some(detail));
+        self.tell(SyncPhase::Backfill, Some(detail));
     }
 
     /// Every stream is caught up with.
     fn up_to_date(&self) {
-        self.tell(Phase::Live, None);
+        self.tell(SyncPhase::Live, None);
     }
 
     fn failed(&self, stream: &StreamKey, error: &anyhow::Error) {
-        self.tell(Phase::Error, Some(format!("{}: {error:#}", stream.label())));
+        self.tell(SyncPhase::Error, Some(format!("{}: {error:#}", stream.label())));
     }
 
-    fn tell(&self, phase: Phase, detail: Option<String>) {
+    fn tell(&self, phase: SyncPhase, detail: Option<String>) {
         let status = {
             let mut told = self.told.lock();
             told.phase = phase;
