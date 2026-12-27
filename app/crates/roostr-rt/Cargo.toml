@@ -1,6 +1,6 @@
 [package]
 name = "roostr-rt"
-description = "Roostr's async runtime on Rune: UI-thread futures with access to the app state, background threads and timers"
+description = "Roostr's async runtime: UI-thread futures with access to the app state, background threads and timers"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

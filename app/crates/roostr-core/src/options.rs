@@ -1,24 +1,20 @@
-//! Select/multi-select options (`src/lib/options.ts`): Anytype's option
+//! Select/multi-select options: Anytype's option
 //! system. Options live on the relation object as `{id, text, color, orderId}`;
 //! `color` is a palette name. Field values store the option TEXT, so rename
 //! and delete rewrite every object carrying the value.
 //!
-//! The palette's paint (pill, badge and swatch colours) is the design
-//! system's: it maps each [`Hue`] to the kit's colour scale.
-
-use std::sync::LazyLock;
+//! The palette's paint (pill, badge and swatch colours) is the app's: it maps
+//! each [`Hue`] to a colour scale.
 
 use anyhow::{Result, anyhow};
-use regex::Regex;
 use roostr_rt::Task;
 use serde_json::json;
 
-use crate::icons::Glyph;
 use crate::relations::space_filter;
 use crate::types::{Fields, RelationDef, RelationOption, Value};
 use crate::{State, api};
 
-/// A hue of the kit's colour scales (Tailwind's names).
+/// A hue, by Tailwind's name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hue {
     Gray,
@@ -41,10 +37,7 @@ pub enum Hue {
     Rose,
 }
 
-/// One palette entry: a stored option colour `name` and the kit hue it
-/// paints with. The tag pill is the kit's own `Tag::color` look (dark
-/// theme): fill 950 at 50%, border 800 at 50%, text 300; the vivid tone is
-/// 500 (swatches, badge icons).
+/// One palette entry: a stored option colour `name` and the hue it paints with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TagColor {
     pub name: &'static str,
@@ -55,9 +48,8 @@ const fn tc(name: &'static str, hue: Hue) -> TagColor {
     TagColor { name, hue }
 }
 
-/// The option palette, in the kit's hue order. The first ten names are
-/// Anytype's (`grey`, `ice` = the kit's Gray and Sky), kept so stored options
-/// keep their colour; the rest are the kit colours Anytype lacks.
+/// The option palette. The names Anytype has are kept (`grey`, `ice` = Gray and
+/// Sky), so stored options keep their colour.
 pub const TAG_COLORS: &[TagColor] = &[
     tc("grey", Hue::Gray),
     tc("red", Hue::Red),
@@ -81,48 +73,6 @@ pub const TAG_COLORS: &[TagColor] = &[
 
 pub fn tag_color(name: &str) -> Option<&'static TagColor> {
     TAG_COLORS.iter().find(|c| c.name == name)
-}
-
-/// Status option text → badge glyph by keyword, so "Approved" and "done"
-/// share a bucket. Unknown → a plain dot.
-pub fn status_icon(text: &str) -> Glyph {
-    static RULES: LazyLock<Vec<(Regex, Glyph)>> = LazyLock::new(|| {
-        [
-            (
-                r"done|approved|complete|completed|resolved|shipped|closed",
-                Glyph::BadgeCheck,
-            ),
-            (
-                r"in progress|progress|doing|active|working|ongoing",
-                Glyph::BadgeHalf,
-            ),
-            (
-                r"pending|waiting|review|in review|on hold|paused",
-                Glyph::BadgeClock,
-            ),
-            (
-                r"cancel|cancelled|canceled|blocked|failed|rejected|dropped",
-                Glyph::BadgeX,
-            ),
-            (
-                r"not started|todo|to do|backlog|new|open",
-                Glyph::BadgeDashed,
-            ),
-        ]
-        .into_iter()
-        .map(|(words, glyph)| {
-            (
-                Regex::new(&format!(r"(?-u:\b)(?:{words})(?-u:\b)")).expect("valid"),
-                glyph,
-            )
-        })
-        .collect()
-    });
-    let t = text.to_lowercase();
-    RULES
-        .iter()
-        .find(|(re, _)| re.is_match(&t))
-        .map_or(Glyph::BadgeDot, |(_, g)| *g)
 }
 
 /// The stored `options` value of a relation.
@@ -275,17 +225,6 @@ pub fn delete_option(rel: &RelationDef, id: &str, s: &mut State) -> Task<Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn status_keywords() {
-        assert_eq!(status_icon("Approved"), Glyph::BadgeCheck);
-        assert_eq!(status_icon("In Progress"), Glyph::BadgeHalf);
-        assert_eq!(status_icon("In review"), Glyph::BadgeClock);
-        assert_eq!(status_icon("Cancelled"), Glyph::BadgeX);
-        assert_eq!(status_icon("Not started"), Glyph::BadgeDashed);
-        assert_eq!(status_icon("doneness"), Glyph::BadgeDot);
-        assert_eq!(status_icon("Something"), Glyph::BadgeDot);
-    }
 
     #[test]
     fn stored_anytype_names_keep_a_colour() {

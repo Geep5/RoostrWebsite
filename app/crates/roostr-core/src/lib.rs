@@ -1,7 +1,7 @@
 //! Roostr's model, free of any UI framework: wire types, the backend
 //! abstraction and daemon/harness clients, and the app [`State`] (store,
 //! navigation, pane and UI preferences) whose async work runs on
-//! [`roostr_rt`]. Drawing lives in `roostr-ui` and the feature crates.
+//! [`roostr_rt`]. Drawing lives in the `roostr` crate.
 
 pub mod account;
 pub mod api;
@@ -21,7 +21,6 @@ pub mod direct;
 pub mod filters;
 pub mod harness;
 pub mod http;
-pub mod icons;
 pub mod invite;
 pub mod io;
 pub mod launch;
@@ -29,7 +28,6 @@ pub mod layout;
 pub mod lite;
 pub mod lite_ui;
 pub mod live;
-pub mod markdown;
 pub mod mode;
 pub mod moves;
 pub mod nav;
@@ -59,7 +57,6 @@ pub mod web;
 mod zone;
 
 pub use backend::{Backend, BackendEvent, JsonMap};
-pub use icons::{Assets, Glyph};
 pub use nav::{NavEvent, Navigator, Route};
 pub use pane::{PaneState, PaneTab};
 pub use state::{Cx, State};
