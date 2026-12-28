@@ -58,6 +58,7 @@ mod sidebar;
 mod signs;
 mod slash;
 mod sorts;
+mod sound;
 mod space;
 mod status;
 mod strip;
@@ -87,6 +88,7 @@ pub fn App() -> impl IntoElement {
     live::start(boot::state());
     settings::apply_theme();
     fonts::apply();
+    sound::load();
     menu::menu();
     // The app's own strip stands in for the title bar (`shell`).
     let mut bar = TitleBarOptions::default();

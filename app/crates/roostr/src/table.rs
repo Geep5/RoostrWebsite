@@ -25,6 +25,7 @@ use roostr_views::rows::format_of;
 use roostr_views::total::Total;
 use roostr_views::view::{Layout, View as Shape};
 
+use crate::sound::Cue;
 use crate::band::{Band, Places};
 use crate::cards::{Cards, cover_keys, lead, record};
 use crate::cells::{self, On, changeable, changes_at, line_of, value};
@@ -1001,7 +1002,7 @@ pub(crate) fn tick_of(
                 return;
             }
             on.set(!on.get_untracked());
-            tap(on.get_untracked());
+            tap(on.get_untracked(), if key == "done" { Cue::Done } else { Cue::Tick });
             let value = Value::bool(on.get_untracked());
             act(|s| api::note::set_field(&id, &key, value, s).detach_and_log_err(&s.rt));
         })

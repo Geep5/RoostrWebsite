@@ -14,6 +14,7 @@ use nsh_core::prelude::*;
 use nsh_core::{Haptic, HapticImpact, KeyframeAnimation, Keyframes};
 
 use crate::signs::{Sign, sign};
+use crate::sound::{self, Cue};
 
 /// A colour or a size changing under the pointer.
 const QUICK: f32 = 120.0;
@@ -105,10 +106,11 @@ pub(crate) fn springs<E: Moves>(held: E) -> E {
     held.cursor_pointer().transition_transform().duration(TICK).ease_bezier(x1, y1, x2, y2).while_pressed(0.85)
 }
 
-/// A phone taps back when something is ticked.
-pub(crate) fn tap(on: bool) {
+/// `cue` sounds when something is ticked, and a phone taps back.
+pub(crate) fn tap(on: bool, cue: Cue) {
     if on {
         haptic(Haptic::Impact(HapticImpact::Light));
+        sound::play(cue);
     }
 }
 

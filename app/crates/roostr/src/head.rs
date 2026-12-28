@@ -110,7 +110,7 @@ fn tick(id: String, shown: Memo<Shown>, trouble: Signal<String>) -> impl IntoEle
         .justify_center()
         .accessibility_label(move || Some(SharedString::from(if done.get() { "Mark as not done" } else { "Mark as done" })))
         .on_press(move || {
-            tap(!done.get_untracked());
+            tap(!done.get_untracked(), crate::sound::Cue::Done);
             let set = act(|s| api::note::set_field(&id, "done", Value::bool(!done.get_untracked()), s));
             run(set, trouble);
         })

@@ -13,6 +13,7 @@ the join page `/j#r2.<blob>`). The site's other pages (`/`, `/guide`,
 | `app/crates/roostr-*` | What the screens stand on, without any drawing (below) |
 | `app/scripts/` | Building and shipping: `bundle-mac.sh`, `ship-ios.sh`, `build-web.sh`, `ship-web.sh` |
 | `static/` | The shared Odin engine for the browser (`engine.wasm` + `engine-core.json`), the website's pages (`site/`), images, fonts and spelling dictionaries |
+| `app/crates/roostr/sounds/` | The app's sounds, recorded from [Ruido](https://ruido.ana.sh)'s "glass" cues (MIT, its `LICENSE` beside them) |
 | `Dockerfile`, `Caddyfile`, `fly.toml` | roostr.space: Caddy on Fly, serving what `ship-web.sh` built |
 
 ## Two ways to run

@@ -623,6 +623,10 @@ fn message(chat: Chat, m: ChatMessage, leads: bool, opened: Signal<HashSet<Strin
     };
     let yours = peek(|s| s.store.author_id() == m.author);
     let since = chat.met.since(&m.id, yours, on_its_way, live::now_ms());
+    // Just met.
+    if since == Some(0) && !yours && m.thought.is_none() {
+        crate::sound::play(crate::sound::Cue::Reply);
+    }
     let time = if on_its_way { "Sending…".to_owned() } else { when_sent(m.ts) };
     let author = m.author.clone();
     let head = leads.then(|| {

@@ -22,6 +22,7 @@ use roostr_core::types::AgentEndpoint;
 use roostr_core::{JsonMap, api, guest_agents};
 use roostr_rt::Task;
 
+use crate::sound::{self, Cue};
 use crate::chat::{Chat, Place, ink, panel, quiet, who};
 use crate::files::{self, Attached};
 use crate::live::{act, computed, peek, read};
@@ -249,6 +250,7 @@ impl Draft {
             reactions: Vec::new(),
         };
         self.chat.sending.set(Some(line));
+        sound::play(Cue::Sent);
         self.write(String::new(), 0);
         self.tagged.set(Vec::new());
         self.attached.set(Vec::new());
@@ -292,6 +294,7 @@ impl Draft {
                         // Not sent: it goes back in the composer, unless something new is there.
                         draft.chat.sending.set(None);
                         draft.chat.error.set(format!("Not sent: {why}"));
+                        sound::play(Cue::Failed);
                         if draft.text.with_untracked(String::is_empty) {
                             let end = raw.len();
                             draft.tagged.set(tagged);

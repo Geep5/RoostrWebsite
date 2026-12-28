@@ -17,6 +17,7 @@ use roostr_core::search::{Chip, asks, chips, grouped, matching_types, narrowed, 
 use roostr_core::types::{QueryRow, field_str};
 use roostr_core::{State, api};
 
+use crate::sound::{self, Cue};
 use crate::motion::button;
 use crate::live::{act, computed, peek, read};
 use crate::shell::{icon, is_phone};
@@ -40,7 +41,11 @@ pub(crate) enum Palette {
 pub(crate) fn open(what: Palette) {
     // There is a space to look in, or to make things in.
     if what == Palette::Shut || !peek(|s| s.nav.space().is_empty()) {
-        global::<Palette>().set(what);
+        let now = global::<Palette>();
+        if now.with_untracked(|now| *now != what) {
+            sound::play(if what == Palette::Shut { Cue::Close } else { Cue::Open });
+        }
+        now.set(what);
     }
 }
 

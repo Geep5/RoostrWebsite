@@ -622,7 +622,7 @@ fn tick(id: String, name: &str, done: bool, size: Size) -> impl IntoElement {
         .checked(move || ticked.get())
         .on_change(move |on: &bool| {
             ticked.set(*on);
-            tap(*on);
+            tap(*on, crate::sound::Cue::Done);
             act(|s| api::note::set_field(&id, "done", Value::bool(*on), s).detach_and_log_err(&s.rt));
         })
         .accessibility_label(format!("{name} is done"))

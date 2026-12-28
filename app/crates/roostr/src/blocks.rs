@@ -282,7 +282,7 @@ impl NodeView for Line {
                     springs(checkbox())
                         .checked(move || ticked.get())
                         .on_change(move |on: &bool| {
-                            tap(*on);
+                            tap(*on, crate::sound::Cue::Tick);
                             let Some(at) = pos() else { return };
                             change(&session, |tr| tr.set_node_attribute(at, "checked", json!(on)).is_ok());
                         })

@@ -480,7 +480,12 @@ fn rail() -> impl IntoElement {
                         .accessibility_state(move || AccessibilityState { selected: here.with(|h| *h == selected), ..Default::default() })
                         .tooltip(tips::says(people))
                         .cursor_pointer()
-                        .on_press(move || act(|s| s.nav.use_space(&open, &mut s.ui)))
+                        .on_press(move || {
+                            if peek(|s| s.nav.space() != open.as_str()) {
+                                crate::sound::play(crate::sound::Cue::Go);
+                            }
+                            act(|s| s.nav.use_space(&open, &mut s.ui));
+                        })
                         .drag_value(DragValue::new(Carried::Space(id)))
                         .drag_preview(ghost(icon_now, name))
                         .child(sign(icon(move || space.with(|c| (c.1.clone(), c.2.clone())), 28.0).into_element()))

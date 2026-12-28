@@ -22,6 +22,7 @@ use roostr_core::{Backend as _, State, api, io, profile};
 use roostr_replica::remote::{FIND_TIMEOUT, Remote};
 use serde_json::{Value as Json, json};
 
+use crate::sound::{self, Cue};
 use crate::motion::{button, Moves};
 use crate::files::{self, Want};
 use crate::fonts::{self, FONTS};
@@ -44,10 +45,12 @@ const KNOWN_RELAYS: [(&str, &str); 4] = [
 struct Open(bool);
 
 pub(crate) fn open() {
+    sound::play(Cue::Open);
     global::<Open>().set(Open(true));
 }
 
 fn close() {
+    sound::play(Cue::Close);
     global::<Open>().set(Open(false));
 }
 
@@ -386,6 +389,24 @@ fn appearance() -> impl IntoElement {
         .child(heading("Your chat color"))
         .child(hint("Your bubbles in every chat, and the mark on what is open, on every device."))
         .child(chat_color())
+        .child(heading("Sounds"))
+        .child(hint("When something is done, sent, answered or opened, on this device."))
+        .child(sounds())
+}
+
+fn sounds() -> impl IntoElement {
+    let on = signal(sound::on());
+    let pick = move |to: bool, label: &'static str| {
+        quiet(label, move || {
+            act(|s| s.ui.set(sound::KEY, &to));
+            on.set(to);
+            sound::play(Cue::Done);
+        })
+        .accessibility_label(format!("Sounds {}", label.to_lowercase()))
+        .border_1()
+        .border_color(move || if on.get() == to { theme().primary } else { theme().muted })
+    };
+    line().child(pick(true, "On")).child(pick(false, "Off"))
 }
 
 /// The chat color: picked, or typed as a hex color.
