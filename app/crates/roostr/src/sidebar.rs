@@ -578,6 +578,9 @@ fn small(line: impl Into<SharedString>) -> impl IntoElement {
 }
 
 fn go(id: &str) {
+    if peek(|s| s.nav.route().object_id() != Some(id)) {
+        crate::sound::play(crate::sound::Cue::Go);
+    }
     act(|s| navigate(Route::Object(id.to_owned()), s));
 }
 

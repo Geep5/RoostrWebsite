@@ -29,7 +29,8 @@ fn what_is_done_sent_answered_and_opened_sounds_until_it_is_turned_off() {
     let (store, space) = Store::open();
     let agent = store.make(&space, "Sound agent (throwaway)", "agent", json!({}));
     let task = store.make(&space, "Sound test (throwaway)", "task", json!({}));
-    store.with(&[&task, &agent], || {
+    let pin = store.make(&space, "Sound pin (throwaway)", "page", json!({ "pin_order": { "stringValue": "00001" } }));
+    store.with(&[&task, &agent, &pin], || {
         let mut app = store::app(&task);
         app.wait_for_within("No messages yet.", SOON).unwrap();
         assert!(heard(&app).is_empty(), "opening a page is quiet: {:?}", heard(&app));
@@ -51,15 +52,25 @@ fn what_is_done_sent_answered_and_opened_sounds_until_it_is_turned_off() {
         app.wait(Duration::from_millis(500)).unwrap();
         assert_eq!(heard(&app), ["done", "sent", "reply"]);
 
+        // From the sidebar, and once more on what is open already.
+        for _ in 0..2 {
+            app.press("id:sidebar >> Sound pin (throwaway) >> nth=0").unwrap();
+            app.wait_for_gone("An answer", SOON).unwrap();
+        }
+        assert_eq!(heard(&app), ["done", "sent", "reply", "go"]);
+        app.press("id:sidebar >> Sound test (throwaway) >> nth=0").unwrap();
+        app.wait_for_within("An answer", SOON).unwrap();
+        assert_eq!(heard(&app), ["done", "sent", "reply", "go", "go"]);
+
         app.press("label:Settings").unwrap();
         app.wait_for_within("id:settings", SOON).unwrap();
         app.press("id:settings >> text:Appearance").unwrap();
-        assert_eq!(heard(&app), ["done", "sent", "reply", "open"]);
+        assert_eq!(heard(&app), ["done", "sent", "reply", "go", "go", "open"]);
         app.press("label:Sounds off").unwrap();
         app.press("id:settings >> text:Done").unwrap();
         app.wait_for_gone("id:settings", SOON).unwrap();
         app.press("label:Mark as done").unwrap();
         app.wait_for_within("label:Mark as not done", SOON).unwrap();
-        assert_eq!(heard(&app), ["done", "sent", "reply", "open"]);
+        assert_eq!(heard(&app), ["done", "sent", "reply", "go", "go", "open"]);
     });
 }
