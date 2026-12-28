@@ -4,13 +4,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use chrono::{Datelike as _, Duration, Months, NaiveDate};
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityRole, MouseEvent, PressEvent};
 use roostr_core::types::{QueryRow, Value, is_locked_tool};
 use roostr_views::board::ts_of;
 use roostr_views::query::{DataViewKind, row_name};
 
+use crate::motion::button;
 use crate::board::write;
 use crate::calendar::{local, noon, on_day, settable, today};
 use crate::cards::{Cards, lead, record};
@@ -391,7 +392,7 @@ fn tools(id: Rc<str>, line: Line) -> impl IntoElement {
         )
     };
     let arrow = move |way: Sign, name: &'static str, by: i32| {
-        small(way).role(AccessibilityRole::Button).label(name).tooltip(tip(name)).on_press(move || step(by))
+        small(way).role(AccessibilityRole::Button).label(name).tooltip(tip(name)).cursor_pointer().on_press(move || step(by))
     };
     let (scales, day) = (signal(false), signal(false));
     let now = move || SharedString::from(line.scale.get().name());
@@ -725,6 +726,7 @@ fn arrow_to(name: String, right: bool, go: impl Fn() + 'static) -> impl IntoElem
         .gap(px(4.0))
         .role(AccessibilityRole::Button)
         .label(label)
+        .cursor_pointer()
         .on_press(go);
     let place = if right { place.right(px(8.0)).flex_row_reverse() } else { place.left(px(8.0)).flex_row() };
     place

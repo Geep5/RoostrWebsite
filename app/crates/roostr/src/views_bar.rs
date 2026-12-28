@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityRole, AccessibilityState, ContextMenuEvent, PressEvent};
@@ -16,7 +16,7 @@ use roostr_views::known::{Known, known};
 use roostr_views::query::scoped_relations;
 use roostr_views::view::{self as model, Change, Layout, View as Shown, Writes};
 
-use crate::motion::Moves;
+use crate::motion::{button, Moves};
 use crate::chat::panel;
 use crate::filters::wide;
 use crate::live::{act, computed, peek, read};
@@ -419,6 +419,7 @@ fn tab(
         .h(side)
         .max_w(px(300.0))
         .justify_center()
+        .cursor_pointer()
         .on_press(move || open(&go, &going))
         .on_context_menu(move |e: &ContextMenuEvent| act_on(e.page_position))
         // Where nothing can be right-clicked.
@@ -493,6 +494,7 @@ fn list(id: Rc<str>, listing: Signal<bool>, asked: Asked) -> impl IntoElement {
             let line = view()
             .role(AccessibilityRole::Button)
             .label(move || SharedString::from(name.get()))
+            .cursor_pointer()
             .on_press(move || {
                 open(&go, &to);
                 listing.set(false);

@@ -1,12 +1,13 @@
 //! Finder's panel: a chat that gets what you say to the right page or agent. What it does is in
 //! `roostr-finder`; this shows it, beside the rail or, on a phone, from the bottom.
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use roostr_core::objects::object_icon;
 use roostr_finder::{Choice, Kind, Shown, Stage, choose, is_open, new_chat, set_open, shown, voice};
 
+use crate::motion::button;
 use crate::chat::chat_over;
 use crate::live::{act, computed, peek, read};
 use crate::settings::{hint, quiet};

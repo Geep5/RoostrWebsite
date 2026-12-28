@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
 use roostr_core::relations::{FORMAT_NAMES, current_space_id};
@@ -13,6 +13,7 @@ use roostr_props::role::{ROLES, role_of_fields};
 use roostr_props::rows::{is_secret_field, object_ids, plain_list, row_label};
 use roostr_views::query::{row_icon, row_name, type_name};
 
+use crate::motion::button;
 use crate::linked::chip;
 use crate::live::{act, computed, peek, read};
 use crate::props::{Cell, flipped, plain, popped, run, type_ticks, written};

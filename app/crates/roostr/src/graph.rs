@@ -8,7 +8,7 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::Duration;
 
-use nsh_base::{button, input};
+use nsh_base::input;
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline, LineCap};
 use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
@@ -18,6 +18,7 @@ use roostr_map::model::{GraphType, build_schema_graph};
 use roostr_map::says::{format_value, label_or_key, pct, prop_label};
 use roostr_map::select::{Built, DOT_R, Derived, Layers, Sel, View as Camera, prop_radius};
 
+use crate::motion::button;
 use crate::live::{act, computed, peek, read};
 use crate::settings::quiet;
 use crate::shell::is_phone;

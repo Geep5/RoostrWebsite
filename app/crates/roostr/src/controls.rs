@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use nsh_base::{button, input, theme};
+use nsh_base::{input, theme};
 use nsh_core::prelude::*;
 use roostr_core::objects::{object_icon, relation_emoji, type_icon};
 use roostr_core::relations::{format_glyph, object_space_id};
@@ -16,7 +16,7 @@ use roostr_views::query::{DataViewKind, addable, type_name};
 use roostr_views::templates::Template;
 use roostr_views::view::Layout;
 
-use crate::motion::Moves;
+use crate::motion::{button, Moves};
 use crate::live::{act, computed, peek, read};
 use crate::pinned::Page;
 use crate::props::{Pick, menu_row, picks, plain, popped, popped_at};
@@ -132,7 +132,7 @@ fn line(id: Rc<str>, kind: DataViewKind, search: Signal<String>, entry: Entry, a
                 .gap(|| px(if touch() { 0.0 } else { 4.0 }))
                 .flex_grow(move || if phone.get() && looking.get() { 1.0_f32 } else { 0.0 })
                 .child(when(move || looking.get(), move || find(search, finding)).otherwise(move || {
-                    tool(Sign::Search, "Search", || false).label("Search this view").on_press(move || finding.set(true))
+                    tool(Sign::Search, "Search", || false).label("Search this view").cursor_pointer().on_press(move || finding.set(true))
                 }))
                 .child(when(move || filtered.get(), move || {
                     filters::control(filter.clone(), |on: Memo<bool>| look(Sign::Filter, move || on.get()))

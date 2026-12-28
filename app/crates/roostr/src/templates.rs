@@ -2,13 +2,14 @@
 
 use std::rc::Rc;
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use roostr_core::State;
 use roostr_core::types::Object;
 use roostr_rt::Task;
 use roostr_views::templates::{self as rules, Line, Template};
 
+use crate::motion::button;
 use crate::controls::room;
 use crate::live::{act, computed, peek, read};
 use crate::props::{plain, popped};

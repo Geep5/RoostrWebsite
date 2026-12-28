@@ -236,6 +236,7 @@ fn banner(id: String, shown: Memo<Shown>, open: Signal<bool>, moving: Signal<Opt
         .overflow_hidden()
         .bg(|| theme().muted)
         .on_layout(move |b: &Bounds<Points>| wide.set(b.size.width.0))
+        .cursor_pointer()
         .on_press(move || {
             if moving.with_untracked(Option::is_none) && !shown.with_untracked(|c| c.making) {
                 open.set(!open.get_untracked());

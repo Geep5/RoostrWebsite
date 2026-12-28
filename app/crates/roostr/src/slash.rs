@@ -11,7 +11,7 @@ use nsh_base::rich_editor::extensions::suggestion::{
 };
 use nsh_base::rich_editor::state::Plugin;
 use nsh_base::rich_editor::view::{EditorSession, SessionEventKind};
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use roostr_core::objects::{object_icon, relation_emoji};
 use roostr_core::relations::{empty_value_for, object_space_id, space_relations};
@@ -21,6 +21,7 @@ use roostr_doc::embed;
 use roostr_page::insert::{self, As, Pasted};
 use roostr_props::rows::row_label;
 
+use crate::motion::button;
 use crate::chat::panel;
 use crate::editor::{Paper, change};
 use crate::files::{Want, choose as choose_files};

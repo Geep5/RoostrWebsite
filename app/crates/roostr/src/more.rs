@@ -21,6 +21,7 @@ use crate::shell::{is_phone, menu_line, words};
 
 pub(crate) fn item(label: impl IntoReactive<SharedString>, on_select: impl Fn() + 'static) -> nsh_base::MenuItemElement {
     menu_item()
+        .cursor_pointer()
         .on_select(on_select)
         .min_h(menu_line)
         .justify_center()
@@ -116,6 +117,7 @@ pub(crate) fn more(id: String) -> impl IntoElement {
         .accessibility_label("More")
         .trigger(
             view()
+                .cursor_pointer()
                 .tooltip(crate::tips::tip("More"))
                 .size(px(28.0))
                 .items_center()
@@ -201,6 +203,7 @@ pub(crate) fn more(id: String) -> impl IntoElement {
 /// An item that takes something away.
 fn gone(name: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
     menu_item()
+        .cursor_pointer()
         .on_select(press)
         .min_h(menu_line)
         .justify_center()

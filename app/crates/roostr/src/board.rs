@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use nsh_base::{button, input, theme};
+use nsh_base::{input, theme};
 use nsh_core::prelude::*;
 use nsh_core::AccessibilityRole;
 use roostr_core::options::{self, TAG_COLORS};
@@ -15,7 +15,7 @@ use roostr_views::view::{Change, View as Shape};
 use crate::cards::{Cards, card, face, quiet, record, title};
 use crate::controls::make_with;
 use crate::live::{act, computed, read};
-use crate::motion::{Met, curtain, risen};
+use crate::motion::{button, Met, curtain, risen};
 use crate::props::{menu_row, plain, popped};
 use crate::rows::{finished, spot};
 use crate::shell::{is_phone, listed, margin, touch, words};
@@ -503,6 +503,7 @@ fn head(column: ReadSignal<Column>, cards: Memo<Vec<String>>, board: Board) -> i
         .gap(px(6.0))
         .min_w(px(0.0))
         .overflow_hidden()
+        .cursor_pointer()
         .on_press(move || {
             if !fixed.get_untracked() {
                 menu.set(true);
@@ -549,6 +550,7 @@ fn head(column: ReadSignal<Column>, cards: Memo<Vec<String>>, board: Board) -> i
                         .role(AccessibilityRole::Button)
                         .label(format!("New Object at the top of {}", column.with_untracked(|c| c.name.clone())))
                         .tooltip(tip("New Object"))
+                        .cursor_pointer()
                         .on_press(move || board.make(&column.get_untracked(), true))
                 }))
         }))
@@ -589,6 +591,7 @@ fn column_menu(column: ReadSignal<Column>, board: Board, open: Signal<bool>) -> 
             .role(AccessibilityRole::Button)
             .label(c.name)
             .tooltip(tip(c.name))
+            .cursor_pointer()
             .on_press(move || {
                 open.set(false);
                 board.paint(id.clone(), c.name);
@@ -775,6 +778,7 @@ fn foot_of(column: ReadSignal<Column>, over: Signal<bool>, board: Board, more: M
                 .rounded(px(8.0))
                 .role(AccessibilityRole::Button)
                 .label(format!("New Object in {}", column.with_untracked(|c| c.name.clone())))
+                .cursor_pointer()
                 .on_press(move || board.make(&column.get_untracked(), false));
             match touch() {
                 true => button

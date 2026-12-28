@@ -4,13 +4,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use chrono::{DateTime, Datelike as _, Duration, Local, Months, NaiveDate, TimeZone as _};
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityRole, ContextMenuEvent, PressEvent};
 use roostr_core::types::{Fields, QueryRow, RelationDef, Value, is_locked_tool};
 use roostr_views::board::ts_of;
 use roostr_views::query::{DataViewKind, find_rel};
 
+use crate::motion::button;
 use crate::board::{Carried, make_at, write};
 use crate::cards::{Cards, lead, quiet, record};
 use crate::live::computed;
@@ -518,6 +519,7 @@ fn small_day(day: NaiveDate, month: Month) -> impl IntoElement {
             (false, true) => theme().accent,
             (false, false) => theme().background,
         })
+        .cursor_pointer()
         .on_press(move |_: &PressEvent| chosen.set(day));
     month
         .takes(place, day, over)

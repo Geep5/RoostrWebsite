@@ -3,7 +3,7 @@
 
 use nsh_base::rich_editor::model::Node;
 use nsh_base::rich_editor::state::TextSelection;
-use nsh_base::{button, input, theme};
+use nsh_base::{input, theme};
 use nsh_core::prelude::*;
 use roostr_core::create::creatable_types;
 use roostr_core::nav::{Route, navigate};
@@ -11,6 +11,7 @@ use roostr_page::insert::{self, Change};
 use roostr_page::picks;
 use roostr_page::table::{Grid, around};
 
+use crate::motion::button;
 use crate::blocks::{Meta, meta_of};
 use crate::chat::panel;
 use crate::editor::Paper;

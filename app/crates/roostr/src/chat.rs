@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nsh_base::text_view::text_view;
-use nsh_base::{MarkdownOptions, TextViewLinkPressEvent, button, theme};
+use nsh_base::{MarkdownOptions, TextViewLinkPressEvent, theme};
 use nsh_core::prelude::*;
 use roostr_chat::chat::{ChatMessage, DISCUSSION, chat_messages, object_chat_messages};
 use roostr_chat::compose::{initials_of, origin_label};
@@ -22,7 +22,7 @@ use roostr_core::store::ObjectSlot;
 use roostr_core::types::{AgentMessage, Object};
 use roostr_core::{State, StoreEvent, api, guest_agents};
 
-use crate::motion::{Met, Moves, arrow, dots, grown, pops, risen, unfold};
+use crate::motion::{button, Met, Moves, arrow, dots, grown, pops, risen, unfold};
 use crate::composer::composer;
 use crate::live::{act, computed, later, peek, read};
 use crate::props::{menu_row, plain, popped};

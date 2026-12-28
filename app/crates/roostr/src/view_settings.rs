@@ -153,6 +153,7 @@ fn switch_row(on: impl Fn() -> bool + Copy + 'static, press: impl Fn(bool) + 'st
         .px(px(8.0))
         .rounded(px(6.0))
         .hover(|s| s.bg(|| theme().accent))
+        .cursor_pointer()
         .on_press(move || press(!untracked(on)))
 }
 
@@ -294,6 +295,7 @@ fn layout(set: Set) -> impl IntoElement {
                 .border(move || px(if on() { 2.0 } else { 1.0 }))
                 .border_color(move || if on() { theme().primary } else { theme().border })
                 .hover(|s| s.bg(|| theme().accent))
+                .cursor_pointer()
                 .on_press(move || {
                     let relations = to.relations.get_untracked();
                     let (id, on, last) = (to.id.clone(), to.on.clone(), last.clone());

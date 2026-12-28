@@ -162,6 +162,7 @@ fn stops(page: Page, held: Signal<Held>, hover: Signal<Option<usize>>) -> impl I
             .label(name)
             .on_focus(move || hover.set(Some(i)))
             .on_blur(move || hover.set(None))
+            .cursor_pointer()
             .on_press(move || open(id.clone()))
     }))
 }

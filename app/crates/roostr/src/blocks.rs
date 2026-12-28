@@ -13,7 +13,7 @@ use nsh_base::rich_editor::state::{
     Decoration, DecorationSet, EditorState, Plugin, PluginSpec, Transaction,
 };
 use nsh_base::rich_editor::view::{EditorSession, NodeView, NodeViewCx, NodeViews};
-use nsh_base::{button, checkbox, theme};
+use nsh_base::{checkbox, theme};
 use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate, open_tab};
 use roostr_core::objects::object_icon;
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::editor::change;
 use crate::live::{act, computed, peek, read};
-use crate::motion::{arrow, springs, tap, tick_mark, unfold};
+use crate::motion::{button, arrow, springs, tap, tick_mark, unfold};
 use crate::notes::problems;
 use crate::pictures::{picture, player};
 use crate::shell::icon;

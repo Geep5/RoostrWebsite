@@ -3,12 +3,12 @@
 
 use std::time::Duration;
 
-use nsh_base::{button, context_menu, theme};
+use nsh_base::{context_menu, theme};
 use nsh_core::prelude::*;
 use roostr_core::State;
 use roostr_core::nav::Route;
 
-use crate::motion::{AWAY, MENU, Moves, curtain, glide, grown};
+use crate::motion::{button, AWAY, MENU, Moves, curtain, glide, grown};
 use crate::live::{act, computed, read};
 use crate::more::item;
 use crate::shell::{here_fill, icon, listed, token, tool, touch};
@@ -144,6 +144,7 @@ fn one(tab: ReadSignal<Tab>, strip: Strip<u64>, put: impl Fn(u64, usize) + 'stat
                 .accessibility_state(move || AccessibilityState { selected: tab.with(|t| t.shown), ..Default::default() })
                 .hover(|s| s.bg(|| theme().accent))
                 .yields()
+                .cursor_pointer()
                 .on_press(move || at(uid, |s, at| s.nav.activate(at, &mut s.ui)))
                 .on_mouse_up(move |e: &MouseEvent| {
                     if e.button == Some(MouseButton::Middle) {

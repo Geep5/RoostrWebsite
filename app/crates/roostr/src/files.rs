@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::anyhow;
 use base64::prelude::*;
-use nsh_base::{button, theme};
+use nsh_base::theme;
 #[cfg(target_family = "wasm")]
 use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
@@ -16,6 +16,7 @@ use roostr_core::relations::{current_space_id, object_space_id};
 use roostr_core::types::field_str;
 use roostr_files::PickedFile;
 
+use crate::motion::button;
 use crate::chat::Chat;
 use crate::live::{act, peek};
 

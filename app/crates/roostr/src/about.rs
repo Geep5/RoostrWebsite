@@ -59,7 +59,7 @@ fn small(line: impl IntoReactive<SharedString>) -> Text {
 fn badge(icon: String, name: String, says: String, to: Option<String>) -> impl IntoElement {
     let shown = look().label(format!("{says}: {name}")).tooltip(small(says)).child((!icon.is_empty()).then(|| small(icon))).child(small(name));
     match to {
-        Some(id) => shown.hover(|s| s.bg(|| theme().accent)).on_press(move || open(id.clone())),
+        Some(id) => shown.hover(|s| s.bg(|| theme().accent)).cursor_pointer().on_press(move || open(id.clone())),
         None => shown,
     }
 }

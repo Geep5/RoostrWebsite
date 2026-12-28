@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use nsh_base::{button, input, theme};
+use nsh_base::{input, theme};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use roostr_chat::chat::ChatMessage;
@@ -25,7 +25,7 @@ use roostr_rt::Task;
 use crate::chat::{Chat, Place, ink, panel, quiet, who};
 use crate::files::{self, Attached};
 use crate::live::{act, computed, peek, read};
-use crate::motion::Moves;
+use crate::motion::{button, Moves};
 use crate::props::{menu_row, plain, popped};
 use crate::table::tick_box;
 

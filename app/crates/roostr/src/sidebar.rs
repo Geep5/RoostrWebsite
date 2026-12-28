@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nsh_base::{button, checkbox, input, theme};
+use nsh_base::{checkbox, input, theme};
 use nsh_core::prelude::*;
 use nsh_core::{ObjectPosition, PositionAxis};
 use roostr_core::nav::{Route, navigate};
@@ -24,7 +24,7 @@ use roostr_views::pinned::{
 use roostr_views::query::{find_rel, row_icon, row_name};
 
 use crate::live::{act, computed, later, peek, read};
-use crate::motion::{Moves, arrow, curtain, folded, springs, tap, tick_mark};
+use crate::motion::{button, Moves, arrow, curtain, folded, springs, tap, tick_mark};
 use crate::palette::{self, Palette};
 use crate::props::popped;
 use crate::shell::{icon, listed, token, tool};
@@ -601,6 +601,7 @@ fn press_row(id: String, size: Size) -> View {
         .bg(move || if open() { crate::shell::here_fill() } else { theme().background })
         .hover(|s| s.bg(|| theme().accent))
         .yields()
+        .cursor_pointer()
         .on_press(move || go(&id))
 }
 
@@ -812,6 +813,7 @@ fn gallery(pin: String, cards: Vec<(Entry, Option<Cover>)>, more: usize, Shown {
                 card_shape(40.0, size)
                     .items_center()
                     .border_color(|| theme().border)
+                    .cursor_pointer()
                     .on_press(move || go(&pin))
                     .child(small(format!("+{more} more")))
                     .into_element(),
@@ -853,6 +855,7 @@ fn small_card(entry: Entry, cover: Option<Cover>, size: Size) -> impl IntoElemen
     let id = entry.id;
     card_shape(if tall { 56.0 } else { 40.0 }, size)
         .border_color(move || if open() { crate::shell::mine() } else { theme().border })
+        .cursor_pointer()
         .on_press(move || go(&id))
         .child(cover.map(|cover| behind(cover).right(px(0.0)).w(relative(0.5)).opacity(0.7)))
         .child(

@@ -8,12 +8,13 @@ use std::time::Duration;
 
 use nsh_base::rich_editor::state::TextSelection;
 use nsh_base::rich_editor::view::EditorSession;
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use nsh_core::{TouchEvent, TouchPhase};
 use roostr_page::insert::{self, Change};
 use roostr_page::{clip, picks, to_doc};
 
+use crate::motion::button;
 use crate::editor::{Paper, is_open};
 use crate::handle::{Menu, Side, revisions};
 use crate::links::block_at;

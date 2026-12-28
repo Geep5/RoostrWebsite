@@ -2,10 +2,11 @@
 
 use std::rc::Rc;
 
-use nsh_base::{ColorPickerEvent, ColorSpace, ColorChannel, button, color_area, color_picker, color_slider, input, theme};
+use nsh_base::{ColorPickerEvent, ColorSpace, ColorChannel, color_area, color_picker, color_slider, input, theme};
 use nsh_core::prelude::*;
 use roostr_core::color::normalize_hex;
 
+use crate::motion::button;
 use crate::live::Typed;
 use crate::props::{faint, plain, popped};
 use crate::settings::{line, says};

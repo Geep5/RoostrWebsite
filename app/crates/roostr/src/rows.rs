@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::keymap::Modifiers;
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityRole, PressEvent};
@@ -18,6 +18,7 @@ use roostr_rt::Task;
 use roostr_views::bulk;
 use roostr_views::query::{remove_members, row_name};
 
+use crate::motion::button;
 use crate::chat::panel;
 use crate::live::{act, computed, peek};
 use crate::props::{Bulk, Cell, Pick, editor, faint, menu_row, picks, plain, popped, types_of};
@@ -195,6 +196,7 @@ pub(crate) fn pick_box(id: String, name: String, picked: Picked, shown: Signal<S
     spot(format!("Pick {name}"))
         .items_center()
         .justify_center()
+        .cursor_pointer()
         .on_press(move |e: &PressEvent| {
             if !picked.held(&id, e.modifiers, shown) {
                 picked.flip(&id);

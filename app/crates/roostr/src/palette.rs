@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use nsh_base::{button, dialog, input, theme};
+use nsh_base::{dialog, input, theme};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use roostr_core::create::{
@@ -17,6 +17,7 @@ use roostr_core::search::{Chip, asks, chips, grouped, matching_types, narrowed, 
 use roostr_core::types::{QueryRow, field_str};
 use roostr_core::{State, api};
 
+use crate::motion::button;
 use crate::live::{act, computed, peek, read};
 use crate::shell::{icon, is_phone};
 use crate::{join, shell};

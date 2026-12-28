@@ -11,13 +11,14 @@ use nsh_base::rich_editor::commands::toggle_mark;
 use nsh_base::rich_editor::model::Node;
 use nsh_base::rich_editor::state::TextSelection;
 use nsh_base::rich_editor::view::{EditorSession, RichEditor, RichEditorApi, SessionEventKind};
-use nsh_base::{button, input, theme};
+use nsh_base::{input, theme};
 use nsh_core::prelude::*;
 use roostr_core::types::style;
 use roostr_page::columns::{self, carry};
 use roostr_page::insert::{self, Paste};
 use roostr_page::{picks, schema};
 
+use crate::motion::button;
 use crate::chat::panel;
 use crate::editor::{Paper, change};
 use crate::into;

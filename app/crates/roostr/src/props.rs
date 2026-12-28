@@ -6,10 +6,7 @@ use std::rc::Rc;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use nsh_base::{
-    CalendarEntry, CalendarItemKind, Date, OpenChangeReason, PopoverEvent, SheetEvent, button, calendar, input,
-    popover, sheet, theme,
-};
+use nsh_base::{CalendarEntry, CalendarItemKind, Date, OpenChangeReason, PopoverEvent, SheetEvent, calendar, input, popover, sheet, theme};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
@@ -34,7 +31,7 @@ use roostr_rt::Task;
 use roostr_views::query::string_items;
 
 use crate::chat::plain_panel;
-use crate::motion::{AWAY, Moves};
+use crate::motion::{button, AWAY, Moves};
 use crate::linked::{label, links, machine, project_folder};
 use crate::live::{Typed, act, computed, later, peek, read};
 use crate::settings::{hint, line, quiet, says, sure};
@@ -666,7 +663,7 @@ pub(crate) fn popped_at<C: IntoElement>(
         })
         .popup_starting_class(AWAY)
         .popup_ending_class(AWAY)
-        .trigger(view().min_h(px(22.0)).justify_center().child(shown))
+        .trigger(view().cursor_pointer().min_h(px(22.0)).justify_center().child(shown))
         .child(dynamic(move || {
             opening.with(|_| ());
             Some(plain_panel().min_w(px(230.0)).child(untracked(&*under)))

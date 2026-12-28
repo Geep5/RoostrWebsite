@@ -476,6 +476,7 @@ impl Entry {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
+                .cursor_pointer()
                 .on_press(move || self.begin())
                 .child(sign(Sign::Plus, 20.0, || theme().muted_foreground))
                 .child(text("New object").text_size(px(14.0)).text_color(|| theme().muted_foreground))
@@ -783,6 +784,7 @@ fn name_cell(frame: View, row: &QueryRow, lines: &Lines, with: Cards) -> View {
     let inside = menu
         .rested(inside, &row.id)
         .role(AccessibilityRole::Button)
+        .cursor_pointer()
         .on_press(move |e: &PressEvent| menu.picked.press(&id, e.modifiers, shown))
         .child(lines.icon.then(|| lead(row, 20.0, with)))
         .child(name);
@@ -878,7 +880,7 @@ fn served(cell: View, held: &Held, row: &QueryRow, with: Cards) -> AnyElement {
     let (id, machines) = (row.id.clone(), Rc::new(held.loaded.machines.clone()));
     let now = field_str(&row.fields, "served_by").to_owned();
     let of = id.clone();
-    let cell = cell.on_press(move |e: &PressEvent| {
+    let cell = cell.cursor_pointer().on_press(move |e: &PressEvent| {
         if !with.menu.picked.held(&of, e.modifiers, with.shown) {
             open.set(true);
         }
@@ -993,6 +995,7 @@ pub(crate) fn tick_of(
         .label(label)
         .accessibility_state(move || AccessibilityState { checked: Some(if on.get() { Checked::True } else { Checked::False }), ..AccessibilityState::default() })
         .disabled(!editable)
+        .disabled_style(|s| s.cursor(Cursor::Default))
         .on_press(move |e: &PressEvent| {
             if picked.held(&id, e.modifiers, shown) {
                 return;

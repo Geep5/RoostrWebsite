@@ -52,6 +52,7 @@ pub(crate) fn record(el: View, id: &str, with: Cards) -> View {
     let Cards { menu, shown, .. } = with;
     let (here, tab, of, me) = (id.to_owned(), id.to_owned(), id.to_owned(), id.to_owned());
     menu.rested(el, id)
+        .cursor_pointer()
         .on_press(move |e: &PressEvent| menu.picked.press(&here, e.modifiers, shown))
         .on_aux_click(move |e: &AuxClickEvent| {
             if e.button == AuxClickButton::Middle {
@@ -254,6 +255,7 @@ fn add(entry: Entry) -> impl IntoElement {
         .justify_center()
         .role(nsh_core::AccessibilityRole::Button)
         .label("New object")
+        .cursor_pointer()
         .on_press(move || entry.begin())
         .child(sign(Sign::Plus, if touch() { 24.0 } else { 20.0 }, || theme().muted_foreground))
 }

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nsh_base::{button, input, theme};
+use nsh_base::{input, theme};
 use nsh_core::prelude::*;
 use roostr_core::objects::object_icon;
 use roostr_core::page_find::TITLE;
@@ -15,7 +15,7 @@ use crate::about::about;
 use crate::cover::{cover, run};
 use crate::live::{Typed, act, computed, read};
 use crate::more::more;
-use crate::motion::{springs, tap};
+use crate::motion::{button, springs, tap};
 use crate::props::popped;
 use crate::settings::{hint, says};
 use crate::shell::icon;

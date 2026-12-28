@@ -5,7 +5,7 @@ use std::cell::Cell as Kept;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use roostr_core::create::{from_type, new_agent, this_machine_id};
 use roostr_core::objects::object_icon;
@@ -17,6 +17,7 @@ use roostr_props::health::{self, Note};
 use roostr_props::rows::{allowed_type_keys, create_type, object_ids, plain_text, row_label};
 use roostr_views::query::link_name;
 
+use crate::motion::button;
 use crate::live::{act, computed, peek, read};
 use crate::props::{Cell, Pick, faint, named_object, picks, plain, popped, written};
 use crate::settings::{hint, line, quiet, says};
@@ -53,6 +54,7 @@ pub(crate) fn chip(id: String, note: impl Fn() -> Option<Note> + 'static) -> imp
         .min_w(px(0.0))
         .overflow_hidden()
         .bg(|| token("accent"))
+        .cursor_pointer()
         .on_press(move || open(id.clone()))
         .tooltip(plain(move || SharedString::from(note.with(|n| n.as_ref().map(|n| n.says.clone())).unwrap_or_else(|| "Open".to_owned()))))
         .child(dynamic(move || {

@@ -5,13 +5,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nsh_base::rich_editor::view::EditorSession;
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use roostr_core::nav::{Route, navigate};
 use roostr_doc::embed::{self, Poster, Processor, fetch_poster};
 use roostr_files::view_failure_text;
 use roostr_page::insert;
 
+use crate::motion::button;
 use crate::blocks::Meta;
 use crate::editor::change;
 use crate::files::{data_url, save};

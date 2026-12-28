@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use nsh_base::{button, nav_page, nav_stack, progress, theme};
+use nsh_base::{nav_page, nav_stack, progress, theme};
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 use roostr_core::State;
@@ -15,7 +15,7 @@ use roostr_core::objects::object_icon;
 use roostr_core::sync_status::first_load;
 use roostr_core::types::SyncPhase;
 
-use crate::motion::Moves;
+use crate::motion::{button, Moves};
 use crate::live::{act, computed, peek, read};
 use crate::palette::{self, Palette};
 use crate::shell::{icon, listed, token};
@@ -330,6 +330,7 @@ fn pill(tab: ReadSignal<Tab>) -> impl IntoElement {
                 .role(AccessibilityRole::Tab)
                 .label(move || SharedString::from(tab.with(|t| t.label.1.clone())))
                 .accessibility_state(move || AccessibilityState { selected: shown(), ..Default::default() })
+                .cursor_pointer()
                 .on_press(go)
                 .child(icon(move || tab.with(|t| t.label.clone()), 14.0))
                 .child(
@@ -411,6 +412,7 @@ fn space_card(space: ReadSignal<Card>) -> impl IntoElement {
         .bg(|| theme().card)
         .active(|s| s.bg(|| theme().accent))
         .label(face.1.clone())
+        .cursor_pointer()
         .on_press(move || enter(open.clone()))
         // Held, it moves among the others.
         .drag_value(DragValue::new(Carried::Space(id)))

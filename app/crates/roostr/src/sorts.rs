@@ -3,11 +3,12 @@
 
 use std::rc::Rc;
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use roostr_views::config::{SortRule, label_of};
 use roostr_views::view::Change;
 
+use crate::motion::button;
 use crate::controls::prop;
 use crate::filters::{Of, choice, divider, does, finger, ink, line_button, tag, tinted, wide};
 use crate::live::computed;

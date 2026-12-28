@@ -211,6 +211,7 @@ fn link(id: String, on: On) -> AnyElement {
         .gap(px(5.0))
         .max_w(relative(1.0))
         .flex_shrink(0.0)
+        .cursor_pointer()
         .on_press(move |e: &PressEvent| opens(id.clone(), e))
         .child(dynamic(move || shown.with(|(icon, _)| (!icon.is_empty()).then(|| mark_of(icon, size)))))
         .child(
@@ -275,6 +276,7 @@ pub(crate) fn changes_at(el: View, place: ElementRef, row: &QueryRow, rel: Rc<Re
         .rested(el, &row.id)
         .role(AccessibilityRole::Button)
         .label(format!("{} of {}", rel.name, row_name(row)))
+        .cursor_pointer()
         .on_press(move |e: &PressEvent| {
             if with.menu.picked.held(&id, e.modifiers, with.shown) {
                 return;

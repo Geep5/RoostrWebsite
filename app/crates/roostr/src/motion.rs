@@ -26,6 +26,11 @@ const OVER: [f32; 4] = [0.34, 1.56, 0.64, 1.0];
 pub(crate) const MENU: &str = "min-w-40 rounded-lg border border-border bg-popover p-1 shadow-lg transition duration-150 ease-out";
 pub(crate) const AWAY: &str = "opacity-0 scale-95";
 
+/// A button, under the pointing hand while it can be pressed.
+pub(crate) fn button() -> ButtonElement {
+    nsh_base::button().cursor_pointer().disabled_style(|s| s.cursor(Cursor::Default))
+}
+
 /// What is pressed.
 pub(crate) trait Moves: Styled + Sized {
     /// `scale` of its size while it is pressed.
@@ -97,7 +102,7 @@ pub(crate) fn tick_mark(size: f32, on: impl Fn() -> bool + Copy + 'static) -> Vi
 /// What holds a [`tick_mark`] and is pressed: it gives way, and springs back.
 pub(crate) fn springs<E: Moves>(held: E) -> E {
     let [x1, y1, x2, y2] = OVER;
-    held.transition_transform().duration(TICK).ease_bezier(x1, y1, x2, y2).while_pressed(0.85)
+    held.cursor_pointer().transition_transform().duration(TICK).ease_bezier(x1, y1, x2, y2).while_pressed(0.85)
 }
 
 /// A phone taps back when something is ticked.

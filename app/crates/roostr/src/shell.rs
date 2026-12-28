@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::element::desktop::title_bar;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
@@ -16,7 +16,7 @@ use roostr_core::{Connection, State};
 
 use crate::boot::Stage;
 use crate::live::{act, computed, later, peek, read};
-use crate::motion::{Moves, curtain};
+use crate::motion::{button, Moves, curtain};
 use crate::palette::{self, Palette};
 use crate::sidebar::{Carried, dropping, ghost};
 use crate::tips::{self, tip};
@@ -440,6 +440,7 @@ fn rail() -> impl IntoElement {
             .h(px(32.0))
             .label(name)
             .tooltip(tip(name))
+            .cursor_pointer()
             .on_press(press)
             .child(sign(text(mark).text_size(px(18.0)).text_color(|| theme().muted_foreground).into_element()))
             .child(called(computed(move || name.to_owned())))
@@ -478,6 +479,7 @@ fn rail() -> impl IntoElement {
                         .label(name.clone())
                         .accessibility_state(move || AccessibilityState { selected: here.with(|h| *h == selected), ..Default::default() })
                         .tooltip(tips::says(people))
+                        .cursor_pointer()
                         .on_press(move || act(|s| s.nav.use_space(&open, &mut s.ui)))
                         .drag_value(DragValue::new(Carried::Space(id)))
                         .drag_preview(ghost(icon_now, name))
@@ -507,6 +509,7 @@ fn rail() -> impl IntoElement {
                     tile()
                         .label("Settings")
                         .tooltip(tip("Settings"))
+                        .cursor_pointer()
                         .on_press(settings::open)
                         .child(sign(face.into_element()))
                         .child(called(account)),

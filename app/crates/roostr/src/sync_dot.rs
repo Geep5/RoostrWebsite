@@ -1,11 +1,12 @@
 //! How sync stands, as one small dot: green when all is synced, orange while it works, red when
 //! it failed, gray when it is off.
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use roostr_core::sync_status::sync_tip;
 use roostr_core::types::{SyncPhase, SyncStatus};
 
+use crate::motion::button;
 use crate::live::{act, computed, read};
 
 const GREEN: u32 = 0x34c759;

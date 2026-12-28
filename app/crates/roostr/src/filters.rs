@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use nsh_base::{button, context_menu, input, theme};
+use nsh_base::{context_menu, input, theme};
 use nsh_core::prelude::*;
 use roostr_core::objects::object_icon;
 use roostr_core::types::{RelationDef, is_system_type};
@@ -18,7 +18,7 @@ use roostr_views::config::{
 use roostr_views::query::link_name;
 use roostr_views::view::{Change, View as Shown};
 
-use crate::motion::{AWAY, MENU};
+use crate::motion::{button, AWAY, MENU};
 use crate::controls::{prop, types_named};
 use crate::live::{Typed, act, computed, read};
 use crate::more::item;
@@ -568,7 +568,7 @@ fn chip(of: Of, at: usize, listed: bool, busy: Signal<Option<usize>>) -> impl In
             .popup_class(MENU)
         .popup_starting_class(AWAY)
         .popup_ending_class(AWAY)
-            .trigger(finger(look()))
+            .trigger(finger(look()).cursor_pointer())
             .child(item("Clear", move || cleared(&clear.0, &clear.1)))
             .child(item("Delete", move || gone.0.take(&gone.1)));
         let menu = move || {

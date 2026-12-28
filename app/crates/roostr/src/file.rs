@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use roostr_core::create::{FileBytes, this_machine_id};
 use roostr_core::nav::{Route, navigate};
@@ -13,6 +13,7 @@ use roostr_core::types::{Fields, field_str};
 use roostr_files::preview::{Kind, TEXT_BYTES, drawable_image, kind_of, text_of};
 use roostr_files::{human_size, view_failure_text};
 
+use crate::motion::button;
 use crate::files::{self, data_url};
 use crate::head::head;
 use crate::live::{act, computed, peek, read};

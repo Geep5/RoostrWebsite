@@ -2,10 +2,11 @@
 
 use nsh_base::rich_editor::model::Node;
 use nsh_base::rich_editor::view::RichEditorTableMenu;
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use roostr_page::table::{Grid, around, grid, is_header, size};
 
+use crate::motion::button;
 use crate::chat::panel;
 use crate::editor::Paper;
 use crate::handle::revisions;

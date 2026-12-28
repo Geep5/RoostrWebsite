@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use futures::StreamExt as _;
-use nsh_base::{button, dialog, input, theme};
+use nsh_base::{dialog, input, theme};
 use nsh_core::prelude::*;
 use roostr_account::compare::compare;
 use roostr_account::export::{ExportFormat, export_all};
@@ -22,7 +22,7 @@ use roostr_core::{Backend as _, State, api, io, profile};
 use roostr_replica::remote::{FIND_TIMEOUT, Remote};
 use serde_json::{Value as Json, json};
 
-use crate::motion::Moves;
+use crate::motion::{button, Moves};
 use crate::files::{self, Want};
 use crate::fonts::{self, FONTS};
 use crate::live::{Typed, act, computed, peek, read};
