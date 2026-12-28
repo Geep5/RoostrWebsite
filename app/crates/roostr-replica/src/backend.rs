@@ -115,8 +115,8 @@ struct State {
     logging_out: bool,
     mutations: usize,
     shared_refreshes: usize,
-    /// The spaces synced as shared (their own stream); every other space
-    /// syncs in the personal stream.
+    /// The spaces whose changes go out in their own stream; every other
+    /// space's go out in the personal one.
     shared_spaces: HashSet<String>,
     /// This session wrote its device record ([`Inner::spawn_device_record`]).
     device_written: bool,
@@ -869,7 +869,14 @@ impl Inner {
                 st.states.get(VANISH_LOG_ID).cloned(),
             )
         };
-        self.state.lock().shared_spaces = infos.iter().map(|i| i.space_id.clone()).collect();
+        {
+            // A space that is here and has no members is private, whatever its key says: every
+            // space gets one as it is made. Its stream is only read, in case it is shared after all.
+            let mut st = self.state.lock();
+            let sent = infos.iter().map(|i| &i.space_id);
+            let sent = sent.filter(|id| !(members_unknown_spaces.contains(*id) && st.states.contains_key(*id)));
+            st.shared_spaces = sent.cloned().collect();
+        }
         session.account.set_shared_spaces(infos.clone());
         let spaces = infos
             .iter()
@@ -1710,7 +1717,10 @@ impl RecordHost for Host {
             let mut st = inner.state.lock();
             st.dirty.extend(ids.iter().cloned());
             ids.iter().any(|id| {
-                id == VANISH_LOG_ID || st.states.get(id).is_some_and(|s| type_key(s) == "channel")
+                // A followed space may be arriving only now: no state of it yet.
+                id == VANISH_LOG_ID
+                    || st.shared_spaces.contains(id)
+                    || st.states.get(id).is_some_and(|s| type_key(s) == "channel")
             })
         };
         inner.notify(&ids);

@@ -595,6 +595,55 @@ fn a_reopened_device_catches_up_without_reading_as_the_first_load() {
     });
 }
 
+/// A space's `members` with `member` in it.
+fn members(member: &Keys) -> Value {
+    json!({ "valuesValue": { "items": [{ "mapValue": { "entries": {
+        "npub": { "stringValue": member.npub() }, "role": { "stringValue": "writer" }
+    } } }] } })
+}
+
+/// Every space gets a key as it is made, and the keyring backup hands it to the account's other
+/// devices. That does not make it shared: until somebody joins, what they write in it goes to the
+/// personal stream, the only one all of the account's devices read.
+#[test]
+fn a_private_spaces_backed_up_key_does_not_move_it_to_its_own_stream() {
+    let _turn = ENGINE_TURN.lock();
+    block_on(async {
+        let relay = LocalRelay::start();
+        let keys = Keys::generate();
+        let space = "private-space-1";
+        let dir_a = tempfile::tempdir().unwrap();
+        let (a, store_a) = record_replica(dir_a.path(), &[relay.url.as_str()], &keys).await;
+        a.mutate("create", params(json!({ "id": space, "type_key": "channel", "name": "Private" }))).await.unwrap();
+        assert!(journal_drains(&store_a).await);
+
+        let file = json!({ "version": 1, "channels": { space: {
+            "key": Keys::generate().secret_hex(), "keyId": 1, "createdAt": 0, "owner": keys.pubkey()
+        } } });
+        let dir_b = tempfile::tempdir().unwrap();
+        FileLocalKv::open(dir_b.path().join("local.json")).unwrap().set(SPACE_KEYS, Some(&file.to_string()));
+        let (b, store_b) = record_replica(dir_b.path(), &[relay.url.as_str()], &keys).await;
+        let sync = b.record_sync().unwrap();
+        let has_space = async || b.channels().await.unwrap_or_default().iter().any(|s| s.id == space);
+        assert!(eventually(WAIT, has_space).await, "B has the space");
+        assert!(sync.streams().iter().any(|s| s.s.is_some()), "B still reads the space's own stream");
+        assert!(eventually(WAIT, async || sync.stream_of(space).s.is_none()).await, "B sends it in the personal one");
+
+        let note = json!({ "name": "From B", "fields": { "channel": { "stringValue": space } } });
+        let id = b.mutate("create", params(note)).await.unwrap()["id"].as_str().unwrap().to_string();
+        assert!(journal_drains(&store_b).await);
+        let arrived = eventually(WAIT, async || a.records().get(&id).await.unwrap().is_some()).await;
+        assert!(arrived, "A, which has no key of the space, has B's note");
+
+        // Somebody joins: from then on it goes out under the space's key.
+        let joined = json!({ "object_id": space, "key": "members", "value": members(&Keys::generate()) });
+        a.mutate("set_field", params(joined)).await.unwrap();
+        assert!(eventually(WAIT, async || sync.stream_of(&id).s.is_some()).await, "the space is shared now");
+        a.stop();
+        b.stop();
+    });
+}
+
 /// A space shared from another device of the account opens on a new
 /// device: its key comes by the account's keyring backup (as the daemon publishes
 /// it, NIP-44 to itself), and the space - its own object included - by its stream.
@@ -626,7 +675,7 @@ fn a_new_device_opens_a_shared_space_from_the_keyring_backup() {
         );
         a.mutate(
             "create",
-            params(json!({ "id": space, "type_key": "channel", "name": "Shared" })),
+            params(json!({ "id": space, "type_key": "channel", "name": "Shared", "fields": { "members": members(&Keys::generate()) } })),
         )
         .await
         .unwrap();

@@ -445,17 +445,39 @@ fn a_relay_that_does_not_answer_is_not_one_that_holds_nothing() {
     });
 }
 
+/// Somebody joined the fixture's space, as the old sync's data has it.
+fn join(dir: &Path, expected: &Expected) {
+    let member = json!({ "mapValue": { "entries": {
+        "npub": { "stringValue": Keys::generate().npub() }, "role": { "stringValue": "writer" }
+    } } });
+    let change = json!({
+        "id": format!("{:064x}", 0xabcd), "objectId": expected.space(), "parentIds": [], "timestamp": 1_798_359_414_500i64,
+        "author": keys().author_id(),
+        "ops": [{ "fieldSet": { "key": "members", "value": { "valuesValue": { "items": [member] } } } }],
+    });
+    let db = rusqlite::Connection::open(dir.join("replica.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO changes (id, object_id, seq, bytes, json) VALUES (?, ?, 100000, x'', ?)",
+        rusqlite::params![change["id"].as_str().unwrap(), expected.space(), change.to_string()],
+    )
+    .unwrap();
+}
+
 /// A shared space nobody converted goes out in its own stream from its
-/// owner's device, and never from a member's.
+/// owner's device, and never from a member's; one nobody joined is private,
+/// whatever key it has, and goes out in the personal stream.
 #[test]
 fn only_a_spaces_owner_sends_it_whole() {
     let _turn = ENGINE_TURN.lock();
     let expected = Expected::read();
-    for owned in [true, false] {
+    for (owned, joined) in [(true, true), (true, false), (false, false)] {
         block_on(async {
             let relay = LocalRelay::start();
             let url = relay.url.as_str();
             let dir = device();
+            if joined {
+                join(dir.path(), &expected);
+            }
             let me = keys();
             let someone = Keys::generate();
             share(dir.path(), &expected, if owned { me.pubkey() } else { someone.pubkey() });
@@ -469,8 +491,8 @@ fn only_a_spaces_owner_sends_it_whole() {
                 let tag = stream.tag_of(id);
                 events.iter().filter(|e| e.tag("h") == Some(tag.as_str())).count()
             };
-            assert_eq!(sent(space), usize::from(owned));
-            assert_eq!(sent(&streams[0]), 0, "never in the personal stream");
+            assert_eq!(sent(space), usize::from(owned && joined));
+            assert_eq!(sent(&streams[0]), usize::from(owned && !joined), "in the personal stream");
             if !owned {
                 assert!(refuses_to_log_out(&backend).await.contains("no relay has"));
             }
