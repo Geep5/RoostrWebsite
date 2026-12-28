@@ -86,7 +86,7 @@ pub(crate) fn tabs() -> impl IntoElement {
         .h(px(30.0))
         .child(step("‹", "Back", |s| s.nav.can_go_back(), |s| s.nav.back(&mut s.ui)))
         .child(step("›", "Forward", |s| s.nav.can_go_forward(), |s| s.nav.forward(&mut s.ui)))
-        .child(scroll().horizontal().flex_1().child(names))
+        .child(scroll().horizontal().scrollbar(false).flex_1().child(names))
 }
 
 /// What is behind the tab shown: it glides to the next one. A tab has its own while they move.
