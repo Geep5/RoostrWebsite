@@ -27,7 +27,7 @@ pub const NOT_DEFAULTABLE: &[&str] = &["file", "machine", "agent", "credential"]
 pub const FALLBACK_TYPE: &str = "page";
 
 /// The built-in Tools (by name) a new agent gets when its template sets none.
-pub const DEFAULT_TOOLS: &[&str] = &["shell_exec", "web_fetch"];
+pub const DEFAULT_TOOLS: &[&str] = &["shell_exec", "web_fetch", "browser"];
 /// The Model a new agent starts with when its template sets none.
 pub const DEFAULT_AGENT_MODEL: &str = "claude-opus-5-6";
 
