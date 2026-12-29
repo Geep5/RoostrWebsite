@@ -20,7 +20,7 @@ use crate::motion::{button, Moves, curtain};
 use crate::palette::{self, Palette};
 use crate::sidebar::{Carried, dropping, ghost};
 use crate::tips::{self, tip};
-use crate::{chat, find, finder, gate, install, join, page, props, settings, sidebar, sync_dot, tabs};
+use crate::{chat, find, finder, gate, install, join, page, props, settings, sidebar, sync_dot, tabs, tags};
 
 const RAIL: &str = "rail-width";
 /// The spaces' width with their icons alone, and the most it takes with their names.
@@ -36,7 +36,7 @@ const REST: Duration = Duration::from_millis(700);
 
 pub(crate) fn shell() -> impl IntoElement {
     let ready = computed(|| read(|s| s.store.loaded && !s.nav.space().is_empty()));
-    view()
+    tags::noticing(view())
         .flex_1()
         .bg(|| token("gutter"))
         .text_color(|| theme().foreground)
@@ -466,19 +466,24 @@ fn rail() -> impl IntoElement {
                     let (id, icon_now, name, _) = space.get_untracked();
                     let (of, open, target, selected) = (id.clone(), id.clone(), id.clone(), id.clone());
                     let named = computed(move || space.with(|c| c.2.clone()));
-                    let people = move || {
-                        space.with(|c| match c.3 {
+                    let (tagged, number) = (tags::count(&id), tags::number(id.clone(), 16.0));
+                    let says = move || {
+                        let mut line = space.with(|c| match c.3 {
                             0 => c.2.clone(),
                             1 => format!("{} · 1 other person", c.2),
                             n => format!("{} · {n} other people", c.2),
-                        })
+                        });
+                        if tagged.get() > 0 {
+                            line.push_str(&format!(" · {}", tags::said(tagged.get())));
+                        }
+                        line
                     };
                     let tile = tile()
                         .border_2()
                         .border_color(move || if here.with(|h| *h == of) { mine() } else { theme().background })
                         .label(name.clone())
                         .accessibility_state(move || AccessibilityState { selected: here.with(|h| *h == selected), ..Default::default() })
-                        .tooltip(tips::says(people))
+                        .tooltip(tips::says(says))
                         .cursor_pointer()
                         .on_press(move || {
                             if peek(|s| s.nav.space() != open.as_str()) {
@@ -488,7 +493,10 @@ fn rail() -> impl IntoElement {
                         })
                         .drag_value(DragValue::new(Carried::Space(id)))
                         .drag_preview(ghost(icon_now, name))
-                        .child(sign(icon(move || space.with(|c| (c.1.clone(), c.2.clone())), 28.0).into_element()))
+                        .child(
+                            sign(icon(move || space.with(|c| (c.1.clone(), c.2.clone())), 28.0).into_element())
+                                .child(view().absolute().top(px(-6.0)).right(px(0.0)).child(number)),
+                        )
                         .child(called(named));
                     dropping(tile, |c: &Carried| matches!(c, Carried::Space(_)), move |c, below| {
                         if let Carried::Space(moved) = c {

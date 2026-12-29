@@ -24,6 +24,7 @@ pub const RESERVED_KEYS: &[&str] = &[
     "pin_collapsed", // a pinned object's widget is folded (pins.rs)
     "members",
     "keyId",
+    crate::store::TAGGED_FIELD,
 ];
 
 pub fn is_reserved_key(key: &str) -> bool {

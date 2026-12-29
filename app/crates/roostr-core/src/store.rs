@@ -19,16 +19,20 @@ use roostr_rt::{BoxFuture, Executor, Task};
 use serde_json::{Value as Json, json};
 
 use crate::State;
+use crate::api::note;
 use crate::backend::{Backend, BackendEvent, JsonMap};
 use crate::color::{DEFAULT_CHAT_COLOR, normalize_hex};
 use crate::nav::{OPEN_TABS_FIELD, OpenTabs};
 use crate::types::{
     Object, ObjectSummary, QueryResult, QueryRow, RelationDef, Settings, Space, SyncPhase,
-    SyncStatus, field_str,
+    SyncStatus, Value, field_str,
 };
 
 /// Fixed id of the personal preferences object.
 pub const USER_PREFS_ID: &str = "__user_prefs__";
+/// On an object whose chat tags people: author id -> when, in ms. An agent's computer sets it; a
+/// person's own app takes them out once they saw the chat.
+pub const TAGGED_FIELD: &str = "tagged_people";
 /// `connectEvents`: a commit schedules one refresh this far out (throttle, not debounce).
 const REFRESH_THROTTLE: Duration = Duration::from_millis(800);
 /// Wait between reconnect attempts of the commit stream.
@@ -62,6 +66,15 @@ pub struct AgentRef {
     pub chat_color: String,
     /// The computer that runs it (its `served_by` machine id); "" = none.
     pub served_by: String,
+}
+
+/// An object whose chat tags this person.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tag {
+    pub id: String,
+    pub space: String,
+    /// When, in ms.
+    pub at: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +118,14 @@ pub struct Store {
     /// Ids of types and properties that are built in or Roostr defaults.
     pub builtin_ids: HashSet<String>,
     pub agents: Vec<AgentRef>,
+    /// What tags this person, the newest first.
+    pub tags: Vec<Tag>,
+    /// Counts the refreshes that brought a new tag, those of the first load aside.
+    pub tags_arrived: u64,
+    /// The first load is over: a tag not known yet is new.
+    tags_settled: bool,
+    /// Tags read here (object id -> when it was set) that a refresh may still list.
+    tags_read: HashMap<String, i64>,
     /// The user's own chat bubble color.
     pub chat_color: String,
     /// This person's order of the space list (space id -> position).
@@ -166,6 +187,10 @@ impl Store {
             types: Vec::new(),
             builtin_ids: HashSet::new(),
             agents: Vec::new(),
+            tags: Vec::new(),
+            tags_arrived: 0,
+            tags_settled: false,
+            tags_read: HashMap::new(),
             chat_color: DEFAULT_CHAT_COLOR.to_string(),
             space_order: HashMap::new(),
             open_tabs: None,
@@ -383,6 +408,7 @@ impl Store {
         let relations = self.rt.background(b.relations());
         let defs = self.rt.background(fetch_defs(b.clone()));
         let agents = self.rt.background(fetch_agents(b.clone()));
+        let tags = self.rt.background(fetch_tags(b.clone(), self.author_id().to_string()));
         let prefs = self.rt.background(read_prefs(b));
         let generation = self.generation;
         let epoch = self.prefs_epoch;
@@ -395,6 +421,7 @@ impl Store {
                         relations.await?,
                         defs.await?,
                         agents.await?,
+                        tags.await?,
                         prefs.await,
                     ))
                 }
@@ -418,13 +445,14 @@ impl Store {
             Vec<RelationDef>,
             (Vec<TypeDef>, HashSet<String>),
             Vec<AgentRef>,
+            Vec<Tag>,
             Prefs,
         )>,
         epoch: u64,
     ) {
         self.refresh_running = false;
         match result {
-            Ok((channels, summaries, mut relations, (types, builtin_ids), agents, prefs)) => {
+            Ok((channels, summaries, mut relations, (types, builtin_ids), agents, tags, prefs)) => {
                 for relation in &mut relations {
                     relation.options.sort_by(|a, b| a.order_id.cmp(&b.order_id));
                 }
@@ -445,6 +473,7 @@ impl Store {
                 self.types = types;
                 self.builtin_ids = builtin_ids;
                 self.agents = agents;
+                self.adopt_tags(tags);
                 self.chat_color = prefs.chat_color;
                 self.space_order = prefs.space_order;
                 if epoch == self.prefs_epoch {
@@ -455,6 +484,7 @@ impl Store {
                     self.bootstrap_held = false;
                     self.status.bootstrapped = true;
                 }
+                self.tags_settled |= self.status.bootstrapped;
                 self.connection = Connection::Ready;
                 if self.status.phase == SyncPhase::Idle {
                     self.status.phase = SyncPhase::Live;
@@ -471,6 +501,82 @@ impl Store {
         }
         if std::mem::take(&mut self.refresh_again) {
             self.schedule_refresh();
+        }
+    }
+
+    // ------------------------------------------------------------------- tags
+
+    /// The tags a refresh listed, without those read here meanwhile.
+    fn adopt_tags(&mut self, mut tags: Vec<Tag>) {
+        self.tags_read.retain(|id, at| tags.iter().any(|t| t.id == *id && t.at == *at));
+        tags.retain(|t| self.tags_read.get(&t.id) != Some(&t.at));
+        if self.tags_settled && tags.iter().any(|t| !self.tags.contains(t)) {
+            self.tags_arrived += 1;
+        }
+        self.tags = tags;
+    }
+
+    /// The objects of `space` that tag this person, the newest first.
+    pub fn tags_in<'a>(&'a self, space: &'a str) -> impl Iterator<Item = &'a Tag> {
+        self.tags.iter().filter(move |t| t.space == space)
+    }
+
+    pub fn is_tagged(&self, id: &str) -> bool {
+        self.tags.iter().any(|t| t.id == id)
+    }
+
+    /// The person saw what tags them on the object `id`: gone here at once, then from the object.
+    pub fn read_tag(&mut self, id: &str) {
+        let Some(at) = self.tags.iter().position(|t| t.id == id) else {
+            return;
+        };
+        let tag = self.tags.remove(at);
+        self.tags_read.insert(tag.id.clone(), tag.at);
+        let object = self.fetch_object(id);
+        let me = self.author_id().to_string();
+        let generation = self.generation;
+        self.rt
+            .spawn(async move |cx| {
+                let written: Result<()> = async {
+                    let object = object.await?;
+                    let mut entries = (object.field(TAGGED_FIELD))
+                        .and_then(|v| v.entries())
+                        .cloned()
+                        .unwrap_or_default();
+                    // Read on another device, or tagged once more since: that one is not read yet.
+                    if entries.get(&me).and_then(Value::as_int) != Some(tag.at) {
+                        return Ok(());
+                    }
+                    entries.remove(&me);
+                    let writing = cx.update(|s| {
+                        (s.store.generation == generation).then(|| match entries.is_empty() {
+                            true => note::delete_field(&tag.id, TAGGED_FIELD, s),
+                            false => note::set_field(&tag.id, TAGGED_FIELD, Value::map(entries), s),
+                        })
+                    });
+                    if let Some(writing) = writing {
+                        writing.await?;
+                    }
+                    Ok(())
+                }
+                .await;
+                if let Err(error) = written {
+                    log::warn!("a tag stays, it could not be taken off: {error:#}");
+                    cx.update(|s| {
+                        if s.store.generation == generation {
+                            s.store.unread_tag(tag);
+                        }
+                    });
+                }
+            })
+            .detach();
+    }
+
+    fn unread_tag(&mut self, tag: Tag) {
+        self.tags_read.remove(&tag.id);
+        if !self.is_tagged(&tag.id) {
+            let at = self.tags.partition_point(|t| t.at > tag.at);
+            self.tags.insert(at, tag);
         }
     }
 
@@ -754,6 +860,32 @@ async fn fetch_agents(backend: Arc<dyn Backend>) -> Result<Vec<AgentRef>> {
             id: r.id,
         })
         .collect())
+}
+
+/// What tags the person `me`, the newest first. The engine leaves out what is in the bin.
+async fn fetch_tags(backend: Arc<dyn Backend>, me: String) -> Result<Vec<Tag>> {
+    if me.is_empty() {
+        return Ok(Vec::new());
+    }
+    let body = json!({
+        "filters": [{ "key": TAGGED_FIELD, "condition": "notEmpty" }],
+        "fields": ["channel", TAGGED_FIELD],
+    });
+    let mut tags: Vec<Tag> = query_all(backend, body)
+        .await?
+        .into_iter()
+        .filter_map(|r| {
+            let at = r.fields.get(TAGGED_FIELD)?.entries()?.get(&me)?.as_int()?;
+            // A space's own chat is in that space.
+            let space = match r.type_key.as_str() {
+                "channel" => r.id.clone(),
+                _ => field_str(&r.fields, "channel").to_string(),
+            };
+            Some(Tag { id: r.id, space, at })
+        })
+        .collect();
+    tags.sort_by_key(|t| std::cmp::Reverse(t.at));
+    Ok(tags)
 }
 
 /// The preferences a refresh reads ([`read_prefs`]).

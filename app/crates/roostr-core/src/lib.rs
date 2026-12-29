@@ -57,6 +57,6 @@ pub use backend::{Backend, BackendEvent, JsonMap};
 pub use nav::{Navigator, Route};
 pub use pane::{PaneState, PaneTab};
 pub use state::{Cx, State};
-pub use store::{AgentRef, Connection, ObjectSlot, Store, StoreEvent, TypeDef};
+pub use store::{AgentRef, Connection, ObjectSlot, Store, StoreEvent, Tag, TypeDef};
 pub use types::*;
 pub use ui_state::UiState;

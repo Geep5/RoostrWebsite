@@ -40,6 +40,10 @@ struct Fake {
     /// One sender per commit-stream connection.
     streams: Mutex<Vec<mpsc::UnboundedSender<Result<BackendEvent>>>>,
     mutations: AtomicUsize,
+    /// Refuse every mutation.
+    refuse: AtomicBool,
+    /// When the object `asks` tagged this person, as a query lists it.
+    tagged: Mutex<Option<i64>>,
     /// Report sync status, as the replica does.
     reports_status: AtomicBool,
 }
@@ -97,6 +101,7 @@ impl Backend for Handle {
         boxed(async {
             Ok(Settings {
                 has_key: true,
+                author_id: "me".into(),
                 ..Settings::default()
             })
         })
@@ -132,13 +137,21 @@ impl Backend for Handle {
         boxed(async { Ok(Vec::new()) })
     }
 
-    fn query(&self, _body: &serde_json::Value) -> BoxFuture<Result<QueryResult>> {
-        boxed(async { Ok(QueryResult::default()) })
+    fn query(&self, body: &serde_json::Value) -> BoxFuture<Result<QueryResult>> {
+        let tagged = (*self.0.tagged.lock()).filter(|_| body["filters"][0]["key"] == "tagged_people");
+        let found = tagged.map(|at| {
+            json!({ "total": 1, "records": [{ "id": "asks", "typeKey": "page", "fields": {
+                "channel": { "stringValue": "s" },
+                "tagged_people": { "mapValue": { "entries": { "me": { "intValue": at } } } },
+            } }] })
+        });
+        boxed(async move { Ok(found.map(serde_json::from_value).transpose()?.unwrap_or_default()) })
     }
 
     fn mutate(&self, _action: &str, _params: JsonMap) -> BoxFuture<Result<JsonMap>> {
         self.0.mutations.fetch_add(1, Ordering::SeqCst);
-        boxed(async { Ok(JsonMap::new()) })
+        let refused = self.0.refuse.load(Ordering::SeqCst);
+        boxed(async move { if refused { Err(anyhow!("refused")) } else { Ok(JsonMap::new()) } })
     }
 
     fn serving(&self, _object_ids: &[String]) -> BoxFuture<Result<JsonMap>> {
@@ -245,6 +258,60 @@ fn another_account_starts_with_nothing_of_the_one_before() {
     app.until("the new account", |s, _| s.store.loaded);
     app.s.nav.use_space("theirs", &mut app.s.ui);
     assert_eq!(app.s.nav.route(), &Route::Home, "no tab of it is kept");
+}
+
+/// Answers the fetch of `asks` as tagged at `at`.
+fn answer_tagged(fake: &Fake, at: i64) {
+    let mut fetches = fake.fetches.lock();
+    let (_, tx) = fetches.iter_mut().find(|(i, tx)| i == "asks" && tx.is_some()).expect("a fetch waits");
+    let object = serde_json::from_value(json!({ "id": "asks", "fields": {
+        "tagged_people": { "mapValue": { "entries": { "me": { "intValue": at } } } },
+    } }));
+    let _ = tx.take().expect("unanswered").send(Ok(object.expect("an object")));
+}
+
+#[test]
+fn a_tag_read_here_stays_gone_and_is_written_once() {
+    let mut app = App::new();
+    let refresh = |app: &mut App| {
+        app.s.slot::<Heard>().store.clear();
+        app.s.store.refresh_all();
+        app.until("a refresh", |s, _| {
+            s.get::<Heard>().is_some_and(|h| h.store.contains(&StoreEvent::Refreshed))
+        });
+    };
+    *app.fake.tagged.lock() = Some(1);
+    refresh(&mut app);
+    assert_eq!(app.s.store.tags_in("s").count(), 1);
+
+    // Gone at once, also while refreshes still list it.
+    app.s.store.read_tag("asks");
+    assert!(!app.s.store.is_tagged("asks"));
+    refresh(&mut app);
+    app.s.store.read_tag("asks");
+    assert!(!app.s.store.is_tagged("asks"));
+    answer_tagged(&app.fake, 1);
+    app.until("the write", |_, f| f.mutations.load(Ordering::SeqCst) == 1);
+    assert_eq!(app.fake.fetches_of("asks"), 1);
+
+    // Another one is not read. It was tagged once more by the time it is written: that stays.
+    *app.fake.tagged.lock() = Some(2);
+    refresh(&mut app);
+    assert!(app.s.store.is_tagged("asks"));
+    app.s.store.read_tag("asks");
+    app.until("the fetch", |_, f| f.fetches_of("asks") == 2);
+    answer_tagged(&app.fake, 3);
+    *app.fake.tagged.lock() = Some(3);
+    refresh(&mut app);
+    assert!(app.s.store.is_tagged("asks"));
+    assert_eq!(app.fake.mutations.load(Ordering::SeqCst), 1);
+
+    // One that couldn't be written is back.
+    app.fake.refuse.store(true, Ordering::SeqCst);
+    app.s.store.read_tag("asks");
+    app.until("the fetch", |_, f| f.fetches_of("asks") == 3);
+    answer_tagged(&app.fake, 3);
+    app.until("the tag", |s, _| s.store.is_tagged("asks"));
 }
 
 #[test]

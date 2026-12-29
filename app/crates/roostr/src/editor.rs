@@ -14,7 +14,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use nsh_base::rich_editor::extensions::history;
 use nsh_base::rich_editor::model::{Fragment, Slice};
-use nsh_base::rich_editor::state::{EditorState, EditorStateConfig, TextSelection, Transaction};
+use nsh_base::rich_editor::state::{EditorState, EditorStateConfig, Plugin, PluginSpec, TextSelection, Transaction};
 use nsh_base::rich_editor::view::{
     EditorSession, RichEditor, RichEditorClasses, RichEditorEvent, RichEditorPastedFiles, RichEditorTableMenu, SessionEventKind,
     rich_editor,
@@ -269,6 +269,16 @@ enum Heard {
     Closed(Vec<Op>),
 }
 
+/// Notices typing, which no view around a native field hears.
+struct Typing;
+
+impl PluginSpec for Typing {
+    fn handle_text_input(&self, _: &EditorState, _: usize, _: usize, _: &str, _: &mut dyn FnMut(Transaction)) -> bool {
+        crate::tags::touched();
+        false
+    }
+}
+
 /// An open page's body.
 struct Body {
     id: String,
@@ -288,7 +298,7 @@ impl Body {
         let open = toggles.clone();
         let pasted = asks.clone();
         // Before the page's keys: Return picks from an open menu.
-        let mut plugins = vec![slash::plugin(), links::plugin(pressed, asks)];
+        let mut plugins: Vec<Plugin> = vec![Arc::new(Typing), slash::plugin(), links::plugin(pressed, asks)];
         plugins.extend(roostr_page::keys::plugins(
             Arc::new(move |block| open.is_open(block)),
             Arc::new(move |link| {

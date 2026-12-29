@@ -31,7 +31,7 @@ use crate::shell::{icon, listed, token, tool};
 use crate::signs::{Sign, sign};
 use crate::table::follow_commits;
 use crate::tips::tip;
-use crate::{files, props};
+use crate::{files, props, tags};
 
 const WIDTH: &str = "sidebar-width";
 const FOLDED: &str = "section-collapsed";
@@ -614,9 +614,11 @@ fn object_row(entry: Entry, size: Size) -> View {
         Some(done) => tick(entry.id.clone(), &entry.name, done, size).into_element(),
         None => view().w(px(size.sign + 2.0)).items_center().child(icon(move || shown.clone(), size.sign)).into_element(),
     };
+    let dot = tags::dot(&entry.id);
     press_row(entry.id, size)
         .child(mark)
         .child(text(entry.name).text_size(px(size.text)).number_of_lines(1).flex_1())
+        .child(dot)
 }
 
 fn tick(id: String, name: &str, done: bool, size: Size) -> impl IntoElement {
@@ -752,6 +754,7 @@ fn pin(id: String, open: Option<bool>, cover: Option<Cover>, look: Shown) -> imp
         .child(cover.map(|cover| behind(cover).left(px(0.0)).right(px(0.0)).opacity(0.35)))
         .child(front)
         .child(text(name).text_size(px(size.text)).font_weight(FontWeight::SEMIBOLD).number_of_lines(1).flex_1())
+        .child(tags::dot(&id))
         .child(last)
         .drag_value(DragValue::new(Carried::Pin(id)))
         .drag_preview(ghost(sign, called));
@@ -856,6 +859,7 @@ fn small_card(entry: Entry, cover: Option<Cover>, size: Size) -> impl IntoElemen
     let tall = cover.is_some();
     let shown = (entry.icon, entry.name.clone());
     let id = entry.id;
+    let dot = tags::dot(&id);
     card_shape(if tall { 56.0 } else { 40.0 }, size)
         .border_color(move || if open() { crate::shell::mine() } else { theme().border })
         .cursor_pointer()
@@ -868,7 +872,8 @@ fn small_card(entry: Entry, cover: Option<Cover>, size: Size) -> impl IntoElemen
                 .gap(px(6.0))
                 .px(px(8.0))
                 .child(icon(move || shown.clone(), size.sign))
-                .child(text(entry.name).text_size(px(size.small)).number_of_lines(2).flex_1()),
+                .child(text(entry.name).text_size(px(size.small)).number_of_lines(2).flex_1())
+                .child(dot),
         )
 }
 

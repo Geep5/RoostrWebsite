@@ -411,7 +411,10 @@ pub(crate) fn composer(chat: Chat, asks: &'static str, attached: Signal<Vec<Atta
                         .submit_behavior(SubmitBehavior::Submit)
                         .value(move || text.get())
                         .selected_range(move || placed.get())
-                        .on_change(move |line: &str| typed.changed(line.to_owned()))
+                        .on_change(move |line: &str| {
+                            crate::tags::touched();
+                            typed.changed(line.to_owned());
+                        })
                         .on_selection_change(move |s: &Selection| caret.set((s.start, s.end)))
                         .on_submit(move |_: &str| {
                             if offers.with_untracked(Vec::is_empty) {

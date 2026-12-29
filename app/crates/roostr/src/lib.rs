@@ -65,6 +65,7 @@ mod strip;
 mod sync_dot;
 mod table;
 mod tabs;
+mod tags;
 mod templates;
 mod timeline;
 mod tips;
@@ -89,6 +90,7 @@ pub fn App() -> impl IntoElement {
     settings::apply_theme();
     fonts::apply();
     sound::load();
+    tags::sounds();
     menu::menu();
     // The app's own strip stands in for the title bar (`shell`).
     let mut bar = TitleBarOptions::default();

@@ -21,7 +21,7 @@ use crate::palette::{self, Palette};
 use crate::shell::{icon, listed, token};
 use crate::sidebar::{self, Carried, dropping, ghost};
 use crate::sync_dot::{sync_dot, sync_now};
-use crate::{chat, finder, gate, page, props, settings, tabs};
+use crate::{chat, finder, gate, page, props, settings, tabs, tags};
 
 /// A page over the spaces.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -398,6 +398,7 @@ fn spaces() -> NavPage {
 fn space_card(space: ReadSignal<Card>) -> impl IntoElement {
     let (id, face) = space.with_untracked(|c| (c.id.clone(), c.face.clone()));
     let (open, target) = (id.clone(), id.clone());
+    let number = tags::number(id.clone(), 22.0);
     let latest = move || space.with(|c| c.latest.clone());
     let faint = |line: Text| line.text_size(px(13.0)).number_of_lines(1).text_color(|| theme().muted_foreground);
     let names = view().flex_1().min_w(px(0.0)).gap(px(2.0)).child(text(move || space.with(|c| c.face.1.clone())).text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD).number_of_lines(1)).child(
@@ -419,7 +420,8 @@ fn space_card(space: ReadSignal<Card>) -> impl IntoElement {
         .drag_preview(ghost(face.0, face.1))
         .child(view().w(px(38.0)).items_center().child(icon(move || space.with(|c| c.face.clone()), 34.0)))
         .child(names)
-        .child(faint(text(move || latest().map(|l| short_date(l.1)).unwrap_or_default())));
+        .child(faint(text(move || latest().map(|l| short_date(l.1)).unwrap_or_default())))
+        .child(number);
     dropping(card, |c: &Carried| matches!(c, Carried::Space(_)), move |c, below| {
         if let Carried::Space(moved) = c {
             act(|s| roostr_core::api::space::move_beside(s, &moved, &target, below));

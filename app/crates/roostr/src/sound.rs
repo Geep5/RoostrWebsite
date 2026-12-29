@@ -19,7 +19,7 @@ pub(crate) enum Cue {
     /// A line of a list, or another box, is ticked.
     Tick,
     Sent,
-    /// Someone else's line came into the open chat.
+    /// Someone else's line came into the open chat, or an object tagged this person.
     Reply,
     Open,
     Close,

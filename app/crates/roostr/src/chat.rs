@@ -304,6 +304,7 @@ pub(crate) fn chat(id: String) -> impl IntoElement {
             let chat = Chat::open(id, at, place);
             if *chat.thread == *DISCUSSION {
                 ask_harness(&chat);
+                crate::tags::seen_with(&chat.id);
             }
             thread(chat, "Write a comment…", view())
         }))
