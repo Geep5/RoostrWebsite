@@ -98,6 +98,8 @@ pub(crate) struct Chat {
     /// What went wrong last, shown over the composer.
     pub error: Signal<String>,
     presence: Signal<Vec<AgentPresence>>,
+    /// This person's own name, which stands out where a line tags them.
+    me: Memo<String>,
     /// The lines shown so far.
     met: Met,
 }
@@ -150,6 +152,7 @@ impl Chat {
             replying: signal(replying),
             error: signal(String::new()),
             presence: signal(Vec::new()),
+            me: computed(|| read(|s| s.profile.name().to_owned())),
             met: Met::default(),
         }
     }
@@ -491,18 +494,28 @@ pub(crate) fn who(author: &str, object: Option<&Object>, s: &State) -> String {
 
 /// An author's steady colour: their chat colour, else one from their id.
 pub(crate) fn ink(author: &str, s: &State) -> AdaptiveColor {
+    let base = hue_of(author, s);
+    let of = |l| hsla(base.h, base.s.max(0.45), l, 1.0);
+    AdaptiveColor::new(of(0.36), of(0.74))
+}
+
+/// [`ink`] as a solid ground that dark text reads on, light or dark the page.
+fn badge_color(author: &str, s: &State) -> Hsla {
+    let base = hue_of(author, s);
+    hsla(base.h, base.s.max(0.45), 0.74, 1.0)
+}
+
+fn hue_of(author: &str, s: &State) -> Hsla {
     let chosen = if author == s.store.author_id() {
         s.store.chat_color.clone()
     } else {
         s.store.agent(author).map(|a| a.chat_color.clone()).unwrap_or_default()
     };
     let hue = author.encode_utf16().fold(0u32, |h, c| (h * 31 + u32::from(c)) % 360);
-    let base = match roostr_core::color::normalize_hex(&chosen).and_then(|h| u32::from_str_radix(&h[1..], 16).ok()) {
+    match roostr_core::color::normalize_hex(&chosen).and_then(|h| u32::from_str_radix(&h[1..], 16).ok()) {
         Some(n) => rgb(n).to_hsla(),
         None => hsla(hue as f32 / 360.0, 0.45, 0.35, 1.0),
-    };
-    let of = |l| hsla(base.h, base.s.max(0.45), l, 1.0);
-    AdaptiveColor::new(of(0.36), of(0.74))
+    }
 }
 
 /// The author's picture, emoji, or letters on their colour.
@@ -547,36 +560,65 @@ fn follow(link: &str) {
     }
 }
 
-/// `text` with every agent it names linked to that agent.
-fn with_mentions(text: &str, s: &State) -> String {
-    // Names in code are left as written.
-    if !text.contains('@') || text.contains('`') {
+/// `text` with every agent it names linked to that agent, and `me`, this person, marked in their
+/// colour. They are found as the harness finds them (`tagsPerson`): in any case, by the whole name
+/// or a person's first, the longest name first.
+fn with_mentions(text: &str, me: &str, s: &State) -> String {
+    if !text.contains('@') {
         return text.to_owned();
     }
-    let mut names: Vec<_> = s.store.agents.iter().filter(|a| !a.name.is_empty()).map(|a| (&a.name, &a.id)).collect();
+    let agents = s.store.agents.iter().map(|a| (a.name.as_str(), Some(a.id.as_str())));
+    let person = [me.trim(), me.split_whitespace().next().unwrap_or_default()];
+    let mut names: Vec<_> = agents.chain(person.map(|name| (name, None))).filter(|(name, _)| !name.is_empty()).collect();
     names.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
     let (mut out, mut rest) = (String::with_capacity(text.len()), text);
-    while let Some(at) = rest.find('@') {
-        let after = &rest[at + 1..];
+    while let Some(at) = rest.find(['@', '`']) {
         let before = rest[..at].chars().next_back().or_else(|| out.chars().next_back());
-        let starts = !before.is_some_and(char::is_alphanumeric);
-        let hit = names.iter().find(|(name, _)| {
-            starts && after.strip_prefix(name.as_str()).is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric()))
-        });
         out.push_str(&rest[..at]);
-        match hit {
-            Some((name, id)) => {
-                out.push_str(&format!("[@{name}](/app/object/{id})"));
-                rest = &after[name.len()..];
-            }
-            None => {
-                out.push('@');
-                rest = after;
-            }
+        rest = &rest[at..];
+        // Names in code are left as written.
+        if rest.starts_with('`') {
+            let code = code_at(rest);
+            out.push_str(&rest[..code]);
+            rest = &rest[code..];
+            continue;
         }
+        let hit = names.iter().find(|(name, _)| {
+            let end = 1 + name.len();
+            !before.is_some_and(char::is_alphanumeric)
+                && rest.get(1..end).is_some_and(|said| said.eq_ignore_ascii_case(name))
+                && !rest[end..].starts_with(|c: char| c.is_alphanumeric())
+        });
+        let end = hit.map_or(1, |(name, _)| 1 + name.len());
+        let said = &rest[..end];
+        match hit {
+            Some((_, Some(id))) => out.push_str(&format!("[{said}](/app/object/{id})")),
+            Some((_, None)) => {
+                let said = said.replace('&', "&amp;").replace('<', "&lt;");
+                out.push_str(&format!("<mark color=\"{}\"><b>{said}</b></mark>", badge_color(s.store.author_id(), s).to_hex()));
+            }
+            None => out.push_str(said),
+        }
+        rest = &rest[end..];
     }
     out.push_str(rest);
     out
+}
+
+/// How long the code is that `text` starts with, its backticks included; those alone when none close it.
+fn code_at(text: &str) -> usize {
+    let ticks = |t: &str| t.len() - t.trim_start_matches('`').len();
+    let open = ticks(text);
+    let mut at = open;
+    while let Some(next) = text[at..].find('`') {
+        at += next;
+        let run = ticks(&text[at..]);
+        at += run;
+        if run == open {
+            return at;
+        }
+    }
+    open
 }
 
 fn markdown(source: impl Fn() -> String + 'static, streaming: bool) -> impl IntoElement {
@@ -603,19 +645,19 @@ fn row(chat: Chat, at: usize, opened: Signal<HashSet<String>>) -> impl IntoEleme
         })
     });
     dynamic(move || {
-        let (chat, m, leads) = (chat.clone(), shown.get()?, leads.get());
-        Some(untracked(move || message(chat, m, leads, opened)))
+        let (chat, m, leads, me) = (chat.clone(), shown.get()?, leads.get(), chat.me.get());
+        Some(untracked(move || message(chat, m, leads, &me, opened)))
     })
 }
 
-fn message(chat: Chat, m: ChatMessage, leads: bool, opened: Signal<HashSet<String>>) -> impl IntoElement {
+fn message(chat: Chat, m: ChatMessage, leads: bool, me: &str, opened: Signal<HashSet<String>>) -> impl IntoElement + use<> {
     let object = chat.object();
     let on_its_way = chat.sending.with(|line| line.as_ref().is_some_and(|line| line.id == m.id));
     let (name, color, links, origin, body) = peek(|s| {
         let name = who(&m.author, object.as_deref(), s);
         let links = s.store.agent(&m.author).is_some() || s.store.summary(&m.author).is_some();
         let origin = origin_label(&m.origin, &chat.id, &s.store);
-        (name, ink(&m.author, s), links, origin, with_mentions(&m.text, s))
+        (name, ink(&m.author, s), links, origin, with_mentions(&m.text, me, s))
     });
     // The object a line came from leads it.
     let body = match origin {
@@ -1138,10 +1180,25 @@ mod tests {
             AgentRef { id: id.into(), name: name.into(), icon: String::new(), channel: String::new(), chat_color: String::new(), served_by: String::new() }
         };
         s.store.agents = vec![agent("a1", "Grant"), agent("a2", "Grant Email")];
-        let shown = |text: &str| with_mentions(text, &s);
+        let shown = |text: &str| with_mentions(text, "", &s);
         assert_eq!(shown("@Grant Email, look"), "[@Grant Email](/app/object/a2), look");
         assert_eq!(shown("hi @Grant and @Granted"), "hi [@Grant](/app/object/a1) and @Granted");
         assert_eq!(shown("mail me@Grant.com 🐓 @Nobody"), "mail me@Grant.com 🐓 @Nobody");
+        assert_eq!(shown("`@Grant`"), "`@Grant`");
+        assert_eq!(shown("`a` @grant ``b ` @Grant`` ` @Grant"), "`a` [@grant](/app/object/a1) ``b ` @Grant`` ` [@Grant](/app/object/a1)");
+    }
+
+    #[test]
+    fn a_tag_of_this_person_stands_out() {
+        let mut s = State::unopened();
+        let bot = AgentRef { id: "a2".into(), name: "Grant Email".into(), icon: String::new(), channel: String::new(), chat_color: String::new(), served_by: String::new() };
+        s.store.agents = vec![bot];
+        s.store.chat_color = "#FCD34D".into();
+        let shown = |text: &str| with_mentions(text, "Grant Farwell", &s);
+        let marked = |said: &str| format!("<mark color=\"{}\"><b>{said}</b></mark>", badge_color("", &s).to_hex());
+        assert_eq!(shown("@Grant ready"), format!("{} ready", marked("@Grant")));
+        assert_eq!(shown("ok @grant farwell, `x`"), format!("ok {}, `x`", marked("@grant farwell")));
+        assert_eq!(shown("@Grant Email look, @Grants, me@grant"), "[@Grant Email](/app/object/a2) look, @Grants, me@grant");
         assert_eq!(shown("`@Grant`"), "`@Grant`");
     }
 }
