@@ -117,9 +117,9 @@ fn on_a_desktop(tags: &Tags, here: &str, older: &str, newer: &str) {
     app.wait_for_within("label:Message", SOON).unwrap();
     app.wait_for_within("label:1 tag", SOON).unwrap();
     tags.becomes(&mut app, newer, &json!({ "mapValue": { "entries": { SOMEONE: { "intValue": 5 } } } }));
-    // The other's line in the sidebar is marked, this one's no more.
-    app.wait_for_within("id:sidebar >> label:Tags you", SOON).unwrap();
-    assert_eq!(app.screen().count("id:sidebar >> label:Tags you").unwrap(), 1);
+    // The other's lines in the sidebar are marked, on top and where it is, this one's no more.
+    app.wait_for_within("Waiting for you", SOON).unwrap();
+    assert_eq!(app.screen().count("id:sidebar >> label:Tags you").unwrap(), 2);
 
     // The last one: the whole field goes.
     app.press("label:1 tag").unwrap();
@@ -192,7 +192,7 @@ fn on_a_phone(tags: &Tags, here: &str, older: &str, newer: &str) {
     app.wait_for_within(&format!("{card} >> label:1 tag"), SOON).unwrap();
     app.press(&card).unwrap();
     app.wait_for_within("label:New object", SOON).unwrap();
-    app.wait_for_within("label:Tags you", SOON).unwrap();
+    app.wait_for_within("label:Tags you >> nth=0", SOON).unwrap();
     a_while(&mut app);
     assert_ne!(tags.field(newer), Value::Null);
 }

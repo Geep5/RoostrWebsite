@@ -38,6 +38,7 @@ struct Tab {
     at: usize,
     shown: bool,
     label: (String, String),
+    object: Option<String>,
 }
 
 /// Runs `f` with where tab `uid` is now.
@@ -81,7 +82,13 @@ pub(crate) fn tabs() -> impl IntoElement {
     let tabs = computed(|| {
         read(|s| {
             let shown = s.nav.active_index();
-            let tab = |(at, t): (usize, &roostr_core::nav::Tab)| Tab { uid: t.uid, at, shown: at == shown, label: label(&t.route, s) };
+            let tab = |(at, t): (usize, &roostr_core::nav::Tab)| Tab {
+                uid: t.uid,
+                at,
+                shown: at == shown,
+                label: label(&t.route, s),
+                object: t.route.object_id().map(str::to_owned),
+            };
             s.nav.tabs().iter().enumerate().map(tab).collect::<Vec<_>>()
         })
     });
@@ -153,6 +160,7 @@ fn one(tab: ReadSignal<Tab>, strip: Strip<u64>, put: impl Fn(u64, usize) + 'stat
             .rounded(px(8.0))
             .child(icon(move || tab.with(|t| t.label.clone()), 14.0))
             .child(text(move || tab.with(|t| t.label.1.clone())).text_size(px(12.5)).number_of_lines(1).flex_shrink(1.0))
+            .child(crate::tags::dot_of(move || tab.with(|t| t.object.clone())))
     };
     let preview = tab.with_untracked(|t| t.label.clone());
     let named = preview.1.clone();

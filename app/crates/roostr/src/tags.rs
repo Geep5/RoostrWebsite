@@ -1,5 +1,6 @@
 //! The objects whose chat tags this person: a red number on their space, a red dot on their line
-//! in the sidebar, a sound as one comes. Having the chat in front of them takes the mark away.
+//! in the sidebar and on their tab, a sound as one comes. Having the chat in front of them takes
+//! the mark away.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -57,8 +58,17 @@ pub(crate) fn number(space: String, size: f32) -> impl IntoElement {
 /// The dot on the line of the object `id`, while it tags this person.
 pub(crate) fn dot(id: &str) -> impl IntoElement + use<> {
     let id = id.to_owned();
-    let tagged = computed(move || read(|s| s.store.is_tagged(&id)));
-    when(move || tagged.get(), || view().size(px(7.0)).flex_shrink(0.0).rounded(px(4.0)).bg(|| theme().destructive).label("Tags you"))
+    dot_of(move || Some(id.clone()))
+}
+
+/// The dot of whichever object `id` says is shown there.
+pub(crate) fn dot_of(id: impl Fn() -> Option<String> + 'static) -> impl IntoElement {
+    let tagged = computed(move || id().is_some_and(|id| read(|s| s.store.is_tagged(&id))));
+    when(move || tagged.get(), || mark("Tags you"))
+}
+
+pub(crate) fn mark(said: &'static str) -> View {
+    view().size(px(8.0)).flex_shrink(0.0).rounded(px(4.0)).bg(|| theme().destructive).label(said)
 }
 
 /// Opens the object of `space` that tagged this person last, with its chat.

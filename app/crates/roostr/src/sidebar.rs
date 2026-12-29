@@ -1,5 +1,6 @@
-//! What the open space holds: its pins with what is in each, then what was edited lately, the
-//! space's types and its properties. All of it is one list, so only the lines on screen are made.
+//! What the open space holds: what tags this person and no pin has, its pins with what is in each,
+//! then what was edited lately, the space's types and its properties. All of it is one list, so
+//! only the lines on screen are made.
 //! A wide window has it as its sidebar, a phone as the space's home. Each pin, and each section's
 //! objects, are on a card of their own, as Anytype's widgets.
 
@@ -140,8 +141,9 @@ type Cover = (String, f32);
 /// A line of the sidebar.
 #[derive(Clone, PartialEq)]
 enum Line {
-    /// A pinned object; `open` is `None` when it holds nothing to show.
-    Pin { id: String, open: Option<bool>, cover: Option<Cover> },
+    /// A pinned object; `open` is `None` when it holds nothing to show, and `hides` says that a
+    /// record without a line of its own tags this person.
+    Pin { id: String, open: Option<bool>, cover: Option<Cover>, hides: bool },
     /// A record of a pin; `moves` when the pin's records keep the order given them.
     Record { pin: String, entry: Entry, moves: bool },
     /// A gallery's records with their covers, and how many it doesn't show.
@@ -153,6 +155,8 @@ enum Line {
     Month { pin: String },
     Section { name: &'static str, open: bool },
     Object(Entry),
+    /// An object that tags this person and is in no pin.
+    Tagged(Entry),
     Note(String),
     /// The top of the card of a pin or a section, and its bottom.
     Top(String),
@@ -169,10 +173,20 @@ impl Line {
             Line::Month { pin } => format!("month:{pin}"),
             Line::Section { name, .. } => format!("section:{name}"),
             Line::Object(entry) => format!("obj:{}", entry.id),
+            Line::Tagged(entry) => format!("tag:{}", entry.id),
             Line::Note(line) => format!("note:{line}"),
             Line::More { pin, .. } => format!("more:{pin}"),
             Line::Top(of) => format!("top:{of}"),
             Line::Foot(of) => format!("foot:{of}"),
+        }
+    }
+
+    /// Whether the object `id` is drawn here.
+    fn has(&self, id: &str) -> bool {
+        match self {
+            Line::Record { entry, .. } => entry.id == id,
+            Line::Cards { cards, .. } => cards.iter().any(|(entry, _)| entry.id == id),
+            _ => false,
         }
     }
 }
@@ -364,7 +378,23 @@ fn hold(id: String, holds: Holds) {
 
 fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>, shut: &HashMap<String, bool>, whole: &[String]) -> Vec<Line> {
     let mut out = Vec::new();
-    for id in pinned_ids(s) {
+    let pinned = pinned_ids(s);
+    let mut tagged = s.store.tags_in(s.nav.space()).map(|t| t.id.as_str()).collect::<Vec<_>>();
+    let all_tagged = tagged.clone();
+    tagged.retain(|id| {
+        let held = |h: &Held| h.rows.iter().any(|r| r.id == *id);
+        !pinned.iter().any(|p| p == id || holds.get(p).is_some_and(held))
+    });
+    if !tagged.is_empty() {
+        out.push(Line::Top("tags".to_owned()));
+        out.push(Line::Note("Waiting for you".to_owned()));
+        out.extend(tagged.into_iter().map(|id| {
+            let (icon, name) = listed(id, s);
+            Line::Tagged(Entry { id: id.to_owned(), icon, name, done: None })
+        }));
+        out.push(Line::Foot("tags".to_owned()));
+    }
+    for id in pinned {
         let held = holds.get(&id);
         let calendar = |h: &Held| is_set(&h.object) && config::view_type(&h.object.fields) == "calendar";
         let holds_any = held.is_some_and(|h| !h.rows.is_empty() || calendar(h));
@@ -374,9 +404,17 @@ fn lines(s: &State, holds: &HashMap<String, Held>, folds: &HashMap<String, bool>
         let foot = Line::Foot(id.clone());
         out.push(Line::Top(id.clone()));
         let cover = held.and_then(|h| covered(&h.object.fields));
-        out.push(Line::Pin { id: id.clone(), open: holds_any.then_some(!folded), cover });
+        let at = out.len();
+        out.push(Line::Pin { id: id.clone(), open: holds_any.then_some(!folded), cover, hides: false });
         if let Some(held) = held.filter(|_| holds_any && !folded) {
             records(s, &id, held, whole.contains(&id), &mut out);
+        }
+        let hidden = |t: &&str| {
+            held.is_some_and(|h| h.rows.iter().any(|r| r.id == *t)) && !out[at..].iter().any(|l| l.has(t))
+        };
+        let some_hidden = all_tagged.iter().any(|t| hidden(&t));
+        if let Line::Pin { hides, .. } = &mut out[at] {
+            *hides = some_hidden;
         }
         out.push(foot);
     }
@@ -473,7 +511,9 @@ fn records(s: &State, pin: &str, held: &Held, all: bool, out: &mut Vec<Line>) {
         _ => {
             let moves = manual_order(&held.object).is_some();
             let (count, shown) = (held.rows.len(), if all { usize::MAX } else { FIRST });
-            out.extend(held.rows.iter().take(shown).map(|r| Line::Record { pin: pin.to_owned(), entry: entry(r), moves }));
+            // One that tags this person is there however far down it is.
+            let rows = held.rows.iter().enumerate().filter(|(at, r)| *at < shown || s.store.is_tagged(&r.id));
+            out.extend(rows.map(|(_, r)| Line::Record { pin: pin.to_owned(), entry: entry(r), moves }));
             if count > FIRST {
                 out.push(Line::More { pin: pin.to_owned(), count, all });
             }
@@ -509,7 +549,7 @@ fn draw(line: Line, shown: Shown) -> AnyElement {
 fn inside(line: Line, shown: Shown) -> AnyElement {
     let Shown { size, holds, whole, .. } = shown;
     match line {
-        Line::Pin { id, open, cover } => pin(id, open, cover, shown).into_element(),
+        Line::Pin { id, open, cover, hides } => pin(id, open, cover, hides, shown).into_element(),
         Line::Record { pin, entry, moves } => {
             let id = entry.id.clone();
             let row = object_row(entry.clone(), size);
@@ -540,6 +580,7 @@ fn inside(line: Line, shown: Shown) -> AnyElement {
             let lock = crate::property::lock(&entry.id);
             object_row(entry, size).child(lock).into_element()
         }
+        Line::Tagged(entry) => object_row(entry, size).into_element(),
         Line::Note(line) => view().px(px(2.0 * PAD)).py(px(4.0)).child(small(line)).into_element(),
         Line::Section { .. } | Line::Top(_) | Line::Foot(_) => unreachable!("drawn by draw"),
     }
@@ -700,7 +741,7 @@ pub(crate) fn landing<T: Clone + 'static>(
         .child(mark(true))
 }
 
-fn pin(id: String, open: Option<bool>, cover: Option<Cover>, look: Shown) -> impl IntoElement {
+fn pin(id: String, open: Option<bool>, cover: Option<Cover>, hides: bool, look: Shown) -> impl IntoElement {
     let Shown { size, folds, .. } = look;
     let head = element_ref();
     let (of, held, target) = (id.clone(), id.clone(), id.clone());
@@ -754,7 +795,7 @@ fn pin(id: String, open: Option<bool>, cover: Option<Cover>, look: Shown) -> imp
         .child(cover.map(|cover| behind(cover).left(px(0.0)).right(px(0.0)).opacity(0.35)))
         .child(front)
         .child(text(name).text_size(px(size.text)).font_weight(FontWeight::SEMIBOLD).number_of_lines(1).flex_1())
-        .child(tags::dot(&id))
+        .child(if hides { tags::mark("Holds a tag").into_element() } else { tags::dot(&id).into_element() })
         .child(last)
         .drag_value(DragValue::new(Carried::Pin(id)))
         .drag_preview(ghost(sign, called));

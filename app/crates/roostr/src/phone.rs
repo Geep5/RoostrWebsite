@@ -342,7 +342,8 @@ fn pill(tab: ReadSignal<Tab>) -> impl IntoElement {
                         .number_of_lines(1)
                         .flex_shrink(1.0)
                         .text_color(move || if shown() { theme().foreground } else { theme().muted_foreground }),
-                ),
+                )
+                .child(tags::dot_of(move || tab.with(|t| t.route.object_id().map(str::to_owned)))),
         )
         .child(when(shown, move || {
             button()
