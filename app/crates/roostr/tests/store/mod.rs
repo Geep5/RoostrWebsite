@@ -59,6 +59,18 @@ impl Store {
     }
 }
 
+/// The sounds played so far, by the names of their files.
+#[allow(dead_code)]
+pub fn heard(app: &Headless) -> Vec<&'static str> {
+    /// As `sound.rs` loads them.
+    const NAMES: [&str; 8] = ["done", "tick", "sent", "reply", "open", "close", "go", "failed"];
+    let calls = app.audio_calls();
+    let loaded: Vec<&str> = calls.iter().filter(|c| c.command == "load").map(|c| c.src.as_str()).collect();
+    assert_eq!(loaded.len(), NAMES.len(), "{calls:?}");
+    let name = |src: &str| NAMES[loaded.iter().position(|l| *l == src).unwrap()];
+    calls.iter().filter(|c| c.command == "play").map(|c| name(&c.src)).collect()
+}
+
 /// The app on an object's page, its tabs and settings its own.
 #[allow(dead_code)]
 pub fn app(id: &str) -> Headless {

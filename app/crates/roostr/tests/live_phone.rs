@@ -9,7 +9,7 @@ use nsh_core::geometry::{Point, px, size};
 use nsh_testing::{DragOptions, Headless};
 use serde_json::{Value, json};
 
-use crate::store::Store;
+use crate::store::{Store, heard};
 
 /// The store can be busy with other tests.
 const SOON: Duration = Duration::from_secs(90);
@@ -75,8 +75,10 @@ fn run(store: &Store, pin: &str, one: &str, two: &str) {
     app.wait_for_gone("New things are", SOON).unwrap();
 
     // A page opened from the list has its chat's count, and stays open as a tab.
+    let quiet = heard(&app).len();
     app.press(second).unwrap();
     app.wait_for_within("label:Chat, 1 message", SOON).unwrap();
+    assert_eq!(heard(&app)[quiet..], ["go"]);
     app.press("label:More >> ⋯").unwrap();
     app.wait_for_within("Open in new tab", SOON).unwrap();
     app.press("Open in new tab").unwrap();
@@ -100,6 +102,16 @@ fn run(store: &Store, pin: &str, one: &str, two: &str) {
     app.wait_for_within("label:Space name", SOON).unwrap();
     app.back().unwrap();
     app.wait_for_gone("label:Space name", SOON).unwrap();
+    // Opening one of them sounds, and so does going back to them.
+    let spaces = store.call("/api/channels", None);
+    let space = spaces.as_array().or(spaces["channels"].as_array()).unwrap()[0]["name"].as_str().unwrap().to_owned();
+    let quiet = heard(&app).len();
+    app.press(&format!("label:{space} >> nth=0")).unwrap();
+    app.wait_for_within("label:New object", SOON).unwrap();
+    assert_eq!(heard(&app)[quiet..], ["go"]);
+    app.back().unwrap();
+    app.wait_for_within("label:New space", SOON).unwrap();
+    assert_eq!(heard(&app)[quiet..], ["go", "go"]);
     app.press("label:Settings").unwrap();
     app.wait_for_within("id:settings", SOON).unwrap();
 

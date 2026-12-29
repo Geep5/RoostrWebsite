@@ -2,6 +2,7 @@
 //! cues (`sounds/`, MIT, https://ruido.ana.sh), recorded so every device plays the same ones. An
 //! iPhone keeps them quiet in silent mode, and other apps' audio goes on.
 
+use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 use roostr_chat::live::now_ms;
 
@@ -38,6 +39,8 @@ const FILES: [&[u8]; 8] = [
     include_bytes!("../sounds/go.wav"),
     include_bytes!("../sounds/failed.wav"),
 ];
+/// How loud each is on a computer. The files are as loud as a phone's small speaker needs them.
+const DESK: [f32; FILES.len()] = [0.28, 0.121, 0.103, 0.174, 0.194, 0.187, 0.106, 0.355];
 
 #[derive(Clone, Default)]
 struct Loaded {
@@ -77,6 +80,7 @@ pub(crate) fn play(cue: Cue) {
         loaded.update(|l| l.replied = now);
     }
     if let Some(sound) = loaded.with_untracked(|l| l.sounds[cue as usize].clone()) {
-        sound.play(1.0, 1.0);
+        let volume = if matches!(os(), Os::Ios | Os::Android) { 1.0 } else { DESK[cue as usize] };
+        sound.play(volume, 1.0);
     }
 }

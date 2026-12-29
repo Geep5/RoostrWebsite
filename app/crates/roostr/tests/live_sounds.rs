@@ -5,23 +5,11 @@ mod store;
 
 use std::time::Duration;
 
-use nsh_testing::Headless;
 use serde_json::json;
 
-use crate::store::Store;
+use crate::store::{Store, heard};
 
 const SOON: Duration = Duration::from_secs(20);
-/// As `sound.rs` loads them.
-const NAMES: [&str; 8] = ["done", "tick", "sent", "reply", "open", "close", "go", "failed"];
-
-/// The sounds played so far.
-fn heard(app: &Headless) -> Vec<&'static str> {
-    let calls = app.audio_calls();
-    let loaded: Vec<&str> = calls.iter().filter(|c| c.command == "load").map(|c| c.src.as_str()).collect();
-    assert_eq!(loaded.len(), NAMES.len(), "{calls:?}");
-    let name = |src: &str| NAMES[loaded.iter().position(|l| *l == src).unwrap()];
-    calls.iter().filter(|c| c.command == "play").map(|c| name(&c.src)).collect()
-}
 
 #[test]
 #[ignore = "needs a running store"]

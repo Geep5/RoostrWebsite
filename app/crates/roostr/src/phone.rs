@@ -418,7 +418,10 @@ fn space_card(space: ReadSignal<Card>) -> impl IntoElement {
         .active(|s| s.bg(|| theme().accent))
         .label(face.1.clone())
         .cursor_pointer()
-        .on_press(move || enter(open.clone()))
+        .on_press(move || {
+            crate::sound::play(crate::sound::Cue::Go);
+            enter(open.clone());
+        })
         // Held, it moves among the others.
         .drag_value(DragValue::new(Carried::Space(id)))
         .drag_preview(ghost(face.0, face.1))
