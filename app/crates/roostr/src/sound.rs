@@ -23,7 +23,7 @@ pub(crate) enum Cue {
     Reply,
     Open,
     Close,
-    /// Another space, or what the sidebar opens.
+    /// Another space or tab, or what the sidebar opens.
     Go,
     Failed,
 }

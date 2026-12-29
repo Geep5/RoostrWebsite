@@ -62,15 +62,29 @@ fn what_is_done_sent_answered_and_opened_sounds_until_it_is_turned_off() {
         app.wait_for_within("An answer", SOON).unwrap();
         assert_eq!(heard(&app), ["done", "sent", "reply", "go", "go"]);
 
+        // The page has a tab of its own now, and the first shows the space's home.
+        app.press("label:More >> ⋯").unwrap();
+        app.wait_for("Open in new tab").unwrap();
+        app.press("text:Open in new tab").unwrap();
+        app.wait_for_within("role:tab >> nth=1", SOON).unwrap();
+        for _ in 0..2 {
+            app.press("role:tab >> nth=0").unwrap();
+            app.wait_for_gone("An answer", SOON).unwrap();
+        }
+        assert_eq!(heard(&app).iter().filter(|c| **c == "go").count(), 3, "{:?}", heard(&app));
+        app.press("role:tab >> nth=1").unwrap();
+        app.wait_for_within("An answer", SOON).unwrap();
+        let before = heard(&app);
+
         app.press("label:Settings").unwrap();
         app.wait_for_within("id:settings", SOON).unwrap();
         app.press("id:settings >> text:Appearance").unwrap();
-        assert_eq!(heard(&app), ["done", "sent", "reply", "go", "go", "open"]);
+        assert_eq!(heard(&app), [&before[..], &["open"]].concat());
         app.press("label:Sounds off").unwrap();
         app.press("id:settings >> text:Done").unwrap();
         app.wait_for_gone("id:settings", SOON).unwrap();
         app.press("label:Mark as done").unwrap();
         app.wait_for_within("label:Mark as not done", SOON).unwrap();
-        assert_eq!(heard(&app), ["done", "sent", "reply", "go", "go", "open"]);
+        assert_eq!(heard(&app), [&before[..], &["open"]].concat());
     });
 }

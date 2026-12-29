@@ -311,7 +311,7 @@ fn pill(tab: ReadSignal<Tab>) -> impl IntoElement {
     let go = move || {
         // It takes the place of the pages open over the home.
         stack().update(|s| s.0.truncate(1));
-        tabs::at(uid, |s, at| s.nav.activate(at, &mut s.ui));
+        tabs::pick(uid);
     };
     view()
         .flex_row()

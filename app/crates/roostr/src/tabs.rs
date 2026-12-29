@@ -9,7 +9,7 @@ use roostr_core::State;
 use roostr_core::nav::Route;
 
 use crate::motion::{button, AWAY, MENU, Moves, curtain, glide, grown};
-use crate::live::{act, computed, read};
+use crate::live::{act, computed, peek, read};
 use crate::more::item;
 use crate::shell::{here_fill, icon, listed, token, tool, touch};
 use crate::strip::Strip;
@@ -47,6 +47,14 @@ pub(crate) fn at(uid: u64, f: impl FnOnce(&mut State, usize)) {
             f(s, at);
         }
     });
+}
+
+/// The tab picked shows.
+pub(crate) fn pick(uid: u64) {
+    if peek(|s| s.nav.tabs().get(s.nav.active_index()).is_none_or(|t| t.uid != uid)) {
+        crate::sound::play(crate::sound::Cue::Go);
+    }
+    at(uid, |s, at| s.nav.activate(at, &mut s.ui));
 }
 
 pub(crate) fn close(uid: u64) {
@@ -145,7 +153,7 @@ fn one(tab: ReadSignal<Tab>, strip: Strip<u64>, put: impl Fn(u64, usize) + 'stat
                 .hover(|s| s.bg(|| theme().accent))
                 .yields()
                 .cursor_pointer()
-                .on_press(move || at(uid, |s, at| s.nav.activate(at, &mut s.ui)))
+                .on_press(move || pick(uid))
                 .on_mouse_up(move |e: &MouseEvent| {
                     if e.button == Some(MouseButton::Middle) {
                         close(uid);
