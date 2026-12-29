@@ -62,6 +62,16 @@ fn what_is_done_sent_answered_and_opened_sounds_until_it_is_turned_off() {
         app.wait_for_within("An answer", SOON).unwrap();
         assert_eq!(heard(&app), ["done", "sent", "reply", "go", "go"]);
 
+        // Back and forward, and once more forward, where there is nothing.
+        app.press("label:Back").unwrap();
+        app.wait_for_gone("An answer", SOON).unwrap();
+        assert_eq!(heard(&app), ["done", "sent", "reply", "go", "go", "go"]);
+        for _ in 0..2 {
+            app.press("label:Forward").unwrap();
+            app.wait_for_within("An answer", SOON).unwrap();
+        }
+        assert_eq!(heard(&app), ["done", "sent", "reply", "go", "go", "go", "go"]);
+
         // The page has a tab of its own now, and the first shows the space's home.
         app.press("label:More >> ⋯").unwrap();
         app.wait_for("Open in new tab").unwrap();
@@ -71,7 +81,7 @@ fn what_is_done_sent_answered_and_opened_sounds_until_it_is_turned_off() {
             app.press("role:tab >> nth=0").unwrap();
             app.wait_for_gone("An answer", SOON).unwrap();
         }
-        assert_eq!(heard(&app).iter().filter(|c| **c == "go").count(), 3, "{:?}", heard(&app));
+        assert_eq!(heard(&app).iter().filter(|c| **c == "go").count(), 5, "{:?}", heard(&app));
         app.press("role:tab >> nth=1").unwrap();
         app.wait_for_within("An answer", SOON).unwrap();
         let before = heard(&app);

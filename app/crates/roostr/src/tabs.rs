@@ -57,6 +57,21 @@ pub(crate) fn pick(uid: u64) {
     at(uid, |s, at| s.nav.activate(at, &mut s.ui));
 }
 
+/// Where this tab was before what it shows, if it was anywhere.
+pub(crate) fn back() {
+    if peek(|s| s.nav.can_go_back()) {
+        crate::sound::play(crate::sound::Cue::Go);
+        act(|s| s.nav.back(&mut s.ui));
+    }
+}
+
+pub(crate) fn forward() {
+    if peek(|s| s.nav.can_go_forward()) {
+        crate::sound::play(crate::sound::Cue::Go);
+        act(|s| s.nav.forward(&mut s.ui));
+    }
+}
+
 pub(crate) fn close(uid: u64) {
     curtain();
     at(uid, |s, at| s.nav.close(at, &mut s.ui));
@@ -70,10 +85,10 @@ pub(crate) fn tabs() -> impl IntoElement {
             s.nav.tabs().iter().enumerate().map(tab).collect::<Vec<_>>()
         })
     });
-    let step = |sign, name, can: fn(&State) -> bool, go: fn(&mut State)| {
+    let step = |sign, name, can: fn(&State) -> bool, go: fn()| {
         view()
             .opacity(move || if read(can) { 1.0_f32 } else { 0.35 })
-            .child(tool(sign, name, move || act(go)))
+            .child(tool(sign, name, go))
     };
     let strip = Strip::new(computed(move || tabs.with(|t| t.iter().map(|t| t.uid).collect::<Vec<_>>())), 1, 4.0, || theme().accent);
     let put = |uid, to| at(uid, |s: &mut State, from| s.nav.move_tab(from, to, &mut s.ui));
@@ -92,8 +107,8 @@ pub(crate) fn tabs() -> impl IntoElement {
         .flex_row()
         .items_center()
         .h(px(30.0))
-        .child(step("‹", "Back", |s| s.nav.can_go_back(), |s| s.nav.back(&mut s.ui)))
-        .child(step("›", "Forward", |s| s.nav.can_go_forward(), |s| s.nav.forward(&mut s.ui)))
+        .child(step("‹", "Back", |s| s.nav.can_go_back(), back))
+        .child(step("›", "Forward", |s| s.nav.can_go_forward(), forward))
         .child(scroll().horizontal().scrollbar(false).flex_1().child(names))
 }
 

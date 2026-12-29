@@ -52,6 +52,9 @@ fn push(screen: Screen) {
 
 /// Leaves all but `depth` pages, and tells the navigator what shows now.
 fn leave(depth: usize) {
+    if stack().with_untracked(|s| s.0.len() > depth) {
+        crate::sound::play(crate::sound::Cue::Go);
+    }
     stack().update(|s| s.0.truncate(depth));
     let shown = stack().with_untracked(|s| s.0.last().cloned());
     act(|s| match shown {

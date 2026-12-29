@@ -194,8 +194,8 @@ pub(crate) fn shortcuts() {
     let on = move |name: &str, run: fn()| on_key_with(tips::keys_of(name), keys, move |_| run());
     on("Search", || palette::open(Palette::Find));
     on("Create", || palette::open(Palette::Make));
-    on("Back", || act(|s| s.nav.back(&mut s.ui)));
-    on("Forward", || act(|s| s.nav.forward(&mut s.ui)));
+    on("Back", crate::tabs::back);
+    on("Forward", crate::tabs::forward);
     on("Settings", settings::open);
     on("Find in page", find::open);
     on("Hide sidebar", flip_sidebar);
