@@ -237,14 +237,47 @@ struct Saved {
     synced: bool,
 }
 
+/// Where Back and Forward go: the routes shown, and which of them is shown now.
+#[derive(Clone, Debug)]
+struct History {
+    routes: Vec<Route>,
+    at: usize,
+}
+
+impl History {
+    fn new(route: Route) -> Self {
+        Self { routes: vec![route], at: 0 }
+    }
+
+    /// `route` shows now, after what showed until now; what Forward led to goes.
+    fn push(&mut self, route: Route) {
+        if self.routes[self.at] == route {
+            return;
+        }
+        self.routes.truncate(self.at + 1);
+        self.routes.push(route);
+        self.at = self.routes.len() - 1;
+    }
+
+    /// Neither Back nor Forward leads to `route` any more; what shows now stays.
+    fn forget(&mut self, route: &Route) {
+        let shown = self.at;
+        self.at -= self.routes[..shown].iter().filter(|r| *r == route).count();
+        let mut ix = 0..;
+        self.routes.retain(|r| ix.next() == Some(shown) || r != route);
+    }
+}
+
 pub struct Navigator {
     tabs: Vec<Tab>,
     active: usize,
     /// Active space id; "" until the store knows the spaces.
     space: String,
     saved: HashMap<String, Saved>,
-    history: Vec<Route>,
-    history_ix: usize,
+    /// The shown space's.
+    history: History,
+    /// The other spaces', as they were left: Back stays in its space.
+    histories: HashMap<String, History>,
     next_uid: u64,
     /// What the preferences hold, as last read or written; `None` until the
     /// first read of this vault.
@@ -283,8 +316,8 @@ impl Navigator {
             active: 0,
             space: String::new(),
             saved: ui.get(TABS_KEY).unwrap_or_default(),
-            history: vec![Route::Home],
-            history_ix: 0,
+            history: History::new(Route::Home),
+            histories: HashMap::new(),
             next_uid: 2,
             stored: None,
             changed: false,
@@ -328,11 +361,11 @@ impl Navigator {
     }
 
     pub fn can_go_back(&self) -> bool {
-        self.history_ix > 0
+        self.history.at > 0
     }
 
     pub fn can_go_forward(&self) -> bool {
-        self.history_ix + 1 < self.history.len()
+        self.history.at + 1 < self.history.routes.len()
     }
 
     fn uid(&mut self) -> u64 {
@@ -346,9 +379,7 @@ impl Navigator {
         if *self.route() == route {
             return;
         }
-        self.history.truncate(self.history_ix + 1);
         self.history.push(route.clone());
-        self.history_ix = self.history.len() - 1;
         self.show(route, false, ui);
     }
 
@@ -397,23 +428,21 @@ impl Navigator {
         if *self.route() == route {
             return;
         }
-        if let Some(entry) = self.history.get_mut(self.history_ix) {
-            *entry = route.clone();
-        }
+        self.history.routes[self.history.at] = route.clone();
         self.show(route, true, ui);
     }
 
     pub fn back(&mut self, ui: &mut UiState) {
         if self.can_go_back() {
-            self.history_ix -= 1;
-            self.show(self.history[self.history_ix].clone(), false, ui);
+            self.history.at -= 1;
+            self.show(self.history.routes[self.history.at].clone(), false, ui);
         }
     }
 
     pub fn forward(&mut self, ui: &mut UiState) {
         if self.can_go_forward() {
-            self.history_ix += 1;
-            self.show(self.history[self.history_ix].clone(), false, ui);
+            self.history.at += 1;
+            self.show(self.history.routes[self.history.at].clone(), false, ui);
         }
     }
 
@@ -455,7 +484,7 @@ impl Navigator {
         } else {
             self.active = self.tabs.len() - 1;
             self.loose = None;
-            self.push_history(route);
+            self.history.push(route);
             self.save(ui);
             self.moved = true;
         }
@@ -469,7 +498,7 @@ impl Navigator {
         }
         self.active = index;
         self.loose = None;
-        self.push_history(self.route().clone());
+        self.history.push(self.route().clone());
         self.save(ui);
         self.moved = true;
     }
@@ -530,7 +559,8 @@ impl Navigator {
     /// this device's selection in it. When it has none, the strip starts at
     /// the space home. A workspace page opened before any space was picked
     /// (a click in the sidebar the shell shows meanwhile) stays open, in the
-    /// restored strip's active tab.
+    /// restored strip's active tab. Back and Forward go where they did when the
+    /// space was left.
     pub fn use_space(&mut self, space: &str, ui: &mut UiState) {
         if self.space == space {
             return;
@@ -543,7 +573,7 @@ impl Navigator {
         let opened = (self.space.is_empty() && self.route().is_workspace_page())
             .then(|| self.route().clone());
         self.save(ui);
-        self.space = space.to_string();
+        let left = std::mem::replace(&mut self.space, space.to_string());
         ui.set(ACTIVE_SPACE_KEY, &space);
         let saved = self.saved.get(space).cloned().unwrap_or_default();
         let paths = unique_paths(&saved.paths);
@@ -575,12 +605,19 @@ impl Navigator {
             }
             self.save(ui);
         }
-        self.push_history(self.route().clone());
+        let shown = self.route().clone();
+        // What showed before any space was picked leads into the first.
+        if !left.is_empty() {
+            let kept = self.histories.remove(space).unwrap_or_else(|| History::new(shown.clone()));
+            self.histories.insert(left, std::mem::replace(&mut self.history, kept));
+        }
+        self.history.push(shown);
         self.moved = true;
     }
 
-    /// Drop a space's saved strip (space deleted or left).
+    /// Drop a space's saved strip and its history (space deleted or left).
     pub fn forget(&mut self, space: &str, ui: &mut UiState) {
+        self.histories.remove(space);
         if self.saved.remove(space).is_some() {
             self.changed = true;
             ui.set(TABS_KEY, &self.saved);
@@ -801,18 +838,9 @@ impl Navigator {
     /// The strip changed; `before` is the route shown until now.
     fn strip_changed(&mut self, before: Route) {
         if *self.route() != before {
-            self.push_history(self.route().clone());
+            self.history.push(self.route().clone());
         }
         self.moved = true;
-    }
-
-    fn push_history(&mut self, route: Route) {
-        if self.history.get(self.history_ix) == Some(&route) {
-            return;
-        }
-        self.history.truncate(self.history_ix + 1);
-        self.history.push(route);
-        self.history_ix = self.history.len() - 1;
     }
 
     /// Keep the shown strip and its selection. A changed strip is shared
@@ -944,6 +972,7 @@ pub fn close_foreign_tabs(s: &mut State) -> bool {
     let shown = s.nav.tabs()[s.nav.active_index()].route.clone();
     if object_space(&shown, s).is_some_and(|space| space != here) {
         s.nav.close(s.nav.active_index(), &mut s.ui);
+        s.nav.history.forget(&shown);
         navigate(shown, s);
         close_foreign_tabs(s);
         return true;
@@ -1039,6 +1068,50 @@ mod tests {
                 .is_none_or(|p| !p.iter().any(|p| p.contains("/chat/"))),
             "the chat is not written into the shared lists"
         );
+    }
+
+    /// Field report: Back in one space replayed the pages of the one before it.
+    #[test]
+    fn back_and_forward_stay_in_their_space() {
+        let (mut nav, mut ui) = navigator();
+        let obj = |id: &str| Route::Object(id.into());
+        nav.navigate(obj("a1"), &mut ui);
+        nav.navigate(obj("a2"), &mut ui);
+        nav.use_space("other", &mut ui);
+        assert!(!nav.can_go_back() && !nav.can_go_forward(), "a space just entered has nothing behind it");
+        nav.navigate(obj("b1"), &mut ui);
+        nav.back(&mut ui);
+        assert_eq!((nav.space(), nav.route()), ("other", &Route::Home));
+        assert!(!nav.can_go_back(), "not into the space before");
+
+        // Each goes on where it was left, Forward too.
+        nav.use_space("sp", &mut ui);
+        assert_eq!(nav.route(), &obj("a2"));
+        nav.back(&mut ui);
+        assert_eq!(nav.route(), &obj("a1"));
+        nav.use_space("other", &mut ui);
+        nav.forward(&mut ui);
+        assert_eq!(nav.route(), &obj("b1"));
+        nav.use_space("sp", &mut ui);
+        nav.forward(&mut ui);
+        assert_eq!(nav.route(), &obj("a2"));
+
+        // A space left for good is not remembered.
+        nav.forget("other", &mut ui);
+        nav.use_space("other", &mut ui);
+        assert!(!nav.can_go_back());
+    }
+
+    #[test]
+    fn a_route_forgotten_leaves_what_shows() {
+        let obj = |id: &str| Route::Object(id.into());
+        let mut history = History::new(obj("x"));
+        for id in ["a", "x", "b", "x"] {
+            history.push(obj(id));
+        }
+        history.at = 3;
+        history.forget(&obj("x"));
+        assert_eq!((history.routes, history.at), (vec![obj("a"), obj("b")], 1));
     }
 
     #[test]
