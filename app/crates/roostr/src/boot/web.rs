@@ -81,7 +81,9 @@ pub(crate) fn chosen() -> Mode {
 fn open(s: &mut State, base: &str) {
     if transport::bridge_mode() {
         s.put(Bridged);
-        s.open(Arc::new(DaemonApi::over(transport::open_bridge())), None);
+        let backend = Arc::new(DaemonApi::over(transport::open_bridge()));
+        s.put(roostr_core::profile::Kept(Arc::new(remote::PublicProfile(backend.clone()))));
+        s.open(backend, None);
         return;
     }
     if chosen() == Mode::Daemon {

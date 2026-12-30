@@ -37,7 +37,7 @@ use base64::Engine as _;
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use parking_lot::Mutex;
-use roostr_core::backend::{BackendEvent, parse_event};
+use roostr_core::backend::{Backend, BackendEvent, parse_event};
 use roostr_core::daemon_api::{Answer, Transport};
 use roostr_nostr::relay::{LiveItem, Pacer, live};
 use roostr_nostr::{Event, EventTemplate, Filter, Keys, Relay, RelayError, nip44};
@@ -292,6 +292,28 @@ impl roostr_core::profile::Source for RelayProfile {
             let next = roostr_nostr::profile::save(&relays, &keys, patch, now, PROFILE_TIMEOUT).await?;
             Ok(Json::Object(next))
         })
+    }
+}
+
+/// The account's profile where its key is not at hand (Roostr Ext's side panel): the store names
+/// the account and its relays, and anybody may read the profile there.
+pub struct PublicProfile(pub Arc<dyn Backend>);
+
+impl roostr_core::profile::Source for PublicProfile {
+    fn profile(&self) -> BoxFuture<Result<Json>> {
+        let settings = self.0.settings();
+        Box::pin(async move {
+            let settings = settings.await?;
+            let npub = settings.npub.unwrap_or_default();
+            let Some(pubkey) = roostr_nostr::keys::npub_to_hex(&npub) else { bail!("the store names no account") };
+            let relays: Vec<Relay> = settings.relays.iter().map(Relay::new).collect();
+            let found = roostr_nostr::profile::fetch(&relays, &pubkey, PROFILE_TIMEOUT).await?;
+            Ok(Json::Object(found.unwrap_or_default()))
+        })
+    }
+
+    fn save_profile(&self, _: Json) -> BoxFuture<Result<Json>> {
+        Box::pin(async { bail!("Open Roostr itself to change your name or picture.") })
     }
 }
 

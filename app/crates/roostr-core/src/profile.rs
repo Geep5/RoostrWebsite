@@ -32,7 +32,7 @@ pub trait Source: MaybeSend + MaybeSync {
 }
 
 /// The [`Source`] of an app that runs on the person's computer over the relay: that connection
-/// carries the store alone, but the key is here. Put before the vault opens.
+/// carries the store alone. Put before the vault opens.
 pub struct Kept(pub Arc<dyn Source>);
 
 /// Whether [`fetch`] has anywhere to ask.
