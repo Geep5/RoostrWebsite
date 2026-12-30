@@ -281,3 +281,27 @@ fn a_space_key_reaches_its_member_once_and_a_join_request_its_owner() {
         a.sync.stop();
     });
 }
+
+/// Field report: with the app running on a computer over the relay, "@Grant" from an agent did not
+/// stand out: it did not know whose name that is.
+#[test]
+fn over_the_relay_the_profile_is_read_and_written_there() {
+    use roostr_core::profile::Source as _;
+    block_on(async {
+        let relay = TestRelay::start();
+        let keys = Keys::generate();
+        let profile = roostr_replica::remote::RelayProfile::new(keys.clone(), &[relay.url.clone()]);
+        assert_eq!(profile.profile().await.unwrap(), json!({}), "none yet");
+        let first = keys.sign(EventTemplate {
+            kind: kinds::METADATA,
+            created_at: roostr_nostr::now_s() - 60,
+            tags: vec![],
+            content: json!({ "name": "Grant Farwell", "about": "kept" }).to_string(),
+        });
+        roostr_nostr::Relay::new(relay.url.as_str()).publish(&first, WAIT).await.unwrap();
+        assert_eq!(profile.profile().await.unwrap()["name"], "Grant Farwell");
+        let saved = profile.save_profile(json!({ "name": "Grant" })).await.unwrap();
+        assert_eq!(saved, json!({ "name": "Grant", "about": "kept" }));
+        assert_eq!(profile.profile().await.unwrap(), saved);
+    });
+}

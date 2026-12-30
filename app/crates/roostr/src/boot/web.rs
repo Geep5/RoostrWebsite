@@ -111,6 +111,7 @@ fn open(s: &mut State, base: &str) {
 fn open_remote(s: &mut State, keys: roostr_nostr::Keys, base: String) {
     let relays = roostr_replica::stored_relays(&BrowserLocalKv);
     let uploads = roostr_files::UploadKey(keys.clone());
+    let profile = remote::RelayProfile::new(keys.clone(), &relays);
     let remote = match Remote::connect(keys, &relays) {
         Ok(remote) => remote,
         Err(error) => {
@@ -127,6 +128,7 @@ fn open_remote(s: &mut State, keys: roostr_nostr::Keys, base: String) {
                 BrowserLocalKv.set(remote::LAST_HOST, Some(&host.machine));
                 s.put(mode::Remote { host: host.host });
                 s.put(uploads);
+                s.put(roostr_core::profile::Kept(Arc::new(profile)));
                 s.open(Arc::new(DaemonApi::over(remote)), None);
             }
             None => open_replica(s, &base),

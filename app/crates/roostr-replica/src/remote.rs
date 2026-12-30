@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, bail, Result};
 use base64::Engine as _;
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
@@ -58,6 +58,7 @@ const SEND_SPACING: Duration = Duration::from_millis(50);
 /// A rate-limited send goes again a second later, at most this many times.
 const RATE_RETRIES: u32 = 6;
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(10);
+const PROFILE_TIMEOUT: Duration = Duration::from_secs(8);
 /// Unfinished parts older than this are dropped: a part was lost on the way.
 const PARTS_MAX_AGE: Duration = Duration::from_secs(120);
 /// Relay event ids remembered, so the same answer through two relays is heard once.
@@ -258,6 +259,40 @@ struct Shared {
     prefix: String,
     next: AtomicU64,
     pipe: Mutex<Pipe>,
+}
+
+/// The account's profile, from the relays themselves: the serving computer answers for its store
+/// alone.
+pub struct RelayProfile {
+    keys: Keys,
+    relays: Vec<Relay>,
+}
+
+impl RelayProfile {
+    pub fn new(keys: Keys, relays: &[String]) -> Self {
+        Self { keys, relays: relays.iter().map(Relay::new).collect() }
+    }
+}
+
+impl roostr_core::profile::Source for RelayProfile {
+    fn profile(&self) -> BoxFuture<Result<Json>> {
+        let (keys, relays) = (self.keys.clone(), self.relays.clone());
+        Box::pin(async move {
+            let found = roostr_nostr::profile::fetch(&relays, keys.pubkey(), PROFILE_TIMEOUT).await?;
+            Ok(Json::Object(found.unwrap_or_default()))
+        })
+    }
+
+    fn save_profile(&self, patch: Json) -> BoxFuture<Result<Json>> {
+        let (keys, relays) = (self.keys.clone(), self.relays.clone());
+        Box::pin(async move {
+            let Json::Object(patch) = patch else { bail!("a profile patch is an object") };
+            // Unread, what is there would be written over.
+            let now = roostr_nostr::profile::fetch(&relays, keys.pubkey(), PROFILE_TIMEOUT).await?.unwrap_or_default();
+            let next = roostr_nostr::profile::save(&relays, &keys, patch, now, PROFILE_TIMEOUT).await?;
+            Ok(Json::Object(next))
+        })
+    }
 }
 
 /// The serving computer over the relays: see the module docs.

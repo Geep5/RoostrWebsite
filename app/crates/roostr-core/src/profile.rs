@@ -1,9 +1,12 @@
 //! This identity's Nostr profile (name + avatar) through the local harness
-//! (`GET`/`POST /profile`), or, in replica mode, straight from the relays. The
+//! (`GET`/`POST /profile`), or, in replica mode and over a computer reached by
+//! relay ([`Kept`]), straight from the relays. The
 //! last answer is kept in [`crate::State::profile`].
 
 use anyhow::{Result, anyhow};
-use roostr_rt::Task;
+use std::sync::Arc;
+
+use roostr_rt::{BoxFuture, MaybeSend, MaybeSync, Task};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -18,6 +21,23 @@ pub struct Profile {
     /// An avatar URL or `data:image/…` URL.
     #[serde(default)]
     pub picture: Option<String>,
+}
+
+/// Where the profile is read and written when the backend has no account of its own.
+pub trait Source: MaybeSend + MaybeSync {
+    /// The kind-0 profile (`{name, picture, …}`).
+    fn profile(&self) -> BoxFuture<Result<Json>>;
+    /// Merge-publish a `{key: value}` patch ("" clears); the published profile.
+    fn save_profile(&self, patch: Json) -> BoxFuture<Result<Json>>;
+}
+
+/// The [`Source`] of an app that runs on the person's computer over the relay: that connection
+/// carries the store alone, but the key is here. Put before the vault opens.
+pub struct Kept(pub Arc<dyn Source>);
+
+/// Whether [`fetch`] has anywhere to ask.
+pub(crate) fn has_source(s: &State) -> bool {
+    s.harness.is_some() || s.get::<Kept>().is_some() || crate::account::account(s).is_some()
 }
 
 /// The last profile the harness answered.
@@ -47,11 +67,19 @@ impl ProfileCache {
 fn remember(path: &'static str, body: Option<Json>, s: &mut State) -> Task<Result<Profile>> {
     let harness = s.harness.clone();
     let account = crate::account::account(s);
+    let kept = s.get::<Kept>().map(|kept| kept.0.clone());
     let request: Task<Result<Profile>> = s.rt.background(async move {
         if let Some(account) = account {
             let answer = match body {
                 Some(patch) => account.save_profile(patch).await?,
                 None => account.profile().await?,
+            };
+            return Ok(serde_json::from_value::<Profile>(answer)?);
+        }
+        if let Some(kept) = kept {
+            let answer = match body {
+                Some(patch) => kept.save_profile(patch).await?,
+                None => kept.profile().await?,
             };
             return Ok(serde_json::from_value::<Profile>(answer)?);
         }

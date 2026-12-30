@@ -62,7 +62,7 @@ pub struct State {
 impl State {
     /// The app over `backend`, with the UI state stored on this device.
     /// Starts loading: settings, then the collections and the commit stream,
-    /// and the profile when there is a harness or an on-device account.
+    /// and the profile when there is somewhere to ask for it.
     /// `harness` is the computer's agent harness, when the backend is a
     /// local daemon.
     pub fn new(backend: Arc<dyn Backend>, harness: Option<Arc<Harness>>) -> State {
@@ -115,7 +115,7 @@ impl State {
         self.nav.vault_opened();
         self.profile = ProfileCache::default();
         self.store.start();
-        if self.harness.is_some() || crate::account::account(self).is_some() {
+        if profile::has_source(self) {
             let fetch = profile::fetch(self);
             self.rt
                 .spawn(async move |_| {
