@@ -1,11 +1,8 @@
 //! The replica's on-device store: one record per object, the journal of
-//! edits not sent yet and the sync's own meta, beside whatever an old
-//! protocol left there ([`LegacyStore`]). Two backends: [`SqliteStore`]
+//! edits not sent yet and the sync's own meta. Two backends: [`SqliteStore`]
 //! natively and [`IdbStore`] on wasm32.
 
 use std::pin::Pin;
-
-mod legacy;
 
 #[cfg(target_family = "wasm")]
 mod idb;
@@ -13,8 +10,7 @@ mod idb;
 mod sqlite;
 
 #[cfg(target_family = "wasm")]
-pub use idb::{IDB_TIMEOUT_MS, IdbStore, svelte_import};
-pub use legacy::{LegacyBase, LegacyChange, LegacyObject, LegacyStore};
+pub use idb::{IDB_TIMEOUT_MS, IdbStore};
 #[cfg(not(target_family = "wasm"))]
 pub use sqlite::SqliteStore;
 
@@ -111,8 +107,8 @@ pub trait RecordStore: MaybeSend + MaybeSync {
 }
 
 /// A device's whole database.
-pub trait Store: RecordStore + LegacyStore {
-    /// Empties it (logout), old rows included.
+pub trait Store: RecordStore {
+    /// Empties it (logout), with what an app from before records left in it.
     fn clear(&self) -> StoreFuture<'_, ()>;
     /// Closes the connection; every later call fails with [`StoreError::Closed`].
     fn close(&self) -> StoreFuture<'_, ()>;

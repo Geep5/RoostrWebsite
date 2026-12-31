@@ -7,7 +7,6 @@
 use roostr_engine::record::{
     Body, Content, Entry, EntryBody, Hlc, Patch, Record, Stamp, Value, hlc_now, hlc_observe,
     key_between, record_apply_patch, record_canonical, record_merge, record_view,
-    sibling_positions,
 };
 use serde_json::json;
 
@@ -348,8 +347,6 @@ fn far_future_stamps_are_refused() {
 
 #[test]
 fn fractional_keys_sort_and_bisect() {
-    let positions = sibling_positions(50);
-    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{positions:?}");
     let mut a = String::new();
     for _ in 0..100 {
         let next = key_between(&a, None);
@@ -365,14 +362,13 @@ fn fractional_keys_sort_and_bisect() {
     }
 }
 
-// ── Through the engine: conversion and the shared vectors ────────────
+// ── Through the engine, and the shared vectors ───────────────────────
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use futures::executor::block_on;
 use roostr_engine::record::{
-    Patch as RecordPatch, bucket_hashes, from_object_state, record_hash, record_state, root_hash,
+    Patch as RecordPatch, bucket_hashes, record_hash, record_state, root_hash,
 };
 use roostr_engine::{Change, Engine};
 
@@ -391,125 +387,50 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// An object's DAG as a stamped record: who last wrote each entry from the
-/// engine's replay, the stamping done here.
-fn converted(
-    engine: &Engine,
-    changes: &[Change],
-    checkpoint: Option<&[u8]>,
-    devices: &BTreeMap<String, u32>,
-) -> Result<Record, String> {
-    let replayed = block_on(engine.record_writers(changes, checkpoint)).map_err(|e| e.to_string())?;
-    let mut writers = replayed.writers;
-    writers.seed = replayed.seed;
-    from_object_state(&replayed.state, &writers, |author| devices.get(author).copied()).map_err(|e| e.to_string())
-}
-
-/// Devices in first-seen author order; "" (a seed checkpoint) included.
-fn device_table(changes: &[Change]) -> BTreeMap<String, u32> {
-    let mut devices = BTreeMap::from([(String::new(), 0)]);
-    for change in changes {
-        let next = devices.len() as u32;
-        devices.entry(change.author.clone()).or_insert(next);
-    }
-    devices
-}
-
-/// The replay state without the engine-derived projections the record
-/// view does not produce.
+/// An object as the API shows it, without the projections the record view does not produce and
+/// what tells when it was written.
 fn comparable(mut state: serde_json::Value) -> serde_json::Value {
     if let Some(object) = state.as_object_mut() {
         object.remove("conversations");
         object.remove("mailbox");
-        object.remove("heads");
+        for key in ["heads", "createdAt", "updatedAt"] {
+            object.remove(key);
+        }
     }
     state
 }
 
-/// A record gives every block one place, so a legacy graph that lists a
-/// block under a parent and also emits it elsewhere loses that extra
-/// reference: drop it from the replayed side the way conversion does (a
-/// child reference to a block already placed earlier in preorder).
-fn drop_repeated_refs(state: &mut serde_json::Value) -> bool {
-    let Some(blocks) = state["blocks"].as_array_mut() else {
-        return false;
-    };
-    let exists: std::collections::HashSet<String> = blocks
-        .iter()
-        .filter_map(|block| block["id"].as_str().map(str::to_owned))
-        .collect();
-    let mut placed = std::collections::HashSet::new();
-    let mut changed = false;
-    for block in blocks {
-        placed.insert(block["id"].as_str().unwrap_or("").to_owned());
-        let Some(kids) = block["childrenIds"].as_array_mut() else {
-            continue;
-        };
-        kids.retain(|kid| {
-            let kid = kid.as_str().unwrap_or("");
-            if exists.contains(kid) && placed.contains(kid) {
-                changed = true;
-                return false;
-            }
-            placed.insert(kid.to_owned());
-            true
-        });
+/// `changes` committed one by one, as a host commits them.
+fn committed(engine: &Engine, changes: &[Change], name: &str) -> Record {
+    let mut record: Option<Record> = None;
+    for (i, change) in changes.iter().enumerate() {
+        let at = stamp(1_000 + i as u64, 1);
+        let (patch, merged) = block_on(engine.record_patch(record.as_ref(), change, at)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let start = record.unwrap_or_else(|| Record { object_id: merged.object_id.clone(), ..Record::default() });
+        let here = record_apply_patch(&start, &patch).unwrap();
+        assert_eq!(hex(&record_canonical(&here)), hex(&record_canonical(&merged)), "{name}: merged here as there");
+        record = Some(merged);
     }
-    changed
+    record.expect("a change")
 }
 
-/// For every replay fixture and conversion vector (participants.json's
-/// included): the converted record's view is the object's expected state, and
-/// the Rust conversion is byte-identical to the engine's own.
+/// Every replay fixture that starts from nothing: what is committed shows as the fixture says.
 #[test]
-fn converted_view_equals_replay() {
+fn committed_changes_show_what_the_fixtures_say() {
     let engine = engine();
     let mut checked = 0;
-    let participants = vectors("participants")["conversion"].clone();
-    let sources = [
-        odin_file("core/replay_fixtures.json"),
-        odin_file("core/testdata/record_vectors/conversion.json"),
-        participants,
-    ];
-    for source in &sources {
-        for fixture in source.as_array().expect("array") {
-            let name = fixture["name"].as_str().unwrap_or("");
-            let changes: Vec<Change> =
-                serde_json::from_value(fixture["changes"].clone()).expect("changes");
-            if changes.is_empty() {
-                continue;
-            }
-            let devices = device_table(&changes);
-            let record = converted(&engine, &changes, None, &devices)
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
-            // The conversion vectors pin records, the replay fixtures states.
-            if fixture["expected"].get("typeKey").is_some() {
-                let mut state = fixture["expected"].clone();
-                let repeated = drop_repeated_refs(&mut state);
-                assert!(
-                    !repeated || name.contains("legacy child root serialized once"),
-                    "{name}: only the legacy graph fixture repeats a block"
-                );
-                assert_eq!(comparable(record_view(&record)), comparable(state), "{name}: view");
-            }
-            let request = json!({"action": "from_changes", "changes": changes, "devices": devices});
-            let theirs = block_on(engine.call("record", request))
-                .unwrap_or_else(|error| panic!("{name}: {error}"));
-            assert_eq!(hex(&record_canonical(&record)), theirs["canonical"], "{name}: canonical");
-            assert_eq!(hex(&record_hash(&record)), theirs["hash"], "{name}: hash");
-            checked += 1;
+    for fixture in odin_file("core/replay_fixtures.json").as_array().expect("array") {
+        let name = fixture["name"].as_str().unwrap_or("");
+        // One starts from a snapshot; the legacy graph repeats a block, which a record cannot.
+        if !fixture["changes"][0]["snapshot"].is_null() || name.contains("legacy child root serialized once") {
+            continue;
         }
+        let changes: Vec<Change> = serde_json::from_value(fixture["changes"].clone()).expect("changes");
+        let record = committed(&engine, &changes, name);
+        assert_eq!(comparable(record_view(&record)), comparable(fixture["expected"].clone()), "{name}");
+        checked += 1;
     }
-    assert!(checked >= 20, "{checked} fixtures checked");
-}
-
-#[test]
-fn unknown_author_is_refused() {
-    let state = json!({"id": "o", "typeKey": "page", "fields": {}, "blocks": [], "deleted": false, "createdAt": 1, "updatedAt": 1});
-    let writers = serde_json::from_value(json!({"type": {"time": 1, "author": "who"}})).unwrap();
-    assert!(from_object_state(&state, &writers, |_| None).is_err());
-    let record = from_object_state(&state, &writers, |_| Some(7)).unwrap();
-    assert_eq!(record.kind.unwrap().stamp, stamp(1, 7));
+    assert!(checked >= 4, "{checked} fixtures checked");
 }
 
 fn vectors(name: &str) -> serde_json::Value {
@@ -596,15 +517,6 @@ fn vectors_fingerprint() {
 }
 
 #[test]
-fn vectors_positions() {
-    let case = vectors("positions");
-    for count in case["counts"].as_array().unwrap() {
-        let n = count.as_u64().unwrap() as usize;
-        assert_eq!(json!(sibling_positions(n)), case["expected"][n.to_string()], "{n}");
-    }
-}
-
-#[test]
 fn vectors_hlc() {
     for case in vectors("hlc").as_array().expect("cases") {
         let name = case["name"].as_str().unwrap_or("");
@@ -629,46 +541,16 @@ fn vectors_hlc() {
     }
 }
 
-/// Changes → record through one engine replay plus the Rust stamping.
-#[test]
-fn vectors_conversion() {
-    let engine = engine();
-    for case in vectors("conversion").as_array().expect("cases") {
-        let name = case["name"].as_str().unwrap_or("");
-        let changes: Vec<Change> =
-            serde_json::from_value(case["changes"].clone()).expect("changes");
-        let devices: BTreeMap<String, u32> =
-            serde_json::from_value(case["devices"].clone()).expect("devices");
-        let checkpoint = case["checkpoint"].as_str().map(|text| {
-            use base64::Engine as _;
-            base64::engine::general_purpose::STANDARD.decode(text).expect("checkpoint")
-        });
-        let result = converted(&engine, &changes, checkpoint.as_deref(), &devices);
-        match case["expected"].get("error") {
-            Some(_) => assert!(result.is_err(), "{name}: expected an error"),
-            None => {
-                let record = result.unwrap_or_else(|error| panic!("{name}: {error}"));
-                expect_record(&record, &case["expected"], name);
-            }
-        }
-    }
-}
-
-/// participants.json: conversion splits a discussion's participants into
-/// entries; the view joins them back and hides them.
+/// participants.json: a discussion's participants are entries of their own in the record; the view
+/// joins them back and hides them.
 #[test]
 fn vectors_participants() {
     let engine = engine();
     let case = vectors("participants");
-    for case in case["conversion"].as_array().expect("conversion") {
+    for case in case["changes"].as_array().expect("changes") {
         let name = case["name"].as_str().unwrap_or("");
-        let changes: Vec<Change> =
-            serde_json::from_value(case["changes"].clone()).expect("changes");
-        let devices: BTreeMap<String, u32> =
-            serde_json::from_value(case["devices"].clone()).expect("devices");
-        let record = converted(&engine, &changes, None, &devices)
-        .unwrap_or_else(|error| panic!("{name}: {error}"));
-        expect_record(&record, &case["expected"], name);
+        let changes: Vec<Change> = serde_json::from_value(case["changes"].clone()).expect("changes");
+        committed(&engine, &changes, name);
     }
     for case in case["view"].as_array().expect("view") {
         let name = case["name"].as_str().unwrap_or("");

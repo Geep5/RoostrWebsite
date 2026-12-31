@@ -15,7 +15,6 @@
 //! ([`each_row`]).
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
@@ -25,13 +24,10 @@ use js_sys::{Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 use web_sys::{
-    Event, IdbCursor, IdbCursorDirection, IdbDatabase, IdbFactory, IdbKeyRange, IdbObjectStore, IdbObjectStoreParameters,
-    IdbOpenDbRequest, IdbRequest, IdbTransaction, IdbTransactionMode,
+    Event, IdbDatabase, IdbFactory, IdbKeyRange, IdbObjectStore, IdbOpenDbRequest, IdbRequest, IdbTransaction, IdbTransactionMode,
 };
 
 use crate::*;
-
-pub mod svelte_import;
 
 /// How long an operation may go without any of its requests or
 /// transactions answering, in time the page was responsive, before the
@@ -55,18 +51,9 @@ const JOURNAL: &str = "journal";
 const RECORD_META: &str = "record-meta";
 const RECORD_STORES: [&str; 3] = [RECORDS, JOURNAL, RECORD_META];
 
-// What version 1, of the old protocol, held.
-/// `{objectId, seq, json, rebased, …}` by change id.
-const CHANGES: &str = "changes";
-/// `{bytes, …}` by object id.
-const CHECKPOINTS: &str = "checkpoints";
-const META: &str = "meta";
-const STATES: &str = "states";
-const RELAY_EVENTS: &str = "relay-events";
-/// `{hash, epoch, createdAt, prevBase, bytes}` by `[objectId, hash]`.
-const BASES: &str = "bases";
-const BASE_CURRENT: &str = "base-current";
-const LEGACY_STORES: [&str; 7] = [CHANGES, CHECKPOINTS, META, STATES, RELAY_EVENTS, BASES, BASE_CURRENT];
+/// What an app from before records kept here. Nothing reads them; logging out empties them (only a
+/// version change can delete an object store).
+const OLD_STORES: [&str; 7] = ["changes", "checkpoints", "meta", "states", "relay-events", "bases", "base-current"];
 
 type Handler = Closure<dyn FnMut(Event)>;
 
@@ -362,34 +349,11 @@ fn text(value: &JsValue, key: &str) -> Result<String, StoreError> {
         .ok_or_else(|| StoreError::Corrupt(format!("{key} is not a string")))
 }
 
-fn opt_text(value: &JsValue, key: &str) -> Option<String> {
-    field(value, key).as_string()
-}
-
-fn number(value: &JsValue, key: &str) -> Result<i64, StoreError> {
-    field(value, key)
-        .as_f64()
-        .map(|n| n as i64)
-        .ok_or_else(|| StoreError::Corrupt(format!("{key} is not a number")))
-}
-
 fn bytes(value: &JsValue, key: &str) -> Result<Vec<u8>, StoreError> {
     field(value, key)
         .dyn_into::<Uint8Array>()
         .map(|array| array.to_vec())
         .map_err(|_| StoreError::Corrupt(format!("{key} is not bytes")))
-}
-
-fn key2(a: impl Into<JsValue>, b: impl Into<JsValue>) -> JsValue {
-    Array::of2(&a.into(), &b.into()).into()
-}
-
-/// Every compound key `[first, *]`: one-element arrays sort first, and an
-/// array sorts after every number and string.
-fn prefix(first: &str) -> Result<JsValue, StoreError> {
-    IdbKeyRange::bound(&Array::of1(&first.into()), &key2(first, Array::new()))
-        .map(Into::into)
-        .map_err(js_error)
 }
 
 fn array(value: JsValue) -> Vec<JsValue> {
@@ -455,7 +419,7 @@ impl Drop for Open {
 }
 
 impl IdbStore {
-    /// The replica's database; the Svelte site's was `roostr`.
+    /// The replica's database.
     pub const DEFAULT_NAME: &'static str = "roostr-replica";
 
     /// Opens (creating or upgrading) database `name`. Another connection
@@ -569,36 +533,13 @@ fn factory() -> Result<IdbFactory, StoreError> {
         .ok_or_else(|| StoreError::Unavailable("IndexedDB is not available here".into()))
 }
 
-/// `onupgradeneeded`: creates what is missing, keeping every row. The old
-/// protocol's stores too, empty: the builds before this one share version 2
-/// and fail on a database without them, so going back to one would break a
-/// browser that first signed in here.
+/// `onupgradeneeded`: creates what is missing, keeping every row.
 fn upgrade(request: &IdbOpenDbRequest) -> Result<(), StoreError> {
     let db: IdbDatabase = request.result().map_err(js_error)?.unchecked_into();
     let names = db.object_store_names();
-    let list = |keys: &[&str]| -> JsValue { keys.iter().map(|key| JsValue::from(*key)).collect::<Array>().into() };
-    for store in RECORD_STORES.into_iter().chain(LEGACY_STORES) {
-        if names.contains(store) {
-            continue;
-        }
-        let parameters = IdbObjectStoreParameters::new();
-        match store {
-            RELAY_EVENTS => parameters.set_key_path(&list(&["scope", "id"])),
-            BASES => parameters.set_key_path(&list(&["objectId", "hash"])),
-            _ => {}
-        }
-        let made = db.create_object_store_with_optional_parameters(store, &parameters).map_err(js_error)?;
-        let indexes: &[(&str, &[&str])] = match store {
-            CHANGES => &[("objectId", &["objectId"]), ("objectSeq", &["objectId", "seq"]), ("seq", &["seq"])],
-            RELAY_EVENTS => &[("scopeKind", &["scope", "kind"]), ("scopeB", &["scope", "b"])],
-            _ => &[],
-        };
-        for (name, keys) in indexes {
-            match keys {
-                [key] => made.create_index_with_str(name, key),
-                keys => made.create_index_with_str_sequence(name, &list(keys)),
-            }
-            .map_err(js_error)?;
+    for store in RECORD_STORES {
+        if !names.contains(store) {
+            db.create_object_store(store).map_err(js_error)?;
         }
     }
     Ok(())
@@ -718,121 +659,15 @@ impl RecordStore for IdbStore {
     }
 }
 
-fn legacy_base(row: &JsValue) -> Result<LegacyBase, StoreError> {
-    Ok(LegacyBase {
-        hash: text(row, "hash")?,
-        epoch: number(row, "epoch")?,
-        created_at: number(row, "createdAt")?,
-        prev_base: opt_text(row, "prevBase").unwrap_or_default(),
-        bytes: bytes(row, "bytes")?,
-    })
-}
-
-impl LegacyStore for IdbStore {
-    fn legacy_objects(&self) -> StoreFuture<'_, Vec<String>> {
-        let this = self.clone();
-        guarded("read", async move {
-            if !this.has(CHANGES)? {
-                return Ok(Vec::new());
-            }
-            let tx = this.read(&[CHANGES, CHECKPOINTS, BASES])?;
-            let mut ids: BTreeSet<String> = array(req(os(&tx, CHECKPOINTS)?.get_all_keys()).await?)
-                .iter()
-                .filter_map(JsValue::as_string)
-                .collect();
-            // Keyed `[objectId, hash]`.
-            let bases = array(req(os(&tx, BASES)?.get_all_keys()).await?);
-            ids.extend(bases.into_iter().filter_map(|key| array(key).first()?.as_string()));
-            let changes = os(&tx, CHANGES)?;
-            // WebKit throws on a nextunique cursor over an empty index (dexie#1030).
-            if req(changes.count()).await?.as_f64().unwrap_or(0.0) > 0.0 {
-                let mut cursor = Request::new(
-                    changes
-                        .index("objectId")
-                        .map_err(js_error)?
-                        .open_key_cursor_with_range_and_direction(&JsValue::NULL, IdbCursorDirection::Nextunique)
-                        .map_err(js_error)?,
-                );
-                while let Ok(at) = cursor.next().await?.dyn_into::<IdbCursor>() {
-                    ids.extend(at.key().map_err(js_error)?.as_string());
-                    at.continue_().map_err(js_error)?;
-                }
-            }
-            Ok(ids.into_iter().collect())
-        })
-    }
-
-    fn legacy_object(&self, object_id: String) -> StoreFuture<'_, LegacyObject> {
-        let this = self.clone();
-        guarded("read", async move {
-            let tx = this.read(&[CHANGES, CHECKPOINTS, BASES])?;
-            // Every request issued before any is awaited: one round trip.
-            let range = prefix(&object_id)?;
-            let by_seq = os(&tx, CHANGES)?.index("objectSeq").map_err(js_error)?;
-            let mut keys = Request::new(by_seq.get_all_keys_with_key(&range).map_err(js_error)?);
-            let mut values = Request::new(by_seq.get_all_with_key(&range).map_err(js_error)?);
-            let mut bases = Request::new(os(&tx, BASES)?.get_all_with_key(&range).map_err(js_error)?);
-            let mut checkpoint =
-                Request::new(os(&tx, CHECKPOINTS)?.get(&object_id.as_str().into()).map_err(js_error)?);
-            let changes = array(keys.next().await?)
-                .into_iter()
-                .zip(array(values.next().await?))
-                .filter(|(_, row)| !field(row, "rebased").is_truthy())
-                .map(|(id, row)| {
-                    Ok(LegacyChange {
-                        id: id.as_string().unwrap_or_default(),
-                        json: text(&row, "json")?,
-                    })
-                })
-                .collect::<Result<_, StoreError>>()?;
-            let bases = array(bases.next().await?)
-                .iter()
-                .map(legacy_base)
-                .collect::<Result<_, _>>()?;
-            let checkpoint = checkpoint.next().await?;
-            Ok(LegacyObject {
-                changes,
-                bases,
-                checkpoint: (!checkpoint.is_undefined()).then(|| bytes(&checkpoint, "bytes")).transpose()?,
-            })
-        })
-    }
-
-    fn legacy_unsent(&self) -> StoreFuture<'_, HashSet<String>> {
-        let this = self.clone();
-        guarded("read", async move {
-            let store = os(&this.read(&[META])?, META)?;
-            let keys: Vec<String> = array(req(store.get_all_keys()).await?)
-                .iter()
-                .filter_map(JsValue::as_string)
-                .collect();
-            Ok(legacy::unsent(keys.iter().map(String::as_str)))
-        })
-    }
-
-    /// Emptied: only a version change can delete an object store.
-    fn drop_legacy(&self) -> StoreFuture<'_, ()> {
-        let this = self.clone();
-        guarded("write", async move {
-            if !this.has(CHANGES)? {
-                return Ok(());
-            }
-            let tx = this.write(&LEGACY_STORES)?;
-            for name in LEGACY_STORES {
-                os(&tx, name)?.clear().map_err(js_error)?;
-            }
-            done(&tx).await
-        })
-    }
-}
-
 impl Store for IdbStore {
     fn clear(&self) -> StoreFuture<'_, ()> {
         let this = self.clone();
         guarded("write", async move {
             let mut stores = RECORD_STORES.to_vec();
-            if this.has(CHANGES)? {
-                stores.extend(LEGACY_STORES);
+            for store in OLD_STORES {
+                if this.has(store)? {
+                    stores.push(store);
+                }
             }
             let tx = this.write(&stores)?;
             for name in stores {

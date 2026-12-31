@@ -17,7 +17,7 @@ fn database_path() -> PathBuf {
     home.join("Library/Application Support/Roostr/roostr.sqlite")
 }
 
-/// Opens the replica; what an older app left in its file is upgraded as it starts.
+/// Opens the replica.
 pub fn open() -> anyhow::Result<ReplicaBackend> {
     let database = database_path();
     let dir = database

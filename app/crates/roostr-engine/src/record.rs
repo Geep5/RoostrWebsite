@@ -4,9 +4,7 @@
 //! of `core/record.odin`: same canonical protobuf bytes, same hashes, pinned
 //! by the shared vectors in `glonOdin/core/testdata/record_vectors/`.
 //!
-//! Pure library: nothing here touches the linked engine except
-//! `Engine::record_writers` (`upgrade.rs`), which asks the engine's replay who last wrote
-//! each entry so [`from_object_state`] can stamp a converted record.
+//! Pure library: nothing here touches the linked engine.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -584,7 +582,6 @@ pub enum RecordError {
     /// A patch entry outside "type"/"deleted" without a body.
     NoBody(String),
     Json(String),
-    Conversion(String),
 }
 
 impl fmt::Display for RecordError {
@@ -595,7 +592,6 @@ impl fmt::Display for RecordError {
             }
             RecordError::NoBody(key) => write!(f, "patch entry {key} has no body"),
             RecordError::Json(message) => write!(f, "invalid record JSON: {message}"),
-            RecordError::Conversion(message) => write!(f, "record conversion: {message}"),
         }
     }
 }
@@ -1119,23 +1115,6 @@ fn key_between_into(a: &[u8], b: Option<&[u8]>, out: &mut Vec<u8>) {
     key_between_into(a.get(1..).unwrap_or(&[]), None, out);
 }
 
-/// Sibling positions for `n` blocks in order: bisection with [`key_between`].
-pub fn sibling_positions(n: usize) -> Vec<String> {
-    fn assign(lo: isize, hi: isize, a: &str, b: Option<&str>, out: &mut [String]) {
-        if lo > hi {
-            return;
-        }
-        let mid = (lo + hi) / 2;
-        let key = key_between(a, b);
-        assign(lo, mid - 1, a, Some(&key), out);
-        assign(mid + 1, hi, &key, b, out);
-        out[mid as usize] = key;
-    }
-    let mut out = vec![String::new(); n];
-    assign(0, n as isize - 1, "", None, &mut out);
-    out
-}
-
 // ── Conversation participants (`record_participants_split`) ─────────
 
 /// Custom content type of a conversation root block; its data is a
@@ -1267,44 +1246,6 @@ impl Conversation {
         w.0.extend_from_slice(&self.unknown);
         w.0
     }
-}
-
-/// A discussion root's content without its participants, and the
-/// participants in order (`record_participants_split`). `None` when it is
-/// not a conversation, or one whose bytes a split and join would not
-/// reproduce exactly (non-canonical encoding, a participant listed twice,
-/// a participant that is not UTF-8).
-pub fn participants_split(content: &Content) -> Option<(Content, Vec<String>)> {
-    let Content::Custom {
-        content_type,
-        data,
-        meta,
-    } = content
-    else {
-        return None;
-    };
-    if content_type != DISCUSSION_CONTENT {
-        return None;
-    }
-    let mut conversation = Conversation::decode(data)?;
-    if conversation.encode() != *data {
-        return None;
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut parts = Vec::with_capacity(conversation.participants.len());
-    for participant in std::mem::take(&mut conversation.participants) {
-        let participant = String::from_utf8(participant).ok()?;
-        if !seen.insert(participant.clone()) {
-            return None;
-        }
-        parts.push(participant);
-    }
-    let stripped = Content::Custom {
-        content_type: content_type.clone(),
-        data: conversation.encode(),
-        meta: meta.clone(),
-    };
-    Some((stripped, parts))
 }
 
 /// The discussion `id` with its participant entries (live Int fields under
@@ -1484,229 +1425,4 @@ fn view_json(record: &Record, wire: bool) -> Json {
         "createdAt": created_at,
         "updatedAt": newest,
     })
-}
-
-// ── Conversion from the old sync's state ───────────────────────────────
-
-/// The change that last wrote an entry during replay (`record` `writers`).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-pub struct LastWriter {
-    /// The change's timestamp, unix ms.
-    pub time: i64,
-    pub author: String,
-    /// Written by the replay's seed (checkpoint / legacy snapshot): no
-    /// author, device 0.
-    #[serde(default)]
-    pub seed: bool,
-    /// The block was last seen as a chat message.
-    #[serde(default)]
-    pub message: bool,
-}
-
-/// Per entry key, the last change that wrote it, from one replay of the
-/// object's DAG (the engine's replay hook).
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
-pub struct Writers {
-    /// The seed's writer (its updated_at): entries no replayed change wrote.
-    #[serde(skip)]
-    pub seed: Option<LastWriter>,
-    #[serde(default, rename = "type")]
-    pub kind: Option<LastWriter>,
-    #[serde(default)]
-    pub deleted: Option<LastWriter>,
-    #[serde(default)]
-    pub fields: BTreeMap<String, LastWriter>,
-    #[serde(default)]
-    pub blocks: BTreeMap<String, LastWriter>,
-}
-
-/// A replayed state plus who last wrote each entry (`record` `writers`).
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
-pub struct ReplayWriters {
-    /// Lossless state (`record_state_to_json`).
-    pub state: Json,
-    pub writers: Writers,
-    #[serde(default)]
-    pub seed: Option<LastWriter>,
-}
-
-fn is_chat(content: &Content) -> bool {
-    matches!(content, Content::Custom { content_type, .. } if content_type == "chat")
-}
-
-/// Stamps a replayed ObjectJSON into a record: every entry's stamp is the
-/// time of the change that last wrote it and its author's device index
-/// (`device_of`; an unknown author is an error). Keys a change wrote that
-/// the state no longer holds become tombstones. A discussion's participants
-/// become field entries ([`participants_split`]); the views join them back.
-pub fn from_object_state(
-    state: &Json,
-    writers: &Writers,
-    device_of: impl Fn(&str) -> Option<u32>,
-) -> Result<Record, RecordError> {
-    let stamp_of = |key: &str, writer: Option<&LastWriter>| -> Result<Stamp, RecordError> {
-        let writer = writer
-            .or(writers.seed.as_ref())
-            .ok_or_else(|| RecordError::Conversion(format!("no writer for {key}")))?;
-        if writer.seed {
-            return Ok(Stamp {
-                time: (writer.time.max(0) as u64) << 16,
-                device: 0,
-            });
-        }
-        let device = device_of(&writer.author).ok_or_else(|| {
-            RecordError::Conversion(format!("no device index for author {:?}", writer.author))
-        })?;
-        Ok(Stamp {
-            time: (writer.time.max(0) as u64) << 16,
-            device,
-        })
-    };
-    let object_id = json_str(state, "id").to_owned();
-    let mut record = Record {
-        object_id,
-        created_at: json_i64(state.get("createdAt")),
-        ..Record::default()
-    };
-
-    let type_key = json_str(state, "typeKey");
-    if !type_key.is_empty() || writers.kind.is_some() {
-        record.kind = Some(Entry {
-            key: "type".into(),
-            stamp: stamp_of("type", writers.kind.as_ref())?,
-            gone: false,
-            body: EntryBody::Value(Value::String(type_key.to_owned())),
-        });
-    }
-    let deleted = json_bool(state, "deleted");
-    if deleted || writers.deleted.is_some() {
-        record.deleted = Some(Entry {
-            key: "deleted".into(),
-            stamp: stamp_of("deleted", writers.deleted.as_ref())?,
-            gone: false,
-            body: EntryBody::Value(Value::Bool(deleted)),
-        });
-    }
-
-    let fields = fields_from_json(state.get("fields"));
-    for (key, value) in &fields {
-        record.fields.push(Entry {
-            key: key.clone(),
-            stamp: stamp_of(key, writers.fields.get(key))?,
-            gone: false,
-            body: EntryBody::Value(value.clone()),
-        });
-    }
-    for (key, writer) in &writers.fields {
-        if !fields.iter().any(|(held, _)| held == key) {
-            record.fields.push(Entry {
-                key: key.clone(),
-                stamp: stamp_of(key, Some(writer))?,
-                gone: true,
-                body: EntryBody::Value(Value::None),
-            });
-        }
-    }
-
-    // The tree: a block not yet placed is a root; its listed children not
-    // yet placed are its children, in list order (first parent wins).
-    let blocks: &[Json] = state
-        .get("blocks")
-        .and_then(Json::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    let exists: std::collections::HashSet<&str> =
-        blocks.iter().map(|block| json_str(block, "id")).collect();
-    let mut parent: BTreeMap<&str, &str> = BTreeMap::new();
-    let mut siblings: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for block in blocks {
-        let id = json_str(block, "id");
-        if !parent.contains_key(id) {
-            parent.insert(id, "");
-            siblings.entry("").or_default().push(id);
-        }
-        let kids = block.get("childrenIds").and_then(Json::as_array);
-        for kid in kids.into_iter().flatten().filter_map(Json::as_str) {
-            if exists.contains(kid) && !parent.contains_key(kid) {
-                parent.insert(kid, id);
-                siblings.entry(id).or_default().push(kid);
-            }
-        }
-    }
-    let mut position: BTreeMap<&str, String> = BTreeMap::new();
-    for list in siblings.values() {
-        for (&id, key) in list.iter().zip(sibling_positions(list.len())) {
-            position.insert(id, key);
-        }
-    }
-    for block in blocks {
-        let id = json_str(block, "id");
-        // First occurrence only.
-        let Some(position) = position.remove(id) else {
-            continue;
-        };
-        let mut body = Body {
-            parent: parent[id].to_owned(),
-            position,
-            content: block.get("content").map(Content::from_json).unwrap_or_default(),
-            fields: fields_from_json(block.get("fields").and_then(|fields| fields.get("entries"))),
-            align: json_i64(block.get("align")),
-            background_color: json_str(block, "backgroundColor").to_owned(),
-        };
-        let stamp = stamp_of(id, writers.blocks.get(id))?;
-        let chat = is_chat(&body.content);
-        // A discussion's participants as their own entries, stamped as the block.
-        let split = participants_split(&body.content).filter(|(_, parts)| !parts.is_empty());
-        if let Some((stripped, parts)) = split {
-            body.content = stripped;
-            let prefix = participant_prefix(id);
-            for (index, who) in parts.iter().enumerate() {
-                record.fields.push(Entry {
-                    key: format!("{prefix}{who}"),
-                    stamp,
-                    gone: false,
-                    body: EntryBody::Value(Value::Int(index as i64)),
-                });
-            }
-        }
-        let entry = Entry {
-            key: id.to_owned(),
-            stamp,
-            gone: false,
-            body: if chat {
-                EntryBody::Message(body)
-            } else {
-                EntryBody::Block(body)
-            },
-        };
-        if chat {
-            record.messages.push(entry);
-        } else {
-            record.blocks.push(entry);
-        }
-    }
-    for (key, writer) in &writers.blocks {
-        if exists.contains(key.as_str()) {
-            continue;
-        }
-        let entry = Entry {
-            key: key.clone(),
-            stamp: stamp_of(key, Some(writer))?,
-            gone: true,
-            body: if writer.message {
-                EntryBody::Message(Body::default())
-            } else {
-                EntryBody::Block(Body::default())
-            },
-        };
-        if writer.message {
-            record.messages.push(entry);
-        } else {
-            record.blocks.push(entry);
-        }
-    }
-    record.fields.sort_by(|a, b| a.key.as_bytes().cmp(b.key.as_bytes()));
-    record.blocks.sort_by(|a, b| a.key.as_bytes().cmp(b.key.as_bytes()));
-    record.messages.sort_by(|a, b| a.key.as_bytes().cmp(b.key.as_bytes()));
-    Ok(record)
 }

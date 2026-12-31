@@ -47,7 +47,6 @@ fn created(object_id: &str, type_key: &str, fields: &[(&str, Json)], timestamp: 
         timestamp,
         author: "space-vanish-test".into(),
         snapshot: None,
-        b: None,
     }
 }
 

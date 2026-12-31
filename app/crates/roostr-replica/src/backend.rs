@@ -29,8 +29,7 @@ use crate::device::DeviceInfo;
 use crate::identity;
 use crate::keyring::{KvSpaceKeyring, SPACE_KEYS};
 use crate::local::LocalKv;
-use crate::records::upgrade::Source;
-use crate::records::{RecordHost, RecordSync, Records, StreamKey};
+use crate::records::{RecordHost, RecordSync, Records};
 use crate::rt;
 
 /// The synced vanish ledger object (`src/vanish.odin`).
@@ -473,58 +472,10 @@ impl Inner {
             bail!("Logout in progress");
         }
         let keys = identity::load(&*self.kv).ok_or_else(|| anyhow!("no key"))?;
-        self.upgrade(&keys).await?;
         self.state.lock().all_dirty = true;
         let session = Arc::new(self.new_session(keys)?);
         self.begin(session.clone()).await;
         Ok(session)
-    }
-
-    /// What the old sync left here becomes records ([`crate::records::upgrade`]).
-    async fn upgrade(&self, keys: &Keys) -> Result<()> {
-        let records = &self.records;
-        let spaces: Vec<StreamKey> = self
-            .keyring
-            .all()
-            .map_err(|e| anyhow!("{e}"))?
-            .iter()
-            .filter_map(|(id, entry)| StreamKey::space(id, &entry.key, "").ok())
-            .collect();
-        let progress = |done: usize, total: usize| {
-            self.emit_detail(Some(format!(
-                "Updating what this device holds · {} of {}",
-                roostr_core::sync_status::count(done as u64),
-                roostr_core::sync_status::count(total as u64)
-            )));
-        };
-        let upgraded = async {
-            if records.upgrade_due(Source::Replica).await? {
-                records
-                    .upgrade(Source::Replica, &*self.store, &self.engine, keys, &spaces, progress)
-                    .await?;
-            }
-            #[cfg(target_family = "wasm")]
-            if records.upgrade_due(Source::Svelte).await? {
-                use roostr_replica_store::svelte_import::{SVELTE_DB, SvelteVault};
-                let vault = SvelteVault::open(SVELTE_DB, &self.engine, keys.pubkey(), &keys.author_id()).await;
-                match vault {
-                    Ok(Some(vault)) => {
-                        records
-                            .upgrade(Source::Svelte, &vault, &self.engine, keys, &spaces, progress)
-                            .await?
-                    }
-                    Ok(None) => records.upgrade_settled(Source::Svelte).await?,
-                    // Never keeps this app's own vault shut: tried again on the next start.
-                    Err(error) => log::warn!("[replica] the earlier app's vault is not readable: {error}"),
-                }
-            }
-            anyhow::Ok(())
-        }
-        .await;
-        if self.state.lock().status.detail.is_some() {
-            self.emit_detail(None);
-        }
-        upgraded
     }
 
     #[allow(clippy::arc_with_non_send_sync)]
@@ -593,7 +544,6 @@ impl Inner {
                     "Unpublished changes remain on this device. Connect to a relay or explicitly export them before logging out."
                 );
             }
-            self.refuse_losing_old().await?;
             self.stop();
             self.store.clear().await?;
             for key in [SPACE_KEYS, PROFILE] {
@@ -612,29 +562,6 @@ impl Inner {
         .await;
         self.state.lock().logging_out = false;
         result
-    }
-
-    /// Fails while this device has the only copy of something from before
-    /// records (`records/upgrade.rs`).
-    async fn refuse_losing_old(self: &Arc<Self>) -> Result<()> {
-        let mut only = self.records.only_here().await?;
-        if only.is_empty() {
-            return Ok(());
-        }
-        let gone = Host(Arc::downgrade(self)).vanished(only.clone()).await?;
-        only.retain(|id| !gone.contains(id));
-        let Some(first) = only.first() else {
-            return Ok(());
-        };
-        let view = self.records.view(first).await?;
-        let name = view.as_ref().map(|view| fstr(view, "name")).filter(|name| !name.is_empty()).unwrap_or(first);
-        let rest = match only.len() - 1 {
-            0 => String::new(),
-            n => format!(" and {n} more"),
-        };
-        bail!(
-            "Unpublished changes remain on this device: no relay has “{name}”{rest}, written before an update. Logging out would erase the only copy."
-        );
     }
 
     // ---------------------------------------------------------------- states
@@ -677,22 +604,6 @@ impl Inner {
             st.dirty.extend(ids);
         }
         rebuilt
-    }
-
-    /// Shows `detail` as what the replica is doing before its sync runs
-    /// (a backfill's detail, which the boot screen shows), or clears it.
-    fn emit_detail(&self, detail: Option<String>) {
-        let next = {
-            let mut st = self.state.lock();
-            st.status.phase = if detail.is_some() {
-                SyncPhase::Backfill
-            } else {
-                SyncPhase::Idle
-            };
-            st.status.detail = detail;
-            st.status.clone()
-        };
-        self.emit(BackendEvent::Status(next));
     }
 
     /// Every record's view is the state; states of objects without a record go.
@@ -1735,22 +1646,6 @@ impl RecordHost for Host {
         let st = inner.state.lock();
         let space = st.states.get(object_id).map(|s| space_of_state(s))?;
         st.shared_spaces.contains(&space).then_some(space)
-    }
-
-    fn vanished(&self, ids: Vec<String>) -> BoxFuture<Result<HashSet<String>>> {
-        let inner = self.0.upgrade();
-        Box::pin(async move {
-            let inner = inner.ok_or_else(|| anyhow!("the replica stopped"))?;
-            let ledger = inner.records.view(VANISH_LOG_ID).await?;
-            let mut candidates = Vec::with_capacity(ids.len());
-            for id in ids {
-                let view = inner.records.view(&id).await?;
-                let channel = view.map(|view| space_of_state(&view)).unwrap_or_default();
-                candidates.push(VanishCandidate { id, channel });
-            }
-            let gone = inner.engine.vanished(ledger.as_ref(), &candidates).await?;
-            Ok(gone.into_iter().map(|entry| entry.object_id).collect())
-        })
     }
 
     fn on_status(&self, status: SyncStatus) {

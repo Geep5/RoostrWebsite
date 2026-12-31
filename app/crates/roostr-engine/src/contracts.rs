@@ -26,9 +26,6 @@ pub struct Change {
     /// Snapshot state (`{id, typeKey, fields, content, blocks, deleted, createdAt, updatedAt}`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<Value>,
-    /// Old sync: hex hash of the base it was made on. Not encoded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub b: Option<String>,
 }
 
 /// One operation (`OpJSON`, the `glon.Operation` oneof). An operation this

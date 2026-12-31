@@ -6,7 +6,6 @@
 mod record_world;
 mod support;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -20,7 +19,7 @@ use roostr_nostr::Keys;
 use roostr_replica::local::{FileLocalKv, LocalKv};
 use roostr_replica::{RELAYS, ReplicaBackend, ReplicaParts};
 use roostr_replica_store::{
-    JournalItem, LegacyObject, LegacyStore, RecordBatch, RecordStore, SqliteStore, Store, StoreError, StoreFuture,
+    JournalItem, RecordBatch, RecordStore, SqliteStore, Store, StoreError, StoreFuture,
 };
 use serde_json::json;
 use support::eventually;
@@ -53,21 +52,6 @@ impl RecordStore for FlakyStore {
     }
     fn record_meta(&self, key: String) -> StoreFuture<'_, Option<String>> {
         self.inner.record_meta(key)
-    }
-}
-
-impl LegacyStore for FlakyStore {
-    fn legacy_objects(&self) -> StoreFuture<'_, Vec<String>> {
-        self.inner.legacy_objects()
-    }
-    fn legacy_object(&self, object_id: String) -> StoreFuture<'_, LegacyObject> {
-        self.inner.legacy_object(object_id)
-    }
-    fn legacy_unsent(&self) -> StoreFuture<'_, HashSet<String>> {
-        self.inner.legacy_unsent()
-    }
-    fn drop_legacy(&self) -> StoreFuture<'_, ()> {
-        self.inner.drop_legacy()
     }
 }
 

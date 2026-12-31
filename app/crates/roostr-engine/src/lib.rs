@@ -32,12 +32,12 @@ mod contracts;
 pub mod deflate;
 mod error;
 mod mutation;
+mod patch;
 pub mod pack;
 mod query;
 pub mod record;
 mod record_decode;
 mod serving;
-mod upgrade;
 mod values;
 
 #[cfg(not(target_family = "wasm"))]
@@ -52,7 +52,6 @@ pub use error::EngineError;
 pub use mutation::{MutationPlan, MutationRequest, MutationResponse};
 pub use query::{QueryResult, QueryUpdate};
 pub use serving::{Serving, ServingInputs};
-pub use upgrade::{Classification, StateInputs};
 pub use values::{pack_core_value_maps, unpack_core_value_maps};
 #[cfg(target_family = "wasm")]
 pub use web::WebSource;
