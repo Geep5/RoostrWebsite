@@ -4,12 +4,13 @@ use nsh_base::rich_editor::model::{Attrs, Node};
 use nsh_base::rich_editor::state::TextSelection;
 use nsh_core::prelude::*;
 use roostr_core::create::{creatable_types, from_type};
-use roostr_core::types::{Fields, Value};
+use roostr_core::pages::{Kind, kind_of};
+use roostr_core::types::{Fields, Object, Value};
 use roostr_page::{Page, diff, insert, read as read_doc, schema};
 use serde_json::json;
 
 use crate::editor::{Paper, is_open, write};
-use crate::live::{act, read};
+use crate::live::{act, peek, read};
 use crate::props::{Pick, picks};
 
 /// The types something can become.
@@ -105,6 +106,53 @@ pub(crate) fn block(paper: &Paper, at: usize, kind: String) {
     });
 }
 
+/// Whether lines of this page can go into the object `id`: another page of the same space.
+pub(crate) fn takes_lines(paper: &Paper, id: &str) -> bool {
+    let space = paper.space();
+    // What it is, from the list: the object itself may not be loaded. A tool's page may be locked.
+    let found = peek(|s| {
+        let there = s.store.summary(id)?;
+        let of = Object { type_key: there.type_key.clone(), ..Object::default() };
+        let page = matches!(kind_of(&of), Kind::Document { .. }) && there.type_key != "tool";
+        Some(page && (there.channel_id == space || there.channel_id.is_empty()))
+    });
+    id != &*paper.id && found == Some(true)
+}
+
+/// Puts the blocks starting at `blocks` at the end of the object `id`, and takes them away here
+/// once they are there, unless they are only copied.
+pub(crate) fn send(paper: &Paper, blocks: &[usize], id: String, copies: bool) {
+    let doc = paper.session.state().doc().clone();
+    let blocks: Vec<(usize, Node)> = blocks.iter().filter_map(|at| Some((*at, doc.node_at(*at)?))).collect();
+    let paper = paper.clone();
+    Owner::detached().run(|| {
+        spawn(async move {
+            let page = page_from(blocks.iter().map(|(_, block)| block.clone()).collect());
+            for op in diff(&Page::default(), &page) {
+                if let Err(why) = act(|s| write(&id, op, s)).await {
+                    act(|s| s.store.refresh_all());
+                    return say(&paper, format!("Not all of the lines went into the object, so they stay here too: {why:#}"));
+                }
+            }
+            act(|s| s.store.refresh_all());
+            if copies {
+                return;
+            }
+            let starts: Vec<usize> = blocks.iter().map(|(at, _)| *at).collect();
+            let gone = is_open(&paper.session)
+                && paper.change(|tr| {
+                    let same = |(at, was): &(usize, Node)| {
+                        tr.doc().node_at(*at).is_some_and(|now| now.node_size() == was.node_size() && now.text_content() == was.text_content())
+                    };
+                    blocks.iter().all(same) && insert::remove(tr, &starts)
+                });
+            if !gone {
+                say(&paper, "The lines are in the object now, but the page changed meanwhile, so they stay here too.".to_owned());
+            }
+        })
+    });
+}
+
 /// How much of a text an object's name takes.
 const NAME: usize = 120;
 
@@ -122,6 +170,10 @@ fn page_of(block: &Node, first: usize) -> Page {
         0 => vec![block.clone()],
         _ => (first..block.child_count()).map(|i| block.child(i).clone()).collect(),
     };
+    page_from(nodes)
+}
+
+fn page_from(nodes: Vec<Node>) -> Page {
     if nodes.is_empty() {
         return Page::default();
     }

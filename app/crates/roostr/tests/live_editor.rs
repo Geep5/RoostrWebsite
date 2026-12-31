@@ -173,6 +173,100 @@ fn the_blocks_of_a_page_are_worked_on() {
         dictionary(&mut page);
         presses(&mut page, &friend);
     }));
+    boxes(&store, &space);
+}
+
+/// Boxes dragged from beside the text, and lines carried as copies or into another object.
+fn boxes(store: &Store, space: &Value) {
+    let id = store.make(space, "Box test (throwaway)", "page", json!({}));
+    let other = store.make(space, "Box shelf (throwaway)", "note", json!({}));
+    for text in ["Hens", "Eggs", "Feed", "Water"] {
+        store.mutate(json!({ "action": "block_add", "object_id": id, "target_id": "", "position": 0,
+            "block": { "id": text, "content": { "text": { "text": text, "style": 0 } } } }));
+    }
+    store.with(&[&id, &other], AssertUnwindSafe(|| {
+        let mut page = Page { app: store::app(&id), store, id: id.clone() };
+        page.app.wait_for_within("Water", Duration::from_secs(20)).unwrap();
+        page.app.wait(Duration::from_millis(500)).unwrap();
+        // Up from under the page, over the last two lines. The box shows while it is dragged.
+        let up = |page: &mut Page, text: &str, by: f32| {
+            page.app.hover(text).unwrap();
+            page.app.wait(Duration::from_millis(200)).unwrap();
+            let strip = page.app.screen().layout("label:Under the page").unwrap().unwrap().bounds;
+            let line = page.app.screen().layout("label:Block").unwrap().unwrap().bounds;
+            let from = strip.origin.y.0 + strip.size.height.0 / 2.0;
+            let to = Point::new(px(by), px(line.origin.y.0 + line.size.height.0 / 2.0 - from));
+            page.app.drag_and_hold("label:Under the page", to, DragOptions::default()).unwrap();
+            page.app.wait(Duration::from_millis(100)).unwrap();
+            assert!(page.app.screen().layout("label:Selection box").unwrap().is_some());
+            page.app.drop_held().unwrap();
+            page.app.wait(Duration::from_millis(100)).unwrap();
+            assert!(page.app.screen().layout("label:Selection box").unwrap().is_none());
+        };
+        let picked = |page: &mut Page, want: &str| {
+            page.app.press_keys(&["mod+c"]).unwrap();
+            assert_eq!(page.app.screen().clipboard(), Some(want));
+        };
+        up(&mut page, "Feed", 40.0);
+        picked(&mut page, "Feed\nWater");
+        // With Option what it touches is let go, with Shift more is picked.
+        page.app.hold_keys("alt", true).unwrap();
+        up(&mut page, "Water", 40.0);
+        page.app.hold_keys("alt", false).unwrap();
+        picked(&mut page, "Feed");
+        page.app.hold_keys("shift", true).unwrap();
+        up(&mut page, "Water", 40.0);
+        page.app.hold_keys("shift", false).unwrap();
+        picked(&mut page, "Feed\nWater");
+        // The keyboard goes on from there: a line more, and back.
+        page.app.press_keys(&["shift+up"]).unwrap();
+        picked(&mut page, "Eggs\nFeed\nWater");
+        page.app.press_keys(&["shift+down", "escape"]).unwrap();
+        // From inside a line: to its end, then the line, then the next.
+        page.app.press("Eggs").unwrap();
+        page.app.press_keys(&["home", "right", "shift+down"]).unwrap();
+        picked(&mut page, "ggs");
+        page.app.press_keys(&["shift+down"]).unwrap();
+        picked(&mut page, "Eggs");
+        page.app.press_keys(&["shift+down"]).unwrap();
+        picked(&mut page, "Eggs\nFeed");
+        page.app.press("Hens").unwrap();
+        page.app.press_keys(&["mod+a"]).unwrap();
+        picked(&mut page, "Hens");
+        page.app.press_keys(&["mod+a"]).unwrap();
+        picked(&mut page, "Hens\nEggs\nFeed\nWater");
+        page.app.press_keys(&["escape"]).unwrap();
+        // Carried with Option, a copy goes and it stays.
+        page.app.hold_keys("alt", true).unwrap();
+        page.carry("Hens", 20.0, 400.0);
+        page.app.hold_keys("alt", false).unwrap();
+        page.saved("Hens, Eggs, Feed, Water, Hens");
+        page.app.press_keys(&["mod+z"]).unwrap();
+        page.saved("Hens, Eggs, Feed, Water");
+        // Onto the middle of a link: into that object, after what it has.
+        store.mutate(json!({ "action": "block_add", "object_id": other, "target_id": "", "position": 0,
+            "block": { "id": "had", "content": { "text": { "text": "Had", "style": 0 } } } }));
+        store.mutate(json!({ "action": "block_add", "object_id": id, "target_id": "", "position": 0,
+            "block": { "id": "link", "content": { "custom": { "contentType": "link", "meta": { "target": other } } } } }));
+        let link = "role:link >> text:Box shelf (throwaway)";
+        page.app.wait_for_within(link, Duration::from_secs(20)).unwrap();
+        page.app.wait(Duration::from_millis(500)).unwrap();
+        page.app.hold_keys("cmd", true).unwrap();
+        page.app.press("Hens").unwrap();
+        page.app.press("Feed").unwrap();
+        page.app.hold_keys("cmd", false).unwrap();
+        page.app.hover("Hens").unwrap();
+        page.app.wait(Duration::from_millis(200)).unwrap();
+        let middle = |page: &Page, what: &str| {
+            let b = page.app.screen().layout(what).unwrap().unwrap().bounds;
+            b.origin.y.0 + b.size.height.0 / 2.0
+        };
+        let down = middle(&page, link) - middle(&page, "label:Block");
+        page.app.drag("label:Block", Point::new(px(80.0), px(down)), DragOptions::default()).unwrap();
+        page.saved("Eggs, Water, <link>");
+        let there = store.call(&format!("/api/objects/{other}"), None);
+        assert_eq!(drawn(there["blocks"].as_array().unwrap()), "Had, Hens, Feed");
+    }));
 }
 
 fn columns(page: &mut Page) {

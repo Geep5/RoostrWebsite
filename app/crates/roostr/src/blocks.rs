@@ -467,6 +467,12 @@ fn drawn(held: &[Block]) -> Drawn {
     }
 }
 
+/// The object a block's `body` links to, when it is such a link.
+pub(crate) fn linked(body: &Node) -> Option<String> {
+    let custom = body.attrs().get("blocks")?.pointer("/0/content/custom")?;
+    (custom["contentType"] == "link").then(|| custom["meta"]["target"].as_str().map(str::to_owned))?
+}
+
 /// What the sealed `node` holds says of itself.
 pub(crate) fn meta_of(node: &Node) -> Meta {
     let meta = node.attrs().get("blocks").and_then(|b| b.pointer("/0/content/custom/meta"));

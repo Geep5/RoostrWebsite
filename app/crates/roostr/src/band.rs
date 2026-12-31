@@ -197,21 +197,25 @@ impl Band {
         view().absolute().left_0().right_0().bottom_0().top(px(head)).overflow_hidden().pointer_events(PointerEvents::None).child(
             dynamic(move || {
                 let b = drawn.get()?;
-                Some(
-                    view()
-                        .absolute()
-                        .left(b.origin.x)
-                        .top(px(b.origin.y.0 - head))
-                        .w(b.size.width)
-                        .h(b.size.height)
-                        .rounded(px(2.0))
-                        .border_1()
-                        .border_color(|| theme().primary)
-                        .bg(|| theme().primary.opacity(0.12)),
-                )
+                Some(boxed(Bounds { origin: point(b.origin.x, px(b.origin.y.0 - head)), size: b.size }))
             }),
         )
     }
+}
+
+/// A box dragged over things, at `b` in the view it is in.
+pub(crate) fn boxed(b: Bounds<Points>) -> View {
+    view()
+        .absolute()
+        .left(b.origin.x)
+        .top(b.origin.y)
+        .w(b.size.width)
+        .h(b.size.height)
+        .rounded(px(2.0))
+        .border_1()
+        .border_color(|| theme().primary)
+        .bg(|| theme().primary.opacity(0.12))
+        .pointer_events(PointerEvents::None)
 }
 
 #[cfg(test)]

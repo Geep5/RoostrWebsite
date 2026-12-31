@@ -100,7 +100,31 @@ pub fn carry(tr: &mut Transaction, blocks: &[usize], to: usize, side: Side) -> b
         }
     }
     let to = tr.mapping.slice_from(done).map(to, 1);
-    let nodes: Vec<Node> = nodes.into_iter().map(|(_, node)| node).collect();
+    land(tr, nodes.into_iter().map(|(_, node)| node).collect(), to, side)
+}
+
+/// Puts copies of the blocks starting at `blocks` at the `side` of the one starting at `to`.
+pub fn copy(tr: &mut Transaction, blocks: &[usize], to: usize, side: Side) -> bool {
+    let nodes: Vec<Node> = blocks.iter().filter_map(|at| Some(anew(&tr.doc().node_at(*at)?))).collect();
+    !nodes.is_empty() && takes(tr.doc(), to, side) && land(tr, nodes, to, side)
+}
+
+/// `node` without the ids of what it was copied from; it gets its own when the page is saved.
+fn anew(node: &Node) -> Node {
+    if node.is_text() || node.is_textblock() {
+        return node.clone();
+    }
+    let mut attrs = node.attrs().clone();
+    for name in ["id", "column", "columns", "rows"] {
+        if let Some(id) = attrs.get_mut(name) {
+            *id = json!("");
+        }
+    }
+    make(node.ty().name(), attrs, node.content().iter().map(anew).collect())
+}
+
+/// Puts `nodes` there and leaves them picked, or the caret in the only one.
+fn land(tr: &mut Transaction, nodes: Vec<Node>, to: usize, side: Side) -> bool {
     let many = nodes.len() > 1;
     let text = nodes[0].child(0).is_textblock();
     let sizes: Vec<usize> = nodes.iter().map(Node::node_size).collect();

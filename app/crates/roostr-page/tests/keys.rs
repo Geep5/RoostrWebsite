@@ -5,8 +5,8 @@ use std::sync::Arc;
 use nsh_base::rich_editor::model::Node;
 use nsh_base::rich_editor::state::{EditorState, EditorStateConfig, KeyEvent, TextSelection, Transaction};
 use roostr_core::types::{Block, BlockContent, CustomContent, TextContent, style};
-use roostr_page::columns::{Side, carry};
-use roostr_page::{insert, keys, schema, to_doc};
+use roostr_page::columns::{Side, carry, copy};
+use roostr_page::{insert, keys, picks, schema, to_doc};
 
 const KINDS: [(&str, u32); 9] = [
     ("p", style::PARAGRAPH),
@@ -142,6 +142,10 @@ fn enter_in_a_toggle_goes_inside_when_open_and_below_when_closed() {
     key("> open|\n  p kid", "Enter", "> open\n  p |\n  p kid");
     key("p x\n> shut|\n  p kid", "Enter", "p x\n> shut\n  p kid\np |");
     key("> open\n  p |", "Enter", "> open\np |");
+    // From a toggle in a toggle one at a time, and from between two lines too.
+    key("> open\n  > in\n    p |", "Enter", "> open\n  > in\n  p |");
+    key("> open\n  > in\n  p |", "Enter", "> open\n  > in\np |");
+    key("> open\n  p a\n  p |\n  p b", "Enter", "> open\n  p a\n  p b\np |");
 }
 
 #[test]
@@ -234,4 +238,70 @@ fn lines_of_one_column_never_join_those_of_another() {
         assert_eq!(pressed.doc().child(0), state.doc().child(0), "{key} in {text}");
         assert!(pressed.doc().text_content().contains("leftright"));
     }
+}
+
+/// The texts of the picked blocks, those under them left out.
+fn lit(state: &EditorState) -> String {
+    let text = |at: &usize| state.doc().node_at(*at).unwrap().child(0).text_content();
+    picks::picked(state).iter().map(text).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn shift_and_an_arrow_picks_whole_lines_and_goes_back() {
+    let mut now = page("p a\n> shut\n  p kid\np b|\np c\np d");
+    for (key, want) in [
+        ("ArrowDown", "b"),
+        ("ArrowDown", "b c"),
+        ("ArrowDown", "b c d"),
+        ("ArrowDown", "b c d"),
+        ("ArrowUp", "b c"),
+        ("ArrowUp", "b"),
+        // Past where it began, and over what a closed toggle hides.
+        ("ArrowUp", "shut b"),
+        ("ArrowUp", "a shut b"),
+        ("ArrowDown", "shut b"),
+    ] {
+        now = press(&now, key, true);
+        assert_eq!(lit(&now), want, "{key}");
+    }
+    // In an open one the lines are picked each; its own line takes them all.
+    let mut now = press(&page("> open\n  p a\n  p |b\np c"), "ArrowUp", true);
+    assert_eq!(lit(&now), "b");
+    now = press(&now, "ArrowUp", true);
+    now = press(&now, "ArrowUp", true);
+    assert_eq!(lit(&now), "open");
+    now = press(&now, "ArrowDown", true);
+    assert_eq!(lit(&now), "a b");
+    // Inside its text a line is not picked yet.
+    assert_eq!(lit(&press(&page("p a|b\np c"), "ArrowDown", true)), "");
+}
+
+#[test]
+fn command_a_takes_the_line_then_the_page() {
+    let all = |state: &EditorState| {
+        let mut event = KeyEvent::new("a");
+        (event.mod_key, event.meta) = (true, true);
+        let mut sent = None;
+        assert!(state.plugins().iter().any(|p| p.handle_key_down(state, &event, &mut |tr| sent = Some(tr))));
+        state.apply(sent.unwrap()).unwrap()
+    };
+    let line = all(&page("p a\n- b|c\n  p kid\np d"));
+    assert_eq!(line.doc().text_between(line.selection().from(), line.selection().to(), None, None), "bc");
+    let whole = all(&line);
+    assert_eq!(lit(&whole), "a bc d");
+    assert_eq!(lit(&all(&whole)), "a bc d");
+    // An empty line has nothing to take first.
+    assert_eq!(lit(&all(&page("p a\np |"))), "a ");
+}
+
+#[test]
+fn copies_go_where_they_are_dropped_and_have_no_ids_yet() {
+    let state = page("p a|\n> b\n  p kid\np c");
+    let blocks = picks::all(state.doc());
+    let mut tr = state.tr();
+    assert!(copy(&mut tr, &blocks[1..2], blocks[0], Side::Above));
+    let state = state.apply(tr).unwrap();
+    assert_eq!(show(&state).replace('|', ""), "> b\n  p kid\np a\n> b\n  p kid\np c");
+    let ids: Vec<String> = picks::all(state.doc()).iter().map(|at| state.doc().node_at(*at).unwrap().attrs()["id"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(ids, ["", "", "b0", "b1", "b2", "b3"]);
 }

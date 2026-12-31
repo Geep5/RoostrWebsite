@@ -2,26 +2,29 @@
 //! pasting, deleting and typing work on it as on any other.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use nsh_base::rich_editor::model::{Fragment, Node, ResolvedPos, Slice};
 use nsh_base::rich_editor::state::{
     CustomBookmark, CustomSelection, Decoration, DecorationSet, EditorState, KeyEvent, Plugin, PluginSpec, Selection,
     SelectionBookmark, SelectionRange, TextSelection, Transaction,
 };
+use nsh_base::rich_editor::tables::is_in_table;
 use nsh_base::rich_editor::transform::Mappable;
 use roostr_core::types::style;
 use serde_json::{Value, json};
 
 use crate::columns::topmost;
 use crate::insert::remove;
-use crate::keys::{TEXT, blank, fresh, line};
+use crate::keys::{IsOpen, TEXT, blank, fresh, line};
 
 /// The picked blocks, by where they start, from the top of the page down.
 #[derive(Clone, Debug)]
 pub struct Picked {
     starts: Vec<usize>,
     ranges: Vec<SelectionRange>,
+    /// It grows from its top: that is what is kept in sight.
+    up: bool,
 }
 
 impl Picked {
@@ -33,7 +36,7 @@ impl Picked {
             Some(SelectionRange::new(doc.resolve(*at).ok()?, doc.resolve(end).ok()?))
         };
         let ranges: Vec<SelectionRange> = starts.iter().filter_map(range).collect();
-        (!ranges.is_empty()).then(|| Selection::custom(Arc::new(Picked { starts, ranges })))
+        (!ranges.is_empty()).then(|| Selection::custom(Arc::new(Picked { starts, ranges, up: false })))
     }
 
     pub fn of(selection: &Selection) -> Option<&Picked> {
@@ -87,6 +90,20 @@ pub fn all(doc: &Node) -> Vec<usize> {
     starts
 }
 
+/// The blocks that show: those in a closed toggle do not.
+fn seen(doc: &Node, is_open: &IsOpen) -> Vec<usize> {
+    let mut starts = Vec::new();
+    doc.descendants(&mut |node, pos, _, _| {
+        if node.ty().name() != "block" {
+            return matches!(node.ty().name(), "row" | "column");
+        }
+        starts.push(pos);
+        let toggle = node.child(0).attrs().get("style") == Some(&json!(style::TOGGLE));
+        !toggle || is_open(node.attrs().get("id").and_then(Value::as_str).unwrap_or(""))
+    });
+    starts
+}
+
 /// The blocks from the one starting at `a` to the one starting at `b`.
 pub fn between(doc: &Node, a: usize, b: usize) -> Vec<usize> {
     let (from, to) = (a.min(b), a.max(b));
@@ -101,11 +118,11 @@ impl CustomSelection for Picked {
     }
 
     fn anchor(&self) -> &ResolvedPos {
-        &self.ranges[0].from
+        if self.up { &self.ranges[self.ranges.len() - 1].to } else { &self.ranges[0].from }
     }
 
     fn head(&self) -> &ResolvedPos {
-        &self.ranges[self.ranges.len() - 1].to
+        if self.up { &self.ranges[0].from } else { &self.ranges[self.ranges.len() - 1].to }
     }
 
     fn ranges(&self) -> &[SelectionRange] {
@@ -184,22 +201,122 @@ impl CustomBookmark for Marks {
     }
 }
 
-/// Draws the picked blocks, and lets them go with Escape.
-pub(crate) fn plugin() -> Plugin {
-    Arc::new(Show)
+/// Draws the picked blocks, picks them with the keyboard, and lets them go with Escape.
+pub(crate) fn plugin(is_open: IsOpen) -> Plugin {
+    Arc::new(Show { is_open, trail: Mutex::default(), leaving: Mutex::default() })
 }
 
-struct Show;
+struct Show {
+    is_open: IsOpen,
+    trail: Mutex<Trail>,
+    /// Shift and an arrow (up or not) went to the editor with the caret inside a line.
+    leaving: Mutex<Option<bool>>,
+}
+
+/// What Shift and the arrows picked, step by step: the other way goes back.
+#[derive(Default)]
+struct Trail {
+    /// The page's size and the blocks it left picked; with others, it starts anew.
+    last: (usize, Vec<usize>),
+    up: bool,
+    before: Vec<Vec<usize>>,
+}
+
+impl Trail {
+    /// The blocks picked after one more step.
+    fn step(&mut self, doc: &Node, now: Vec<usize>, up: bool, is_open: &IsOpen) -> Option<Vec<usize>> {
+        let size = doc.content().size();
+        if self.last.0 != size || self.last.1 != now {
+            *self = Trail { up, ..Trail::default() };
+        }
+        let next = match self.before.pop_if(|_| self.up != up) {
+            Some(before) => before,
+            None => {
+                self.up = up;
+                let (first, last) = (*now.first()?, *now.last()?);
+                let end = last + doc.node_at(last)?.node_size();
+                let mut near = seen(doc, is_open).into_iter();
+                let one = if up { near.take_while(|at| *at < first).last() } else { near.find(|at| *at >= end) }?;
+                let all: Vec<usize> = now.iter().copied().chain([one]).collect();
+                self.before.push(now);
+                topmost(doc, &all)
+            }
+        };
+        self.last = (size, next.clone());
+        Some(next)
+    }
+}
+
+/// The one line a text selection is in, as the ends of its text.
+fn line_of(selection: &Selection) -> Option<(usize, usize)> {
+    let (from, to) = (selection.resolved_from(), selection.resolved_to());
+    let start = from.start(from.depth);
+    let same = from.parent().is_textblock() && from.depth == to.depth && start == to.start(to.depth);
+    same.then(|| (start, start + from.parent().content().size()))
+}
+
+impl Show {
+    /// Shift with an arrow picks whole blocks: from a line's end on, and one more each time.
+    fn extend(&self, state: &EditorState, up: bool, dispatch: &mut dyn FnMut(Transaction)) -> bool {
+        let now = picked(state);
+        let mut tr = state.tr();
+        if now.is_empty() {
+            let Some((start, end)) = line_of(state.selection()).filter(|_| !is_in_table(state)) else { return false };
+            if state.selection().head() != if up { start } else { end } {
+                *self.leaving.lock().expect("no panic holds this") = Some(up);
+                return false;
+            }
+            let Some(one) = Picked::new(tr.doc(), &[start - TEXT]) else { return false };
+            tr.set_selection(one);
+        } else {
+            let mut trail = self.trail.lock().expect("no panic holds this");
+            let Some(next) = trail.step(state.doc(), now, up, &self.is_open) else { return true };
+            let grown = Picked::new(tr.doc(), &next);
+            let Some(grown) = grown.as_ref().and_then(Picked::of) else { return true };
+            tr.set_selection(Selection::custom(Arc::new(Picked { up: trail.up, ..grown.clone() })));
+        }
+        tr.scroll_into_view();
+        dispatch(tr);
+        true
+    }
+}
+
+/// All of the line's text, and when it is selected already, or there is none, the whole page.
+fn everything(state: &EditorState, dispatch: &mut dyn FnMut(Transaction)) -> bool {
+    let mut tr = state.tr();
+    let selection = state.selection();
+    if picked(state).is_empty() {
+        if is_in_table(state) {
+            return false;
+        }
+        if let Some((start, end)) = line_of(selection).filter(|line| *line != (selection.from(), selection.to())) {
+            let text = TextSelection::create(tr.doc(), start, Some(end));
+            tr.set_selection(text);
+            dispatch(tr);
+            return true;
+        }
+    }
+    let Some(page) = Picked::new(tr.doc(), &all(state.doc())) else { return false };
+    tr.set_selection(page);
+    dispatch(tr);
+    true
+}
 
 impl PluginSpec for Show {
     fn handle_key_down(&self, state: &EditorState, event: &KeyEvent, dispatch: &mut dyn FnMut(Transaction)) -> bool {
+        *self.leaving.lock().expect("no panic holds this") = None;
+        let held = (event.mod_key, event.ctrl || event.alt, event.shift);
+        match (event.key.as_str(), held) {
+            ("ArrowUp", (false, false, true)) => return self.extend(state, true, dispatch),
+            ("ArrowDown", (false, false, true)) => return self.extend(state, false, dispatch),
+            ("a", (true, _, false)) if !event.alt => return everything(state, dispatch),
+            _ => {}
+        }
         let starts = picked(state);
         let Some(last) = starts.last() else { return false };
         match event.key.as_str() {
             "Escape" => {
-                let mut tr = pick(state, &[]);
-                tr.scroll_into_view();
-                dispatch(tr);
+                dispatch(pick(state, &[]));
                 true
             }
             // A line to write on, under what is picked.
@@ -215,6 +332,21 @@ impl PluginSpec for Show {
             }
             _ => false,
         }
+    }
+
+    /// Shift with an arrow stops at the line's own end first; the next press picks the line.
+    fn append_transaction(&self, trs: &[Transaction], old: &EditorState, new: &EditorState) -> Option<Transaction> {
+        let up = self.leaving.lock().expect("no panic holds this").take()?;
+        let (start, end) = line_of(old.selection())?;
+        let anchor = old.selection().anchor();
+        let went = !(start..=end).contains(&new.selection().head());
+        if !went || new.selection().anchor() != anchor || trs.iter().any(|tr| tr.doc_changed()) {
+            return None;
+        }
+        let mut tr = new.tr();
+        let rest = TextSelection::create(tr.doc(), anchor, Some(if up { start } else { end }));
+        tr.set_selection(rest);
+        Some(tr)
     }
 
     fn decorations(&self, state: &EditorState) -> Option<DecorationSet> {

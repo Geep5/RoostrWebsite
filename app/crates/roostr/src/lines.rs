@@ -1,30 +1,32 @@
 //! Working on whole lines: a box dragged beside the text picks them, on a phone holding one
 //! does, and a bar there acts on what is picked.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use nsh_base::rich_editor::state::TextSelection;
-use nsh_base::rich_editor::view::EditorSession;
+use nsh_base::rich_editor::view::{EditorSession, RichEditor};
 use nsh_base::theme;
 use nsh_core::prelude::*;
+use nsh_core::keymap::Modifiers;
 use nsh_core::{TouchEvent, TouchPhase};
+use roostr_page::columns::topmost;
 use roostr_page::insert::{self, Change};
 use roostr_page::{clip, picks, to_doc};
 
 use crate::motion::button;
 use crate::editor::{Paper, is_open};
-use crate::handle::{Menu, Side, revisions};
+use crate::band::boxed;
+use crate::handle::{Menu, Side, glide, picks_by_key, revisions, shift};
 use crate::links::block_at;
 use crate::live::computed;
-use crate::shell::touch;
+use crate::shell::{margin, touch};
 use crate::uploads;
 
-/// How wide the strips beside the text are. The left one ends where the handle begins.
-const LEFT: f32 = 20.0;
-const RIGHT: f32 = 44.0;
+/// How far the pointer goes before a press beside the text is a drag.
+const SLOP: f32 = 4.0;
 /// A finger held still this long on a line picks it.
 const HOLD: Duration = Duration::from_millis(450);
 /// How far a held finger may slip.
@@ -88,65 +90,129 @@ pub(crate) fn paste(paper: &Paper) {
 
 // ── The mouse ───────────────────────────────────────────────────────
 
-/// The strips beside and under the text: dragging from one picks the blocks it passes, pressing
-/// one puts the caret in the nearest line.
+/// A box being dragged from beside the text.
+#[derive(Clone, PartialEq)]
+struct Sweep {
+    /// Where it began, in the content: it stays there while the page scrolls.
+    from: Point<Points>,
+    /// The pointer, on the page.
+    to: Point<Points>,
+    keys: Modifiers,
+    /// The blocks picked before it.
+    before: Vec<usize>,
+}
+
+/// What is picked when a box touches `hit`: only that; with Shift that too; with Command what was
+/// picked is let go and the rest is picked; with Option it is let go.
+fn swept(before: &[usize], hit: Vec<usize>, keys: Modifiers) -> Vec<usize> {
+    let kept = |but: &[usize]| before.iter().copied().filter(|at| !but.contains(at)).collect::<Vec<_>>();
+    if keys.alt {
+        kept(&hit)
+    } else if keys.cmd || keys.ctrl {
+        let new = hit.iter().copied().filter(|at| !before.contains(at));
+        kept(&hit).into_iter().chain(new).collect()
+    } else if keys.shift {
+        before.iter().copied().chain(hit).collect()
+    } else {
+        hit
+    }
+}
+
+/// Picks what the box is over; says where it is, in the content.
+fn sweep(session: &EditorSession, box_: &Sweep) -> Option<Bounds<Points>> {
+    let (a, b) = (box_.from, box_.to + shift(session)?);
+    let origin = Point::new(px(a.x.0.min(b.x.0)), px(a.y.0.min(b.y.0)));
+    let area = Bounds::new(origin, Size::new(px((a.x.0 - b.x.0).abs()), px((a.y.0 - b.y.0).abs())));
+    let state = session.state();
+    let mut blocks = swept(&box_.before, passed(session, area), box_.keys);
+    blocks.sort_unstable();
+    blocks.dedup();
+    if picks::picked(&state) != topmost(state.doc(), &blocks) {
+        let _ = session.dispatch(picks::pick(&state, &blocks));
+    }
+    Some(area)
+}
+
+/// The strips beside and under the text: a box dragged from one picks the blocks it touches,
+/// pressing one puts the caret in the nearest line.
 ///
-/// `end` is where the page's last block ends: nothing until that is known, as what lies under the
-/// text would lie over it.
-pub(crate) fn margins(paper: Paper, end: Signal<Option<f32>>) -> impl IntoElement {
+/// `top` is how far down they begin, `end` where the page's last block ends: nothing until that is
+/// known, as what lies under the text would lie over it.
+pub(crate) fn margins(
+    paper: Paper,
+    top: Memo<f32>,
+    end: Signal<Option<f32>>,
+    scroller: ComponentRef<RichEditor>,
+) -> impl IntoElement {
     let revision = revisions(&paper.session, || {});
     let of = paper.session.clone();
     effect(move || {
         revision.get();
         measure(&of, end);
     });
+    let dragged = signal(None::<Sweep>);
+    let drawn = signal(None::<Bounds<Points>>);
+    let of = paper.session.clone();
+    let follow = Rc::new(move || drawn.set(dragged.with_untracked(|d| sweep(&of, d.as_ref()?))));
+    let again = follow.clone();
+    glide(scroller, move || dragged.with(|d| d.as_ref().map(|d| d.to.y.0)), move || again());
     let strip = move |paper: &Paper| {
-        let (band, press) = (paper.clone(), paper.clone());
-        let start = Rc::new(RefCell::new(None::<(Point<Points>, Vec<usize>)>));
-        let (from, over) = (start.clone(), start);
+        let (band, press, follow) = (paper.clone(), paper.clone(), follow.clone());
+        let stop = move || {
+            drawn.set(None);
+            let was = dragged.get_untracked();
+            dragged.set(None);
+            was
+        };
         view()
             .absolute()
+            // The press is its own: the editor would put the caret there, and what is picked gone.
+            .on_press_down(|_: &PressEvent| {})
+            .focusable(false)
+            .accessible(false)
             .claim_touches(TouchClaim::on_start())
             .keep_touches(true)
             .on_responder_move(move |e: &ResponderEvent| {
-                let mut start = from.borrow_mut();
-                let (origin, before) = start.get_or_insert_with(|| {
-                    let adds = e.modifiers.cmd || e.modifiers.ctrl || e.modifiers.shift;
-                    let before = if adds { picks::picked(&band.session.state()) } else { Vec::new() };
-                    (e.gesture.origin, before)
-                });
-                let blocks = passed(&band.session, *origin, e.page);
-                let state = band.session.state();
-                let all: Vec<usize> = before.iter().copied().chain(blocks).collect();
-                if picks::picked(&state) != all {
-                    let _ = band.session.dispatch(picks::pick(&state, &all));
-                }
+                let now = match dragged.get_untracked() {
+                    Some(d) => Sweep { to: e.page, keys: e.modifiers, ..d },
+                    None if e.gesture.delta.x.0.hypot(e.gesture.delta.y.0) < SLOP => return,
+                    None => {
+                        let Some(shift) = shift(&band.session) else { return };
+                        let before = picks::picked(&band.session.state());
+                        Sweep { from: e.gesture.origin + shift, to: e.page, keys: e.modifiers, before }
+                    }
+                };
+                dragged.set(Some(now));
+                follow();
             })
             .on_responder_release(move |e: &ResponderEvent| {
-                if over.borrow_mut().take().is_none() {
-                    beside(&press, e.page);
+                if stop().is_none() {
+                    beside(&press, e);
                 }
                 press.session.focus();
             })
+            .on_responder_terminate(move |_: &ResponderEvent| drop(stop()))
     };
     when(move || !touch(), move || {
+        let below = move || px(top.get());
         view()
             .absolute()
             .inset(px(0.0))
             .pointer_events(PointerEvents::BoxNone)
-            .child(strip(&paper).left(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(LEFT)).label("Left margin"))
-            .child(strip(&paper).right(px(0.0)).top(px(0.0)).bottom(px(0.0)).w(px(RIGHT)))
+            .child(strip(&paper).left(px(0.0)).top(below).bottom(px(0.0)).w(margin).label("Left margin"))
+            .child(strip(&paper).right(px(0.0)).top(below).bottom(px(0.0)).w(margin).label("Right margin"))
             .child(when(move || end.with(Option::is_some), {
-                let paper = paper.clone();
+                let (paper, strip) = (paper.clone(), strip.clone());
                 move || {
                     strip(&paper)
-                        .left(px(LEFT))
-                        .right(px(RIGHT))
+                        .left(margin)
+                        .right(margin)
                         .top(move || px(end.get().unwrap_or_default() + 2.0))
                         .bottom(px(0.0))
                         .label("Under the page")
                 }
             }))
+            .child(dynamic(move || drawn.get().map(|b| boxed(b).label("Selection box"))))
     })
 }
 
@@ -162,14 +228,14 @@ pub(crate) fn measure(session: &EditorSession, end: Signal<Option<f32>>) {
     }
 }
 
-/// The blocks in the box between two points of the page.
-fn passed(session: &EditorSession, a: Point<Points>, b: Point<Points>) -> Vec<usize> {
-    let (left, right) = (a.x.0.min(b.x.0), a.x.0.max(b.x.0));
-    let (top, bottom) = (a.y.0.min(b.y.0), a.y.0.max(b.y.0));
+/// The blocks the box touches, in the content.
+fn passed(session: &EditorSession, area: Bounds<Points>) -> Vec<usize> {
+    let (left, top) = (area.origin.x.0, area.origin.y.0);
+    let (right, bottom) = (left + area.size.width.0, top + area.size.height.0);
     let state = session.state();
     let over = |at: &usize| {
         // What a block itself is, without the blocks under it.
-        let Some(r) = session.page_node_rect(at + 1) else { return false };
+        let Some(r) = session.node_rect(at + 1) else { return false };
         let (x, y) = (r.origin.x.0, r.origin.y.0);
         r.size.height.0 > 0.0 && x < right && x + r.size.width.0 > left && y < bottom && y + r.size.height.0 > top
     };
@@ -177,9 +243,9 @@ fn passed(session: &EditorSession, a: Point<Points>, b: Point<Points>) -> Vec<us
 }
 
 /// The caret goes to the end of the line beside `page`; under the last line it goes to a new
-/// one, unless the last is empty.
-fn beside(paper: &Paper, page: Point<Points>) {
-    let session = &paper.session;
+/// one, unless the last is empty. With a key held the line is picked.
+fn beside(paper: &Paper, e: &ResponderEvent) {
+    let (session, page) = (&paper.session, e.page);
     let state = session.state();
     let doc = state.doc();
     let last = doc.content().size() - doc.child(doc.child_count() - 1).node_size();
@@ -203,13 +269,19 @@ fn beside(paper: &Paper, page: Point<Points>) {
         return;
     }
     let away = |at: &usize| {
-        let r = session.page_node_rect(at + 1)?;
+        let r = session.page_node_rect(at + 1).filter(|r| r.size.height.0 > 0.0)?;
         let (top, bottom) = (r.origin.y.0, r.origin.y.0 + r.size.height.0);
         let y = page.y.0;
-        Some((if y < top { top - y } else { (y - bottom).max(0.0) }, end_of(*at)?))
+        Some((if y < top { top - y } else { (y - bottom).max(0.0) }, *at))
     };
-    let near = lines.iter().filter_map(away).min_by(|a, b| a.0.total_cmp(&b.0));
-    if let Some((_, end)) = near {
+    let near = |takes: &dyn Fn(&usize) -> bool| {
+        let near = lines.iter().filter(|at| takes(at)).filter_map(away).min_by(|a, b| a.0.total_cmp(&b.0))?;
+        Some(near.1)
+    };
+    if near(&|_| true).is_some_and(|at| picks_by_key(session, at, e)) {
+        return;
+    }
+    if let Some(end) = near(&|at| end_of(*at).is_some()).and_then(end_of) {
         let mut tr = state.tr();
         let caret = TextSelection::create(tr.doc(), end, None);
         tr.set_selection(caret);
@@ -370,4 +442,22 @@ pub(crate) fn bar(paper: Paper, side: Side) -> impl IntoElement {
                     .child(does("Done", Rc::new(done))),
             )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_say_what_a_box_does_with_what_was_picked() {
+        let with = |f: fn(&mut Modifiers)| {
+            let mut keys = Modifiers::default();
+            f(&mut keys);
+            swept(&[1, 5], vec![5, 9], keys)
+        };
+        assert_eq!(with(|_| {}), [5, 9]);
+        assert_eq!(with(|k| k.shift = true), [1, 5, 5, 9]);
+        assert_eq!(with(|k| k.cmd = true), [1, 9]);
+        assert_eq!(with(|k| k.alt = true), [1]);
+    }
 }

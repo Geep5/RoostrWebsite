@@ -14,11 +14,12 @@ use nsh_base::rich_editor::view::{EditorSession, RichEditor, RichEditorApi, Sess
 use nsh_base::{input, theme};
 use nsh_core::prelude::*;
 use roostr_core::types::style;
-use roostr_page::columns::{self, carry};
+use roostr_page::columns::{self, carry, copy};
 use roostr_page::insert::{self, Paste};
 use roostr_page::{picks, schema};
 
 use crate::motion::button;
+use crate::blocks::linked;
 use crate::chat::panel;
 use crate::editor::{Paper, change};
 use crate::into;
@@ -53,14 +54,18 @@ struct Carried {
     blocks: Vec<usize>,
     /// The pointer, on the page.
     pointer: Point<Points>,
+    /// They stay where they are, and copies of them go.
+    copies: bool,
     target: Option<Target>,
 }
 
 /// Where something let go now would go: at a side of the block starting at `at`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Target {
     pub at: usize,
     pub side: columns::Side,
+    /// The object linked there, when what is carried would go into that.
+    into: Option<String>,
     /// The line that shows it, in the content.
     line: Bounds<Points>,
 }
@@ -103,19 +108,22 @@ fn takes_inside(body: &Node) -> bool {
     body.ty().name() == "line" && kinds.contains(&kind)
 }
 
+/// From the page's points to the content's.
+pub(crate) fn shift(session: &EditorSession) -> Option<Point<Points>> {
+    picks::all(session.state().doc()).iter().find_map(|at| {
+        let (inside, outside) = (session.node_rect(*at)?, session.page_node_rect(*at)?);
+        Some(inside.origin - outside.origin)
+    })
+}
+
 /// Where what is carried over `page` goes, `moving` being what is carried. Beside a block it
 /// makes a column, over the middle of a line it goes under it.
 pub(crate) fn target(paper: &Paper, page: Point<Points>, moving: &[usize]) -> Option<Target> {
     let session = &paper.session;
     let state = session.state();
     let doc = state.doc();
-    // From the page's points to the content's.
     let known = picks::all(doc);
-    let shift = known.iter().find_map(|at| {
-        let (inside, outside) = (session.node_rect(*at)?, session.page_node_rect(*at)?);
-        Some(inside.origin - outside.origin)
-    })?;
-    let p = page + shift;
+    let p = page + shift(session)?;
     let (x, y) = (p.x.0, p.y.0);
     let within = |at: &usize| {
         moving.iter().any(|m| doc.node_at(*m).is_some_and(|n| (*m..m + n.node_size()).contains(at)))
@@ -125,7 +133,7 @@ pub(crate) fn target(paper: &Paper, page: Point<Points>, moving: &[usize]) -> Op
     let last = doc.content().size() - doc.child(doc.child_count() - 1).node_size();
     if let Some(b) = session.node_rect(last).filter(|b| y > b.bottom().0 + 4.0 && !within(&last)) {
         let line = line(b.origin.x.0, b.bottom().0 + 1.0, b.size.width.0, 2.0);
-        return Some(Target { at: last, side: columns::Side::Below, line });
+        return Some(Target { at: last, side: columns::Side::Below, into: None, line });
     }
     // The nearest block: by height first, then across, the innermost last.
     let mut best: Option<(f32, f32, usize, Bounds<Points>)> = None;
@@ -143,9 +151,16 @@ pub(crate) fn target(paper: &Paper, page: Point<Points>, moving: &[usize]) -> Op
     let level = (top..top + tall).contains(&y);
     let under = block.child_count() > 1 && !is_shut(paper, &block);
     let down = (y - top) / tall;
-    let side = if level && x > left + wide - (wide * 0.15).min(60.0) {
+    let (far_left, far_right) = (x < left - 30.0, x > left + wide - (wide * 0.15).min(60.0));
+    if level && !far_left && !far_right && (0.3..0.7).contains(&down)
+        && let Some(into) = linked(block.child(0)).filter(|id| into::takes_lines(paper, id))
+    {
+        let side = if down < 0.5 { columns::Side::Above } else { columns::Side::Below };
+        return Some(Target { at, side, into: Some(into), line: b });
+    }
+    let side = if level && far_right {
         columns::Side::Right
-    } else if level && x < left - 30.0 {
+    } else if level && far_left {
         columns::Side::Left
     } else if takes_inside(block.child(0)) && (0.3..0.7).contains(&down) {
         columns::Side::Inside
@@ -163,7 +178,7 @@ pub(crate) fn target(paper: &Paper, page: Point<Points>, moving: &[usize]) -> Op
         columns::Side::Left => line(left - 10.0, top, 2.0, tall),
         columns::Side::Right => line(left + wide + 8.0, top, 2.0, tall),
     };
-    Some(Target { at, side, line })
+    Some(Target { at, side, into: None, line })
 }
 
 fn is_shut(paper: &Paper, block: &Node) -> bool {
@@ -203,9 +218,35 @@ pub(crate) fn revisions(session: &EditorSession, then: impl Fn() + 'static) -> S
     revision
 }
 
-/// How near the window's edge carrying scrolls the page, and how far it does at a time.
+/// How near the window's edge a drag scrolls the page, and how far it does at a time.
 const EDGE: f32 = 48.0;
 const STEP: f32 = 12.0;
+
+/// Scrolls the page on under a drag whose pointer, `y`, is near the window's edge; `then` hears of
+/// each step.
+pub(crate) fn glide(scroller: ComponentRef<RichEditor>, y: impl Fn() -> Option<f32> + 'static, then: impl Fn() + 'static) {
+    let near = computed(move || {
+        let (y, tall) = (y()?, window().height.0);
+        if y < EDGE { Some(-STEP) } else if y > tall - EDGE { Some(STEP) } else { None }
+    });
+    let (owner, then) = (Owner::current(), Rc::new(then));
+    effect(move || {
+        let Some(step) = near.get() else { return };
+        let then = then.clone();
+        owner.run(|| {
+            spawn(async move {
+                while near.get_untracked() == Some(step) {
+                    if let Some(editor) = scroller.api::<RichEditorApi>() {
+                        let y = editor.scroll_offset().y.0 + step;
+                        editor.set_scroll_offset(Point::new(px(0.0), px(y.max(0.0))));
+                    }
+                    timer(Duration::from_millis(16)).await;
+                    then();
+                }
+            })
+        });
+    });
+}
 
 /// The handle, in the layer that scrolls with the page.
 pub(crate) fn handle(paper: Paper, side: Side, scroller: ComponentRef<RichEditor>) -> impl IntoElement {
@@ -224,38 +265,20 @@ pub(crate) fn handle(paper: Paper, side: Side, scroller: ComponentRef<RichEditor
         of.state().doc().node_at(at).is_some().then(|| of.node_rect(at))?
     });
     let over = paper.clone();
-    let carry_to = Rc::new(move |blocks: Vec<usize>, pointer: Point<Points>| {
-        let target = target(&over, pointer, &blocks);
-        side.carried.set(Some(Carried { blocks, pointer, target }));
+    let carry_to = Rc::new(move |blocks: Vec<usize>, pointer: Point<Points>, copies: bool| {
+        // A copy can go beside what it is of, or into it.
+        let target = target(&over, pointer, if copies { &[] } else { &blocks });
+        side.carried.set(Some(Carried { blocks, pointer, copies, target }));
     });
-    // Near the window's edge the page scrolls on under what is carried.
     let edge = carry_to.clone();
-    let near = computed(move || {
-        let y = side.carried.with(|c| c.as_ref().map(|c| c.pointer.y.0))?;
-        let tall = window().height.0;
-        if y < EDGE { Some(-STEP) } else if y > tall - EDGE { Some(STEP) } else { None }
-    });
-    let owner = Owner::current();
-    effect(move || {
-        let Some(step) = near.get() else { return };
-        let edge = edge.clone();
-        owner.run(|| {
-            spawn(async move {
-                while near.get_untracked() == Some(step) {
-                    if let Some(editor) = scroller.api::<RichEditorApi>() {
-                        let y = editor.scroll_offset().y.0 + step;
-                        editor.set_scroll_offset(Point::new(px(0.0), px(y.max(0.0))));
-                    }
-                    timer(Duration::from_millis(16)).await;
-                    if let Some(carried) = side.carried.get_untracked() {
-                        edge(carried.blocks, carried.pointer);
-                    }
-                }
-            })
-        });
+    glide(scroller, move || side.carried.with(|c| c.as_ref().map(|c| c.pointer.y.0)), move || {
+        if let Some(carried) = side.carried.get_untracked() {
+            edge(carried.blocks, carried.pointer, carried.copies);
+        }
     });
     let (grab, drop, press) = (session.clone(), paper, session);
-    let line = computed(move || side.carried.with(|c| c.as_ref()?.target.map(|t| t.line)));
+    let line = computed(move || side.carried.with(|c| Some(c.as_ref()?.target.as_ref()?.line)));
+    let into = computed(move || side.carried.with(|c| c.as_ref().and_then(|c| c.target.as_ref()).is_some_and(|t| t.into.is_some())));
     view()
         .absolute()
         .inset(px(0.0))
@@ -267,8 +290,8 @@ pub(crate) fn handle(paper: Paper, side: Side, scroller: ComponentRef<RichEditor
                 .top(move || px(line.get().map_or(0.0, |b| b.origin.y.0)))
                 .w(move || px(line.get().map_or(0.0, |b| b.size.width.0)))
                 .h(move || px(line.get().map_or(0.0, |b| b.size.height.0)))
-                .rounded(px(1.0))
-                .bg(|| theme().primary)
+                .rounded(move || px(if into.get() { 6.0 } else { 1.0 }))
+                .bg(move || if into.get() { theme().primary.opacity(0.25) } else { theme().primary })
                 .pointer_events(PointerEvents::None)
         }))
         .child(
@@ -295,7 +318,7 @@ pub(crate) fn handle(paper: Paper, side: Side, scroller: ComponentRef<RichEditor
                     let moved = e.gesture.delta;
                     let Some(at) = side.at.get_untracked() else { return };
                     if side.carried.with_untracked(Option::is_some) || moved.x.0.hypot(moved.y.0) >= 4.0 {
-                        carry_to(with_picked(&grab, at), e.page);
+                        carry_to(with_picked(&grab, at), e.page, e.modifiers.alt);
                     }
                 })
                 .on_responder_release(move |e: &ResponderEvent| {
@@ -306,6 +329,9 @@ pub(crate) fn handle(paper: Paper, side: Side, scroller: ComponentRef<RichEditor
                     side.carried.set(None);
                     side.at.set(None);
                     let Some(to) = carried.target else { return };
+                    if let Some(object) = to.into {
+                        return into::send(&drop, &carried.blocks, object, carried.copies);
+                    }
                     // Put in a shut toggle, it would be gone from sight.
                     if to.side == columns::Side::Inside
                         && let Some(block) = drop.session.state().doc().node_at(to.at)
@@ -313,25 +339,36 @@ pub(crate) fn handle(paper: Paper, side: Side, scroller: ComponentRef<RichEditor
                     {
                         drop.toggles.show(id_of(&block));
                     }
-                    drop.change(|tr| carry(tr, &carried.blocks, to.at, to.side));
+                    drop.change(|tr| match carried.copies {
+                        true => copy(tr, &carried.blocks, to.at, to.side),
+                        false => carry(tr, &carried.blocks, to.at, to.side),
+                    });
                 })
                 .on_responder_terminate(move |_: &ResponderEvent| side.carried.set(None))
                 .child(text("⠿").text_size(px(14.0)).text_color(|| theme().muted_foreground)),
         )
 }
 
-/// The handle was pressed: with a key held it picks blocks, else its menu opens.
-fn pressed(session: &EditorSession, side: Side, at: usize, e: &ResponderEvent) {
+/// A press by the block at `at` picks with a key held: that one, or all up to it.
+pub(crate) fn picks_by_key(session: &EditorSession, at: usize, e: &ResponderEvent) -> bool {
     let state = session.state();
     if e.modifiers.cmd || e.modifiers.ctrl {
         let _ = session.dispatch(picks::toggle(&state, at));
-        return session.focus();
-    }
-    if e.modifiers.shift {
+    } else if e.modifiers.shift {
         let from = picks::picked(&state).first().copied().or_else(|| block_at(&state, state.selection().from()));
         let blocks = picks::between(state.doc(), from.unwrap_or(at), at);
         let _ = session.dispatch(picks::pick(&state, &blocks));
-        return session.focus();
+    } else {
+        return false;
+    }
+    session.focus();
+    true
+}
+
+/// The handle was pressed: with a key held it picks blocks, else its menu opens.
+fn pressed(session: &EditorSession, side: Side, at: usize, e: &ResponderEvent) {
+    if picks_by_key(session, at, e) {
+        return;
     }
     let place = Bounds::new(Point::new(e.page.x, e.page.y + px(8.0)), Size::new(px(1.0), px(1.0)));
     side.menu.set(Some(Menu { blocks: with_picked(session, at), place, pos: None }));

@@ -115,14 +115,14 @@ pub(crate) fn editor(id: &str, read_only: bool) -> impl IntoElement + use<> {
     let scroller = component_ref::<RichEditor>();
     let next = session.clone();
     // The room the text leaves for the head, which is as tall as its name and its notes make it.
-    let room = signal(TALL + crate::cover::room(id).get_untracked());
+    let cover = crate::cover::room(id);
+    let room = signal(TALL + cover.get_untracked());
     let end = signal(None);
     let editing = |made: AnyElement| (!read_only).then_some(made);
     let above = view()
         .absolute()
         .inset(px(0.0))
         .pointer_events(PointerEvents::BoxNone)
-        .child(editing(lines::margins(paper.clone(), end).into_element()))
         .child(
             view()
                 .absolute()
@@ -134,8 +134,16 @@ pub(crate) fn editor(id: &str, read_only: bool) -> impl IntoElement + use<> {
                         .on_layout(move |b: &Bounds<Points>| room.set(b.size.height.0)),
                 ),
         )
+        // Over the empty sides of the head, under its cover.
+        .child(editing(lines::margins(paper.clone(), cover, end, scroller).into_element()))
         .child(editing(handle(paper.clone(), side, scroller).into_element()))
         .child(editing(crate::grid::edges(paper.clone()).into_element()));
+    let revision = crate::handle::revisions(&session, || {});
+    let of = session.clone();
+    let lines = computed(move || {
+        revision.get();
+        !roostr_page::picks::picked(&of.state()).is_empty()
+    });
     let (files, focus, blur) = (paper.clone(), paper.toggles.clone(), paper.toggles.clone());
     let (refocus, unfocus) = (session.clone(), session.clone());
     let pulled = Cell::new(false);
@@ -163,7 +171,7 @@ pub(crate) fn editor(id: &str, read_only: bool) -> impl IntoElement + use<> {
         .on_table_menu(move |e: &RichEditorTableMenu| grips.set(Some(*e)))
         .auto_correct(true)
         .auto_capitalize(AutoCapitalize::Sentences)
-        .classes(move || look(room.get(), is_phone()))
+        .classes(move || look(room.get(), is_phone(), lines.get()))
         // Over the room the text leaves at its top, so it scrolls with the page.
         .content_layer(above)
         .flex_1();
@@ -227,8 +235,10 @@ fn start_writing(session: &EditorSession) {
     session.focus();
 }
 
-fn look(top: f32, phone: bool) -> RichEditorClasses {
+fn look(top: f32, phone: bool, lines: bool) -> RichEditorClasses {
     let mut classes = RichEditorClasses::default();
+    // Picked lines are drawn as such; the editor would mark the first one's text as well.
+    classes.selection = lines.then(|| "bg-transparent".into());
     let pairs = |list: &[(&str, &str)]| {
         Some(list.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect())
     };

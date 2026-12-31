@@ -32,8 +32,9 @@ pub type OnPasted = Arc<dyn Fn(Pasted) + Send + Sync>;
 pub fn plugins(is_open: IsOpen, pasted: OnPasted) -> Vec<Plugin> {
     let bind = |key: &str, command: BoxCommand| (key.to_owned(), command);
     let mark = |name: &str| toggle_mark(schema().mark_type(name).expect("a page mark"), None, true);
+    let open = is_open.clone();
     let mut keys = vec![
-        bind("Enter", in_cell(table::down(), rule(move |tr| enter(tr, &is_open)))),
+        bind("Enter", in_cell(table::down(), rule(move |tr| enter(tr, &open)))),
         bind("Shift-Enter", rule(new_line)),
         bind("Tab", in_cell(table::next(false), rule(indent))),
         bind("Shift-Tab", in_cell(table::next(true), rule(outdent))),
@@ -58,7 +59,7 @@ pub fn plugins(is_open: IsOpen, pasted: OnPasted) -> Vec<Plugin> {
         },
     );
     vec![
-        picks::plugin(),
+        picks::plugin(is_open),
         columns::plugin(),
         clip::plugin(),
         table_editing(TableEditingOptions::default()),
@@ -175,11 +176,6 @@ impl Caret {
         let depth = self.depth.checked_sub(1).filter(|d| *d > 0)?;
         Some(self.at.node(depth)).filter(|n| n.ty().name() == "block")
     }
-
-    fn is_last_in_parent(&self) -> bool {
-        let up = self.depth - 1;
-        self.at.index(up) + 1 == self.at.node(up).child_count()
-    }
 }
 
 fn style_of(body: &Node) -> u32 {
@@ -281,11 +277,10 @@ fn enter(tr: &mut Transaction, is_open: &IsOpen) -> bool {
     if toggle && !open && !kids.is_empty() && at == 0 {
         return put(tr, from, from, vec![blank()], TEXT);
     }
-    // An empty last line steps out of the toggle, callout or quote it is in.
+    // An empty line steps out of the toggle, callout or quote it is in.
     if kind == style::PARAGRAPH
         && empty
         && matches!(parent, Some(style::TOGGLE | style::CALLOUT | style::QUOTE))
-        && caret.is_last_in_parent()
         && outdent(tr)
     {
         return true;
