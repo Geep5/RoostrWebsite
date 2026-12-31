@@ -583,8 +583,17 @@ fn properties_page(id: String) -> NavPage {
     bar(|| "Properties".to_owned(), view()).child(pulled(scroll().flex_1().bg(|| theme().background).child(inside)))
 }
 
+/// What a title of our own leaves on each side of the phone's bar for the round button there.
+const BESIDE_TITLE: f32 = 72.0;
+
+/// `title` in the phone's bar, which gives it all the width it asks for: no wider than what is
+/// between the bar's buttons.
+fn fitted(title: impl IntoElement) -> impl IntoElement {
+    view().items_center().max_w(move || px(window().width.0 - 2.0 * BESIDE_TITLE)).child(title)
+}
+
 fn chat_page(id: String) -> NavPage {
-    bar(name_of(&id), tools().child(sync_dot())).header_title(chat::heading(id.clone())).child(under_tabs(view().flex_1().pb_safe_area().child(chat::chat(id))))
+    bar(name_of(&id), tools().child(sync_dot())).header_title(fitted(chat::heading(id.clone()))).child(under_tabs(view().flex_1().pb_safe_area().child(chat::chat(id))))
 }
 
 #[cfg(test)]
@@ -619,6 +628,29 @@ mod tests {
         app.wait_for("Synced 1").unwrap();
         app.press("role:button").unwrap();
         app.wait_for("Synced 2").unwrap();
+    }
+
+    const LONG: &str = "Yardy.tv deployment failed v148 help me figure out the issue";
+
+    /// A chat's title as the phone's bar lays it out: at the width it asks for.
+    #[component]
+    fn LongTitle() -> impl IntoElement {
+        let mut s = State::unopened();
+        s.store.summaries = vec![
+            serde_json::from_value(serde_json::json!({ "id": "o", "typeKey": "task", "channelId": "s", "name": LONG })).unwrap(),
+        ];
+        crate::live::start(s);
+        view().flex_row().child(view().absolute().child(fitted(chat::heading("o".to_owned()))))
+    }
+
+    #[test]
+    fn a_long_title_stays_between_the_bars_buttons() {
+        let mut config = EngineConfig { viewport: size(px(390.0), px(844.0)), ..EngineConfig::new(Root::of::<LongTitle>()) };
+        config.environment.os = Os::Ios;
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for(LONG).unwrap();
+        let wide = app.screen().layout(&format!("text:{LONG}")).unwrap().unwrap().bounds.size.width.0;
+        assert!((150.0..=390.0 - 2.0 * BESIDE_TITLE).contains(&wide), "{wide}");
     }
 
     /// Two pages, and the edge that goes back.

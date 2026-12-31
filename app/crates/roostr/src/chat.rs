@@ -253,17 +253,21 @@ pub(crate) fn heading(id: String) -> impl IntoElement {
     let head = computed(move || read(|s| crate::shell::listed(&id, s)));
     view()
         .items_center()
+        .max_w(relative(1.0))
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(5.0))
+                .max_w(relative(1.0))
                 .child(crate::shell::icon(move || head.get(), 16.0))
                 .child(
                     text(move || SharedString::from(head.with(|h| h.1.clone())))
                         .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .number_of_lines(1),
+                        .number_of_lines(1)
+                        .flex_shrink(1.0)
+                        .min_w(px(0.0)),
                 ),
         )
         .child(quiet(move || match count.get() {
@@ -283,6 +287,7 @@ pub(crate) fn chat_page(id: String) -> impl IntoElement {
                 .accessibility_label("Open its page")
                 .tooltip(crate::tips::tip("Open its page"))
                 .self_center()
+                .max_w(relative(1.0))
                 .px(px(12.0))
                 .py(px(8.0))
                 .on_press(move || follow(&format!("/app/object/{open}")))
